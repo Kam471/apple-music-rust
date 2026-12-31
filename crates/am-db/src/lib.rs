@@ -3,6 +3,8 @@
 //! Deliberately transport-agnostic: nothing here knows about playback. The audio
 //! engine talks to the database only between tracks, never from the audio callback.
 
+pub mod listening;
+
 use std::collections::HashMap;
 use std::path::Path;
 

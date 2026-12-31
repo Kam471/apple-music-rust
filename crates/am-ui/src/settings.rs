@@ -31,6 +31,41 @@ pub struct Listening {
     pub most_played: Vec<(Track, i64)>,
 }
 
+/// The Account page reads these together so the dates agree across midnight.
+#[derive(Debug, Clone)]
+pub struct ListeningReport {
+    periods: [Listening; 3],
+    week: Option<Box<am_db::listening::Week>>,
+}
+
+/// Build the queue only on request. Keep the first day each song led.
+pub(crate) fn weekly_highlights(week: &am_db::listening::Week) -> Vec<Track> {
+    let mut tracks = Vec::with_capacity(7);
+    for (song, _) in week.days.iter().filter_map(|day| day.top.as_deref()) {
+        if crate::queue::playable(song) && !tracks.iter().any(|track: &Track| track.id == song.id) {
+            tracks.push(song.clone());
+        }
+    }
+    tracks
+}
+
+async fn listening_report(db: am_db::Db, today: NaiveDate) -> Result<Box<ListeningReport>, String> {
+    let periods = listening(db.clone(), today).await?;
+    let week = if periods[0].plays == 0 {
+        None
+    } else {
+        match am_db::listening::week(&db, KIND, today).await {
+            Ok(week) if week.plays() > 0 || week.previous > 0 => Some(Box::new(week)),
+            Ok(_) => None,
+            Err(error) => {
+                tracing::warn!(%error, "weekly listening counts not available");
+                None
+            }
+        }
+    };
+    Ok(Box::new(ListeningReport { periods, week }))
+}
+
 /// Load all time, this year and this month when Account opens. Switching
 /// between them then needs no database round trip.
 async fn listening(db: am_db::Db, today: NaiveDate) -> Result<[Listening; 3], String> {
@@ -73,6 +108,13 @@ async fn listening(db: am_db::Db, today: NaiveDate) -> Result<[Listening; 3], St
 }
 
 impl App {
+    /// Invalidate a read started before the history or account changed.
+    pub(crate) fn clear_listening(&mut self) {
+        self.listening_request = self.listening_request.wrapping_add(1);
+        self.listening = None;
+        self.listening_week = None;
+    }
+
     /// Opens the song of now again, to go on with it in another format. What
     /// is on this computer stays in the one it has.
     fn reopen_in(&mut self, format: am_core::AudioFormat) -> Task<Message> {
@@ -367,24 +409,55 @@ impl App {
                 }
             }
             Message::ClearHistory => {
+                self.clear_listening();
                 let db = self.db();
                 return Task::perform(
                     async move {
                         db.clear_history().await.map_err(|e| e.to_string())?;
                         crate::collections::load(db).await
                     },
-                    Message::CollectionsLoaded,
+                    Message::HistoryCleared,
                 );
             }
-            Message::LoadListening => {
+            Message::HistoryCleared(result) => {
+                self.clear_listening();
+                return self.update_collections(Message::CollectionsLoaded(result));
+            }
+            Message::PlayHighlights(request)
+                if self.screen == Screen::Account && self.listening_request == request =>
+            {
+                let Some(week) = &self.listening_week else {
+                    return Task::none();
+                };
+                let tracks = weekly_highlights(week);
+                if tracks.is_empty() {
+                    return Task::none();
+                }
+                // One action, without unshuffling and rebuilding the old queue.
+                self.play_after_load = None;
+                self.shuffle = false;
+                let task = self.play_tracks(tracks, 0);
+                self.queue_source = Some(tr("Last 7 Days on This PC").to_owned());
+                return task;
+            }
+            Message::LoadListening if self.screen == Screen::Account => {
+                self.listening_request = self.listening_request.wrapping_add(1);
+                let request = self.listening_request;
                 return Task::perform(
-                    listening(self.db(), chrono::Local::now().date_naive()),
-                    Message::ListeningLoaded,
+                    listening_report(self.db(), chrono::Local::now().date_naive()),
+                    move |result| Message::ListeningLoaded { request, result },
                 );
             }
-            Message::ListeningLoaded(Ok(listening)) => self.listening = Some(listening),
-            Message::ListeningLoaded(Err(error)) => {
-                tracing::warn!(%error, "listening counts not available");
+            Message::ListeningLoaded { request, result }
+                if self.screen == Screen::Account && self.listening_request == request =>
+            {
+                match result {
+                    Ok(report) => {
+                        self.listening = Some(report.periods);
+                        self.listening_week = report.week;
+                    }
+                    Err(error) => tracing::warn!(%error, "listening counts not available"),
+                }
             }
             _ => {}
         }
@@ -462,6 +535,43 @@ mod tests {
         for view in listening(db, day).await.unwrap() {
             assert_eq!(view.most_played, [(track.clone(), 1)]);
         }
+    }
+
+    #[tokio::test]
+    async fn a_late_account_read_cannot_restore_cleared_history() {
+        let services = crate::glass::preview_tests::services().await;
+        let mut app = App::new(services.clone()).0;
+        app.screen = Screen::Account;
+        let db = app.db();
+        let today = chrono::Local::now().date_naive();
+        assert!(listening_report(db.clone(), today)
+            .await
+            .unwrap()
+            .week
+            .is_none());
+        db.record_play(KIND, "one", 0, false).await.unwrap();
+        let request = app.listening_request;
+        let result = listening_report(db.clone(), today).await;
+        assert_eq!(result.as_ref().unwrap().periods[0].plays, 1);
+        app.screen = Screen::Home;
+        drop(app.dispatch(Message::ListeningLoaded {
+            request,
+            result: result.clone(),
+        }));
+        assert!(app.listening.is_none());
+        app.screen = Screen::Account;
+        drop(app.dispatch(Message::ListeningLoaded {
+            request,
+            result: result.clone(),
+        }));
+        assert!(app.listening_week.is_some());
+        db.clear_history().await.unwrap();
+        drop(app.dispatch(Message::HistoryCleared(crate::collections::load(db).await)));
+        drop(app.dispatch(Message::ListeningLoaded { request, result }));
+        assert!(app.listening.is_none());
+        assert!(app.listening_week.is_none());
+        drop(app);
+        services.engine.shutdown();
     }
 
     #[tokio::test]
