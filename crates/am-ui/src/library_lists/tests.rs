@@ -154,7 +154,9 @@ async fn the_lists_of_the_last_launch_are_shown_until_apple_answers() {
             .all(|s| s.retry_at.is_some())
     })
     .await;
-    run.until(|app| app.account_favourites.is_some()).await;
+    // Favourites restore independently and can finish before the songs.
+    run.until(|app| app.account_songs_read && app.account_favourites.is_some())
+        .await;
     assert_eq!(run.app.library.account_tracks.len(), 2_990);
     assert_eq!(run.app.account_favourites.as_ref().map(Vec::len), Some(800));
     // They may be out of date: nothing is concluded from what they lack.
@@ -255,6 +257,38 @@ async fn a_page_reopened_at_once_is_read_again_only_after_a_change() {
     assert_eq!(library.asked("library/songs"), 60);
     assert_eq!(library.asked("/children"), 0);
     run.end().await;
+}
+
+#[tokio::test]
+async fn song_and_favourite_lists_leave_artwork_for_visible_rows() {
+    let services = crate::glass::preview_tests::services().await;
+    let (mut app, _) = App::new(services.clone());
+    let mut song = crate::account_sync_tests::track("123", "Song", 120_000);
+    song.artwork = Some(am_core::Artwork {
+        url_template: "preview://song/{w}/{h}".into(),
+        width: None,
+        height: None,
+    });
+    app.receive(List::Songs, Ok(Items::Songs(vec![song.clone()])));
+    assert!(app.account_sync_changed);
+    assert!(app.artwork_pending.is_empty());
+    assert_eq!(app.library.account_tracks[0].artwork, song.artwork);
+    app.receive(List::Songs, Ok(Items::Songs(vec![song.clone()])));
+    assert!(!app.account_sync_changed);
+
+    app.receive(
+        List::Favourites,
+        Ok(Items::Favourites(AppleFavourites {
+            tracks: vec![song],
+            complete: true,
+        })),
+    );
+    assert!(app.account_sync_changed);
+    assert!(app.artwork_pending.is_empty());
+    assert!(app.account_favourites.as_ref().unwrap()[0]
+        .artwork
+        .is_some());
+    services.engine.shutdown();
 }
 
 #[tokio::test]

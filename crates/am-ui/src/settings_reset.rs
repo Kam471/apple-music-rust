@@ -50,6 +50,7 @@ impl App {
                 Task::batch(tasks)
             }
             Page::Appearance => {
+                self.services.config.lock().ui.hidden_sidebar.clear();
                 let theme = if ui.follow_system_theme {
                     Appearance::System
                 } else if ui.dark {
@@ -61,15 +62,21 @@ impl App {
                     self.update(Message::SetAppearance(theme)),
                     self.update(Message::SetScale(ui.scale)),
                     self.update(Message::SetDesign(ui.design)),
+                    self.update(Message::SetPlayerButtons {
+                        immersive: false,
+                        buttons: ui.player_buttons,
+                    }),
                     self.update(Message::SetGlassClarity(ui.glass)),
                     self.update(Message::SetWindowButtons(ui.window_buttons)),
                     self.update(Message::SetCorners(ui.corners)),
+                    self.update(Message::SetSquareCovers(ui.square_covers)),
                     self.update(Message::SetFont(ui.font)),
                     self.update(Message::SetEmoji(ui.emoji)),
                 ])
             }
             Page::Playback => {
                 let mut tasks = vec![
+                    self.update(Message::SetSongButton(ui.song_button)),
                     self.update(Message::SetTransition(audio.transition)),
                     self.update(Message::SetFade(audio.fade_secs)),
                     self.update(Message::SetMixLength(audio.mix_length)),
@@ -79,6 +86,12 @@ impl App {
                 }
                 if before.apple_music.cache_track_in_ram != apple_music.cache_track_in_ram {
                     tasks.push(self.update(Message::ToggleSlowNetwork));
+                }
+                if before.audio.gapless != audio.gapless {
+                    tasks.push(self.update(Message::ToggleGapless));
+                }
+                if before.apple_music.preload_count != apple_music.preload_count {
+                    tasks.push(self.update(Message::SetPreloadCount(apple_music.preload_count)));
                 }
                 if before.audio.restart_on_previous != audio.restart_on_previous {
                     tasks.push(self.update(Message::ToggleRestartOnPrevious));
@@ -118,18 +131,29 @@ impl App {
                     let current = &mut self.services.config.lock().audio;
                     current.equalizer_on = audio.equalizer_on;
                     current.equalizer = audio.equalizer;
+                    current.equalizer_preset = audio.equalizer_preset;
                     current.equalizer_expert = audio.equalizer_expert;
                     current.preamp = audio.preamp;
                     current.preamp_fit = audio.preamp_fit;
                     current.even_volume = audio.even_volume;
+                    current.genre_equalizer = audio.genre_equalizer;
                     // SoundMsg::Effect would edit the current song's override.
                     current.effect = audio.effect;
                 }
                 self.follow_effect();
                 self.update_sound(SoundMsg::Points(audio.equalizer_points))
             }
-            Page::Immersive => self.update(Message::SetImmersive(ui.immersive)),
-            Page::Shortcuts => self.update(Message::SetMouseButtons(ui.mouse_buttons)),
+            Page::Shortcuts => Task::batch([
+                self.update(Message::SetMouseButtons(ui.mouse_buttons)),
+                self.update(Message::SetWheelSpeed(ui.wheel_speed)),
+            ]),
+            Page::Immersive => Task::batch([
+                self.update(Message::SetImmersive(ui.immersive)),
+                self.update(Message::SetPlayerButtons {
+                    immersive: true,
+                    buttons: ui.immersive_buttons,
+                }),
+            ]),
             Page::Library => {
                 let only_here = SessionState::default().add_only_here;
                 self.update(Message::Editor(EditorMessage::OnlyHere(only_here)))
@@ -177,7 +201,10 @@ mod tests {
         app.queue_index = 0;
         app.mark_similar(vec![song("second")]);
         let queue = app.queue.clone();
+        let _ = app.update(Message::SetSongButton(am_config::SongButton::Last));
         let _ = app.update(Message::ToggleSlowNetwork);
+        let _ = app.update(Message::ToggleGapless);
+        let _ = app.update(Message::SetPreloadCount(5));
         let _ = app.update_sound(SoundMsg::Sleep(Some(Sleep::EndOfSong)));
         {
             let audio = &mut app.services.config.lock().audio;
@@ -188,8 +215,11 @@ mod tests {
             audio.fade_secs = 10.0;
         }
         assert!(app.goes_on() && !app.autoplay() && app.services.ram_cache.enabled());
+        assert!(!app.config().audio.gapless && app.config().apple_music.preload_count == 5);
         let _ = app.reset_settings(Page::Playback);
+        assert_eq!(app.config().ui.song_button, am_config::SongButton::Play);
         assert!(!app.sleeps() && !app.services.ram_cache.enabled());
+        assert!(app.config().audio.gapless && app.config().apple_music.preload_count == 2);
         assert_eq!(app.queue, queue);
         assert_eq!(
             app.config().audio,
@@ -208,8 +238,11 @@ mod tests {
         let own = Effect::new(0.8, 0.5);
         let _ = app.update_sound(SoundMsg::Effect(own));
         let _ = app.update_sound(SoundMsg::EffectOfSong(true));
+        let _ = app.update_sound(SoundMsg::LateNight);
         let _ = app.update_sound(SoundMsg::Equalizer([2.0; 10]));
+        let _ = app.update_sound(SoundMsg::LateNight);
         let _ = app.update_sound(SoundMsg::Expert(true));
+        let _ = app.update_sound(SoundMsg::LateNight);
         let saved = SavedEffect {
             name: "Night".into(),
             effect: own,
@@ -276,9 +309,13 @@ mod tests {
             config.audio.resume_last_queue = false;
             config.ui.close_to_tray = true;
             config.ui.minimise_to_tray = true;
+            config.ui.square_covers = true;
+            config.ui.player_buttons.volume = false;
+            config.ui.immersive_buttons.shuffle = false;
             config.ui.immersive.clock = false;
             config.ui.immersive.fullscreen = true;
             config.ui.mouse_buttons = am_config::MouseButtons::Song;
+            config.ui.wheel_speed = am_config::WheelSpeed::Double;
             config.ui.font = Some("Example".into());
             config.ui.scale = 1.25;
             config.ui.design = DesignStyle::Solid;
@@ -293,11 +330,14 @@ mod tests {
             (ui.scale, ui.font, ui.design),
             (1.0, None, DesignStyle::default())
         );
+        assert!(!ui.square_covers);
         assert!(!ui.immersive.clock);
+        assert!(ui.player_buttons.volume && !ui.immersive_buttons.shuffle);
         assert_eq!(ui.language.as_deref(), Some("it"));
         let _ = app.reset_settings(Page::General);
         let _ = app.reset_settings(Page::Immersive);
         assert_eq!(app.config().ui.mouse_buttons, am_config::MouseButtons::Song);
+        assert_eq!(app.config().ui.wheel_speed, am_config::WheelSpeed::Double);
         let _ = app.reset_settings(Page::Shortcuts);
         let mut expected = Config::default();
         expected

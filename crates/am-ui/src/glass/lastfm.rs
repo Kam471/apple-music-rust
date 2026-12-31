@@ -64,10 +64,37 @@ impl GlassApp {
                 } else {
                     row(ui, tr("Connect to Last.fm"), text, 0.0, |_, _| {});
                 }
+            } else if let Some(seconds) = service.sign_in_wait() {
+                // Refresh only while this page and its countdown are visible.
+                ui.ctx
+                    .request_repaint_after(std::time::Duration::from_secs(1));
+                let time = am_platform::format_duration(Some(seconds * 1000));
+                let text = fill("Retry in {0}", &[&time]);
+                let title = tr("Connect to Last.fm");
+                if service.authorizing() {
+                    if button(ui, title, &text, tr("Cancel")) {
+                        self.send(Message::LastFm(Action::Cancel));
+                    }
+                } else if let Some(profile) = &service.profile {
+                    if button(ui, &profile.name, &text, tr("Disconnect")) {
+                        self.confirm = Some(Confirm::LastFm(Action::Disconnect));
+                    }
+                } else {
+                    row(ui, title, &text, 0.0, |_, _| {});
+                }
             } else if service.authorizing() {
                 self.lastfm_form = None;
                 let title = tr("Connect to Last.fm");
-                if service.can_finish() {
+                if service.waiting_for_browser() {
+                    if button(
+                        ui,
+                        tr("Waiting for Approval"),
+                        tr("Approve access in your browser, then return here."),
+                        tr("Cancel"),
+                    ) {
+                        self.send(Message::LastFm(Action::Cancel));
+                    }
+                } else if service.can_finish() {
                     let text = tr("Approve access in your browser, then return here.");
                     if button(ui, tr("Waiting for Approval"), text, tr("Open Browser")) {
                         self.send(Message::LastFm(Action::OpenApproval));
@@ -98,14 +125,18 @@ impl GlassApp {
             } else {
                 let keys = Keys::configured();
                 let title = tr("Connect to Last.fm");
-                let text = notice.unwrap_or_else(|| {
-                    tr("Show what you’re playing and save your listening history on Last.fm.")
-                });
                 let connect = keys.is_some() && !service.needs_keys();
+                let text = notice.unwrap_or_else(|| {
+                    if connect {
+                        tr("Show what you’re playing and save your listening history on Last.fm.")
+                    } else {
+                        tr("This build needs an app registration for direct Last.fm scrobbling.")
+                    }
+                });
                 let label = if connect { tr("Connect") } else { tr("Set Up") };
                 if button(ui, title, text, label) {
                     if let Some(keys) = keys.filter(|_| connect) {
-                        self.send(Message::LastFm(Action::Connect(keys)));
+                        self.send(Message::LastFm(Action::WebConnect(keys.clone())));
                     } else {
                         self.lastfm_form = Some(Keys::default());
                     }
@@ -127,7 +158,8 @@ impl GlassApp {
     }
 
     fn lastfm_setup(&mut self, ui: &mut Ui, notice: Option<&str>) {
-        let text = tr("Register a desktop app to get your API key and shared secret. Last.fm Pro is required.");
+        let text =
+            tr("Use your own Last.fm registration. Creating a new one requires Last.fm Pro.");
         if button(ui, tr("Personal API Keys"), text, tr("Get API Key")) {
             self.send(Message::OpenLink(
                 "https://www.last.fm/api/account/create".into(),
@@ -149,6 +181,17 @@ impl GlassApp {
                 value.retain(|c| !c.is_whitespace());
             }
         }
+        let id = Id::new("lastfm-manual-approval");
+        let mut manual = ui.ctx.get::<bool>(id);
+        if switch(
+            ui,
+            tr("Manual Finish"),
+            tr("For older registrations that can’t return to the player automatically."),
+            manual,
+        ) {
+            manual = !manual;
+            ui.ctx.set(id, manual);
+        }
         let text = notice.unwrap_or_else(|| {
             tr("Show what you’re playing and save your listening history on Last.fm.")
         });
@@ -164,7 +207,11 @@ impl GlassApp {
             }
             Some(_) => {
                 let keys = form.clone();
-                self.send(Message::LastFm(Action::Connect(keys)));
+                self.send(Message::LastFm(if manual {
+                    Action::Connect(keys)
+                } else {
+                    Action::WebConnect(keys)
+                }));
             }
             None => {}
         }
@@ -228,12 +275,14 @@ impl GlassApp {
                 .filter(|song| !profile.excludes(song))
             {
                 let (title, artist) = song.display();
-                if let Some(index) = buttons(ui, title, artist, [tr("Love"), tr("Unlove")]) {
-                    self.send(Message::LastFm(service.love_action(
-                        &track.id,
-                        song.clone(),
-                        index == 0,
-                    )));
+                if !profile.love_unavailable {
+                    if let Some(index) = buttons(ui, title, artist, [tr("Love"), tr("Unlove")]) {
+                        self.send(Message::LastFm(service.love_action(
+                            &track.id,
+                            song.clone(),
+                            index == 0,
+                        )));
+                    }
                 }
                 if let Some(index) = buttons(
                     ui,
@@ -295,7 +344,16 @@ impl GlassApp {
         if switch(ui, tr("Clean Up Titles"), text, profile.cleanup) {
             self.send(Message::LastFm(Action::Cleanup));
         }
-        self.lastfm_love_switch(ui, profile.sync_favourites);
+        if profile.love_unavailable {
+            let text = tr(
+                "Love needs Pro on the app owner’s account. Try again to enable future ratings.",
+            );
+            if button(ui, tr("Love Favourites"), text, tr("Try Again")) {
+                self.send(Message::LastFm(Action::RetryLove));
+            }
+        } else {
+            self.lastfm_love_switch(ui, profile.sync_favourites);
+        }
     }
 
     fn lastfm_exclude(&mut self, profile: &Profile, rule: Exclusion) {
@@ -368,21 +426,23 @@ impl GlassApp {
                 }
             }
             if current && !profile.excludes(&song) {
-                for (label, love) in [(tr("Love"), true), (tr("Unlove"), false)] {
-                    if ui
-                        .add(MenuItem::new(label).icon(if love {
-                            Icon::Heart
-                        } else {
-                            Icon::Minus
-                        }))
-                        .clicked()
-                    {
-                        self.send(Message::LastFm(service.love_action(
-                            &track.id,
-                            song.clone(),
-                            love,
-                        )));
-                        close(ui);
+                if !profile.love_unavailable {
+                    for (label, love) in [(tr("Love"), true), (tr("Unlove"), false)] {
+                        if ui
+                            .add(MenuItem::new(label).icon(if love {
+                                Icon::Heart
+                            } else {
+                                Icon::Minus
+                            }))
+                            .clicked()
+                        {
+                            self.send(Message::LastFm(service.love_action(
+                                &track.id,
+                                song.clone(),
+                                love,
+                            )));
+                            close(ui);
+                        }
                     }
                 }
                 if let Some(action) = service.skip_action() {

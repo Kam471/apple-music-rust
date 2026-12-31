@@ -1,7 +1,7 @@
 //! The sound of a mix.
 
 use crate::knobs::{turn, Knobs, Lane};
-use crate::plan::Mix;
+use crate::plan::{Mix, Style};
 use crate::room::{room, RINGS};
 use crate::song::{Cut, Piece, Song};
 use crate::stretch::{along, Path};
@@ -138,6 +138,11 @@ pub fn render(current: Piece, next: Piece, mix: &Mix, score: &Score) -> Rendered
         (old, new.join().expect("the next song"))
     });
     old.resize(whole * channels, 0.0);
+    let shared = if mix.style == Style::Fade && dry && still {
+        correlation(&old, &new, channels)
+    } else {
+        0.0
+    };
     // Both at the same loudness, then the hands.
     let trims = trims(mix, score.louder);
     let each = |samples: &mut Vec<f32>, trim: Lane, knobs: &Knobs| {
@@ -183,11 +188,51 @@ pub fn render(current: Piece, next: Piece, mix: &Mix, score: &Score) -> Rendered
     for ((made, old), new) in made.iter_mut().zip(&old).zip(&new) {
         *made += old + new;
     }
-    loudest.keep(&mut made, channels, rate);
+    // Correlated sources add a cross term to the power of an equal-power
+    // handoff. Fold its correction into the existing gain envelope. Never
+    // boost anti-correlated signals or try to recover a cancellation.
+    loudest.keep(&mut made, channels, rate, |time| {
+        if shared > 0.0 {
+            let [old, new] = &score.knobs;
+            (1.0 + 2.0 * shared * old.volume.at(time) * new.volume.at(time))
+                .sqrt()
+                .recip()
+        } else {
+            1.0
+        }
+    });
     keep_below_full(&mut made, channels, rate);
     Rendered {
         samples: made,
         next: place.max(0) as usize,
+    }
+}
+
+/// Estimate the shared energy of the aligned signals before their faders.
+/// Sample at most 4096 frames, always comparing like channels.
+fn correlation(old: &[f32], new: &[f32], channels: usize) -> f32 {
+    let block = (old.len() / channels).div_ceil(4096).max(1) * channels;
+    let (mut aa, mut bb, mut ab) = (0.0, 0.0, 0.0);
+    // A fixed stride aliases unrelated tones. Pick one frame per block
+    // with a repeatable offset, without a random generator on the mixer.
+    let mut offset = 1u32;
+    for (left, right) in old.chunks(block).zip(new.chunks(block)) {
+        offset = offset.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+        let at = (offset >> 16) as usize % (left.len() / channels) * channels;
+        for (&a, &b) in left[at..at + channels]
+            .iter()
+            .zip(&right[at..at + channels])
+        {
+            aa += a * a;
+            bb += b * b;
+            ab += a * b;
+        }
+    }
+    let rho = ab / (aa * bb).sqrt().max(1e-12);
+    if rho > 0.05 {
+        rho.min(1.0)
+    } else {
+        0.0
     }
 }
 
@@ -287,19 +332,21 @@ impl Loudness {
 
     /// Lowers the moments in which `made` is louder than this, little by
     /// little, as a hand would do.
-    fn keep(&self, made: &mut [f32], channels: usize, rate: u32) {
+    fn keep(&self, made: &mut [f32], channels: usize, rate: u32, ceiling: impl Fn(f64) -> f32) {
         /// A mix may be a little louder than its songs.
         const MORE: f32 = 1.2;
         let own = Self::of(made, channels, rate);
         let last = own.0.len().saturating_sub(1);
-        let mut lane = Lane::default();
+        let mut lane = Lane::default().to(0.0, 1.0);
         for (index, (own, wanted)) in own.0.iter().zip(&self.0).enumerate() {
             let gain = (wanted * MORE / own.max(1e-9)).sqrt().clamp(0.4, 1.0);
             // The ends belong to the songs alone.
             let ends = index.min(last - index) as f32 / 12.0;
             let gain = 1.0 + (gain - 1.0) * ends.min(1.0);
-            lane = lane.to((index as f64 + 0.5) * Self::STEP, gain);
+            let at = (index as f64 + 0.5) * Self::STEP;
+            lane = lane.to(at, gain.min(ceiling(at)));
         }
+        lane = lane.to((made.len() / channels) as f64 / f64::from(rate), 1.0);
         let knobs = Knobs {
             volume: lane,
             ..Default::default()

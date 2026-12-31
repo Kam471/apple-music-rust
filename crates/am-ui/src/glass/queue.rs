@@ -30,7 +30,31 @@ pub(super) fn carries(app: &App, drag: &TrackDrag) -> bool {
 }
 
 impl GlassApp {
+    /// Opens the queue, or leaves it when it is the page on screen.
+    pub(super) fn toggle_queue(&mut self, app: &App) {
+        if app.screen == Screen::Queue {
+            self.leave_queue(app);
+        } else {
+            self.send(Message::Navigate(Screen::Queue));
+        }
+    }
+
+    fn leave_queue(&mut self, app: &App) {
+        // The app can open on the queue, with no page before it.
+        self.send(if app.history.is_empty() {
+            Message::Navigate(Screen::Home)
+        } else {
+            Message::Back
+        });
+    }
+
     pub(super) fn draw_queue(&mut self, ui: &mut Ui, app: &App, metrics: Metrics) {
+        let back = widgets::plain_icon(ui, Icon::ChevronLeft);
+        ui.ctx.access_label(back.id, tr("Back"));
+        if back.clicked() {
+            self.leave_queue(app);
+        }
+        ui.space(spacing::SM);
         if app.now.is_none() && app.queue.is_empty() {
             widgets::page_title(ui, tr("Up Next"), None, app.dark);
             widgets::empty_state(
@@ -485,5 +509,32 @@ fn heading(ui: &mut Ui, title: &str, subtitle: Option<&str>, dark: bool) {
             Weight::Regular,
             colors::secondary(dark),
         );
+    }
+}
+
+#[cfg(test)]
+mod toggle_tests {
+    use super::*;
+    use crate::glass::preview_tests::{preview_app, services};
+
+    #[tokio::test]
+    async fn the_queue_button_closes_the_queue_it_opened() {
+        let mut app = preview_app(services().await);
+        let (sender, mut sent) = tokio::sync::mpsc::unbounded_channel();
+        app.input = sender;
+        let state = app.app.clone();
+        let mut press = |app: &mut GlassApp| {
+            app.toggle_queue(&state.lock());
+            let message = sent.try_recv().expect("a message");
+            drop(state.lock().dispatch(message));
+            state.lock().screen.clone()
+        };
+        app.app.lock().screen = Screen::Songs;
+        assert_eq!(press(&mut app), Screen::Queue);
+        assert_eq!(press(&mut app), Screen::Songs);
+        // Opened on the queue, with nothing before it.
+        app.app.lock().screen = Screen::Queue;
+        app.app.lock().history.clear();
+        assert_eq!(press(&mut app), Screen::Home);
     }
 }

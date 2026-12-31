@@ -91,12 +91,7 @@ impl GlassApp {
                 });
             }
             let count = |count: usize| count.to_string();
-            let playlists = app.playlists.len()
-                + app
-                    .local_playlists
-                    .iter()
-                    .filter(|playlist| playlist.apple_id.is_none())
-                    .count();
+            let playlists = app.playlists.len() + app.visible_local_playlists().count();
             let plays = app.listening.as_ref().map(|views| views[0].plays);
             figures(
                 ui,

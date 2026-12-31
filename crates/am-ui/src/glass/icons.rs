@@ -104,8 +104,12 @@ impl Icon {
 
     /// Draws it centred on `center`, one texel to each pixel of the screen.
     pub(super) fn draw(&self, ui: &mut Ui, center: Vec2, color: Color) {
+        self.draw_width(ui, center, color, self.width);
+    }
+
+    pub(super) fn draw_width(&self, ui: &mut Ui, center: Vec2, color: Color, width: f32) {
         let density = ui.ctx.pixels_per_point.max(0.5);
-        let wanted = (self.width * density).round().max(1.0) as u32;
+        let wanted = (width * density).round().max(1.0) as u32;
         let key = crate::glyphs::image_key(("player-icon", self.name, wanted));
         let (image, height) = match ui.ctx.try_get::<(ImageId, u32)>(key) {
             Some(stored) => stored,

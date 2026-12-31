@@ -267,3 +267,108 @@ async fn settings_selection_stays_with_the_detail_on_neutral_artwork() {
     }
     services.engine.shutdown();
 }
+
+/// Run the layout itself so CI also checks headers without a graphics device.
+#[tokio::test]
+async fn compact_settings_headings_use_the_space_beside_back() {
+    use crate::preferences::Page;
+    use rust_glass::accessibility::Role;
+    let services = services().await;
+    let mut app = preview_app(services.clone());
+    for width in [320.0, 390.0] {
+        let mut ctx = Context::new();
+        ctx.set_accessibility(true);
+        app.setup(&mut ctx);
+        ctx.theme.reduce_motion = true;
+        let mut time = 0.0;
+        for language in crate::glass::LANGUAGES {
+            crate::lang::tests::only_here(language.tag);
+            for page in Page::CATEGORIES {
+                {
+                    let mut state = app.app.lock();
+                    state.screen = Screen::Settings;
+                    drop(state.open_settings(Some(page), None));
+                }
+                time += 1.0 / 60.0;
+                ctx.begin_frame(vec2(width, 620.0), 1.0, time, &[]);
+                app.update(&mut ctx, &rust_glass::FrameInfo::default());
+                ctx.end_frame();
+                let nodes = ctx.access_nodes();
+                let back = nodes.iter().find(|n| n.label == tr("Back")).unwrap().rect;
+                let title = nodes
+                    .iter()
+                    .find(|n| n.role == Role::Heading && n.label == page.title())
+                    .unwrap()
+                    .rect;
+                let edge = width - spacing::XL;
+                assert!(
+                    title.min.x >= back.max.x && title.max.x <= edge + 0.5,
+                    "{} at {width}: {title:?}",
+                    page.title()
+                );
+                assert!(title.max.y <= back.min.y + 70.0);
+                let style = TextStyle::new(23.0)
+                    .weight(Weight::Bold)
+                    .wrap(edge - title.min.x);
+                let uncut = ctx.text.layout(page.title(), &style).size;
+                assert!(
+                    (title.size() - uncut).length() < 0.5,
+                    "{} at {width}",
+                    page.title()
+                );
+            }
+        }
+    }
+    services.engine.shutdown();
+}
+
+#[tokio::test]
+#[ignore = "requires a GPU; exercises the control through Settings"]
+async fn integrations_pause_is_reachable_in_both_settings_layouts() {
+    use crate::preferences::Page;
+    use rust_glass::input::Event;
+    let services = services().await;
+    for (w, h) in [(390, 844), (1280, 900)] {
+        let mut app = preview_app(services.clone());
+        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+        app.input = tx;
+        {
+            let mut state = app.app.lock();
+            state.screen = Screen::Settings;
+            state.preferences.page = Some(Page::Integrations);
+        }
+        let mut host = Headless::new(w, h, 1.).unwrap();
+        host.ctx.set_accessibility(true);
+        app.setup(&mut host.ctx);
+        host.settle(&mut app, 0.6);
+        for paused in [true, false] {
+            let at = host
+                .ctx
+                .access_nodes()
+                .iter()
+                .find(|n| n.label.starts_with(tr("Pause Sharing")))
+                .expect("sharing switch")
+                .rect
+                .center();
+            assert!(host.ctx.screen.contains(at));
+            for event in [Event::PointerMoved(at), Event::TouchDown, Event::PointerUp] {
+                host.step(&mut app, 1. / 60., &[event]);
+            }
+            let mut state = app.app.lock();
+            let toggles: Vec<_> = std::iter::from_fn(|| rx.try_recv().ok())
+                .filter_map(|m| match m {
+                    Message::PauseSharing(on) => Some(on),
+                    _ => None,
+                })
+                .collect();
+            assert_eq!(toggles, [paused]);
+            drop(state.dispatch(Message::PauseSharing(paused)));
+            assert_eq!(state.lastfm.sharing_paused, paused);
+            assert_eq!(state.config().paused_sharing, paused);
+            drop(state);
+            host.settle(&mut app, 0.4);
+            save_preview(&host, w, h, &format!("integrations-paused-{paused}-{w}"));
+        }
+    }
+    services.engine.shutdown();
+}

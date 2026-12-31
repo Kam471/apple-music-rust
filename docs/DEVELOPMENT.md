@@ -8,6 +8,7 @@ How apple-music-rust is built, configured and organised. For what the app does, 
 > documentation and can change without notice.
 
 - [Build and run](#build-and-run)
+- [Apple TV (beta)](#apple-tv-beta)
 - [Command line](#command-line)
 - [Configuration](#configuration)
 - [Architecture](#architecture)
@@ -45,15 +46,33 @@ Francisco there or on the system, `crates/am-ui/src/apple_fonts.rs` takes it fro
 | File or folder | Content |
 |---|---|
 | `config.toml` | settings |
-| `session.json` and the device files | credentials and device state, kept on this computer only |
+| `session.json` and the device files | credentials and device state, kept on this computer only; the session is encrypted for the user (DPAPI on Windows, a key in the Keychain or in the Secret Service elsewhere, when there is one) |
 | `ui-state.json` | window, page, queue, position, shuffle and repeat |
 | `lastfm.dat` | optional Last.fm registration, session, preferences and pending scrobbles |
 | `tokens/`, `artwork/`, `logs/` | caches and logs |
 | SQLite database | library, history, favourites and song analysis |
 
+## Apple TV (beta)
+
+The app is installed from a Mac with Xcode; there is no file to download and open on the TV.
+It has only been run on the simulator: signing in and playing on a real Apple TV are untried.
+
+You need Xcode with its tvOS components and Rust from [rustup](https://rustup.rs).
+
+- **Simulator:** `bash scripts/tvos/simulator.sh` builds, opens the app and saves a picture in
+  `target/tvos/`. `CONFIGURATION=Debug` builds faster.
+- **Apple TV:** open `scripts/tvos/AMRust.xcodeproj`, choose your team under *Signing &
+  Capabilities* (change the bundle identifier if Apple says it is taken), pair the TV in
+  *Window > Devices and Simulators*, choose it and press Run. With a free Apple ID the app stops
+  opening after 7 days and has to be installed again.
+
+What differs from the computers: files live in the caches, which tvOS may empty while the app is
+closed (you would sign in again); there are no music videos, moving covers, clipboard or updates
+from inside the app. `vendor/` holds local copies of the libraries that leave tvOS out.
+
 ## Updates
 
-At start, and every six hours, `crates/am-ui/src/update.rs` asks GitHub for the latest release of
+At start, and every five minutes, `crates/am-ui/src/update.rs` asks GitHub for the latest release of
 the repository named in `Cargo.toml`. A newer version is offered with *Install Now* or *Remind Me
 Later* (a day; a later version asks again at once). The button in the settings asks on demand.
 
@@ -98,8 +117,8 @@ logged. Unknown keys are rejected, so a typo doesn't go unnoticed. The schema is
 |---|---|---|
 | `output_mode` | `shared` | `shared` for the system mixer, `exclusive` for bit-perfect output |
 | `mode` | `pure-lossless` | `pure-lossless` or `automix` |
-| `volume` | `1.0` | digital gain; 1.0 leaves the samples alone |
-| `volume_step` | `0.05` | step of the mouse wheel and shortcuts, from 0.01 to 0.5 |
+| `volume` | `1.0` | digital gain, not the position of the slider, which is logarithmic; 1.0 leaves the samples alone |
+| `volume_step` | `0.05` | part of the volume slider moved by the mouse wheel and shortcuts, from 0.01 to 0.5 |
 | `device` | none | stable name of the output device |
 | `buffer_frames` | `2048` | frames decoded ahead, from 64 to 65536 |
 | `allow_conversion` | `true` | converts when song and device differ |
@@ -154,18 +173,23 @@ Rich Presence is off by default. Open Discord in Settings to preview the current
 eligible song or a labeled example on this computer. You can change the format,
 buttons and exclusions before you connect.
 
-Choose **Set Up Discord**, register your application in the
-[Developer Portal](https://discord.com/developers/applications), enter only its
-public Application ID and save. A build may supply an ID through
-`AM_DISCORD_APPLICATION_ID` at compile time. No bot, token or client secret is used.
-Run the [Discord desktop client](https://docs.discord.com/developers/topics/rpc),
+The player comes with its own public Application ID, so there is nothing to
+register. Run the [Discord desktop client](https://docs.discord.com/developers/topics/rpc),
 allow activity sharing in Discord, then turn on **Rich Presence** in the player.
-Saving a new ID leaves sharing off.
+No bot, token or client secret is used.
+
+To use your own application, register it in the
+[Developer Portal](https://discord.com/developers/applications), choose **Change**
+next to Application ID and save its public ID. Saving a new ID leaves sharing off.
+A build may replace the default through `AM_DISCORD_APPLICATION_ID` at compile time.
+
+Discord does not show you the buttons of your own activity: only other people see
+them. Check them from a second account or ask a friend.
 
 | Key | Default | Purpose |
 |---|---|---|
 | `enabled` | `false` | Open local IPC only when enabled |
-| `application_id` | empty | Override the public application ID |
+| `application_id` | empty | Replace the player's public application ID |
 | `display` | `song` | Show the app, first line (`song`) or second line (`artist`) on the status line |
 | `format` | `song` | Show song and artist, add album (`album`) or use your own text (`custom`) |
 | `first_line`, `second_line` | `{song}`, `{artist}` | Custom text accepts `{song}`, `{artist}`, `{album}` and `{quality}`. Leave a line blank to omit it |
@@ -209,22 +233,41 @@ Some keys are read but not used everywhere yet: `audio.mode`, `audio.allow_conve
 
 `AM_LOG` sets the log filter. The other `AM_…` variables are overrides for diagnostics,
 described where the code reads them; dumps and session files made with them are private.
+Those of `am-cloudsync` work only in a debug build.
 
 ### Last.fm
 
-The desktop player makes no Last.fm requests until the listener chooses **Connect**.
-The standard build includes no shared API credentials. Use **Settings → Last.fm → Set Up**
-with [your own API account](https://www.last.fm/api/accounts), or supply both
-`AM_LASTFM_API_KEY` and `AM_LASTFM_SHARED_SECRET` in the app’s environment at launch to go
-straight to **Connect**. Keep these values out of source, build logs and release packages.
-Last.fm [requires an active Pro subscription](https://www.last.fm/api/authentication).
+With a configured application, choose **Connect** in Settings → Integrations → Last.fm
+and approve the request on Last.fm. The player uses [Web Auth](https://www.last.fm/api/webauth).
+The listener does not need a developer account or a password field in the player.
 
-[Desktop authorization](https://www.last.fm/api/authspec) opens Last.fm in the system browser.
-Approve access there, then choose **Finish** in the player to exchange the single-use token for
-a session. The player never asks for a Last.fm password. To revoke access on the server, use
-[Last.fm’s application settings](https://www.last.fm/settings/applications).
+The temporary callback listens only on 127.0.0.1 during sign-in. The registration must
+accept a callback with a dynamically assigned port and path. The listener closes when
+approval arrives, after five minutes, or on cancellation. The return page confirms
+receipt. The player shows the account only once Last.fm accepts the exchange.
+
+A distributor who has explicit approval to include a registration in a desktop application
+can supply both `AM_LASTFM_APP_KEY` and `AM_LASTFM_APP_SECRET` at compile time. These values
+can be recovered from the executable and build artifacts. Never supply personal credentials
+to a release build. The repository and default build include no shared registration.
+
+For a personal setup use **Set Up** with [your own registration](https://www.last.fm/api/accounts).
+Alternatively, supply `AM_LASTFM_API_KEY` and `AM_LASTFM_SHARED_SECRET` at launch. This pair
+takes precedence. Personal values stay out of source and build logs.
+[Last.fm’s updated rules](https://support.last.fm/t/api-update-pro-will-not-be-required-to-use-scrobbling-methods/121188)
+allow existing registrations to sign in and scrobble without Pro. Creating a registration
+or using Love and Unlove requires Pro on the application owner’s account.
+
+**Manual Finish** retains the [older desktop flow](https://www.last.fm/api/desktopauth)
+for existing registrations. Last.fm has deprecated that flow. To revoke access on the
+server, use [Last.fm application settings](https://www.last.fm/settings/applications).
 
 #### Favourites and loved tracks
+
+[Last.fm allows existing registrations to scrobble without Pro](https://support.last.fm/t/api-update-pro-will-not-be-required-to-use-scrobbling-methods/121188).
+Love and Unlove still need Pro on the app owner's account. When Last.fm declines a rating
+for that reason, the player pauses ratings and keeps the session, scrobbles and Now Playing.
+**Try Again** allows future ratings without replaying old ones.
 
 **Love Favourites** is on for new connections. You can turn it off before connecting or at
 any time afterwards. Connections saved before this option existed leave it off until enabled.
@@ -283,8 +326,8 @@ or local sharing removes the corresponding pending plays after confirmation. **D
 or signing out of Apple Music clears the local connection, preferences, exclusions, counts and
 queue. Last.fm history is unchanged.
 
-Windows protects the file with the current user’s DPAPI key. Unix uses an owner-only file
-(mode 0600). The registration saved after approval includes the shared secret, even when
+Windows protects the file with the current user’s DPAPI key. macOS and Linux encrypt it with a key
+in the Keychain or in the Secret Service; without one, it is an owner-only file (mode 0600). The registration saved after approval includes the shared secret, even when
 supplied in the environment. Never share this file. An empty `lastfm.off` marker requests
 fresh authorization if a failed save or sign-out leaves an older connection on disk.
 

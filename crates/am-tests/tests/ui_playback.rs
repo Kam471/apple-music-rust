@@ -252,6 +252,23 @@ async fn control_messages_stay_responsive() {
     );
 }
 
+/// The slider moves in decibels, while the configuration keeps the gain.
+#[tokio::test]
+async fn volume_slider_saves_its_gain() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let services = services(dir.path()).await;
+    let (mut app, _task) = App::new(services.clone());
+    let saved = || services.config.lock().audio.volume;
+
+    app.dispatch(Message::SetVolume(0.5));
+    assert!((saved() - 0.1).abs() < 0.0001, "{}", saved());
+    app.dispatch(Message::SetVolume(0.0));
+    assert_eq!(saved(), 0.0);
+    app.dispatch(Message::SetVolume(1.0));
+    assert_eq!(saved(), 1.0);
+    services.engine.shutdown();
+}
+
 /// Services whose engine events are written by the test, plus two tracks in the catalog.
 async fn scripted_services(
     dir: &std::path::Path,
@@ -586,6 +603,7 @@ fn open_playlist_for_test(
         curator: None,
         modified: None,
         copyright: None,
+        share_id: None,
         editable: false,
     };
     let _ = app.dispatch(Message::PlaylistLoaded {

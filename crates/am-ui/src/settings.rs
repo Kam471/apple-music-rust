@@ -274,6 +274,7 @@ impl App {
                 if before == format {
                     return Task::none();
                 }
+                self.sync_preloader();
                 return self.reopen_in(format);
             }
             Message::ToggleBitPerfect => return self.toggle_bit_perfect(),
@@ -285,6 +286,26 @@ impl App {
             } => return self.outputs_changed(mode, key, name, result),
             Message::SetTransition(transition) => {
                 self.services.config.lock().audio.transition = transition;
+            }
+            Message::ToggleGapless => {
+                let enabled = {
+                    let mut config = self.services.config.lock();
+                    config.audio.gapless = !config.audio.gapless;
+                    config.audio.gapless
+                };
+                if !enabled {
+                    self.forget_transition();
+                }
+            }
+            Message::SetPreloadCount(count) => {
+                let (min, max) = am_config::AppleMusicConfig::PRELOAD_RANGE;
+                let count = count.clamp(min, max);
+                self.services.config.lock().apple_music.preload_count = count;
+                if count == 0 {
+                    self.preloader.clear();
+                } else {
+                    self.sync_preloader();
+                }
             }
             Message::SetFade(seconds) => {
                 let (least, most) = am_config::AudioConfig::FADES;

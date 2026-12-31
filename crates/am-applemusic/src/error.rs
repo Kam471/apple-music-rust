@@ -10,6 +10,8 @@ pub enum AppleError {
     Json(#[from] serde_json::Error),
     #[error("url: {0}")]
     Url(#[from] url::ParseError),
+    #[error("disallowed url: {0}")]
+    DisallowedUrl(String),
     #[error("no developer token could be found in the web bundle")]
     TokenNotFound,
     #[error("developer token is malformed")]

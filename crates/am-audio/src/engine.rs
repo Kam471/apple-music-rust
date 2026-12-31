@@ -30,6 +30,7 @@ use am_core::effect::Effect;
 
 use crate::effect::Reverb;
 use crate::error::{EngineError, Result};
+use crate::late_night::LateNight;
 use crate::limiter::Limiter;
 use crate::ring::RingBuffer;
 use crate::source::{FileTrackSource, TrackSource};
@@ -659,6 +660,12 @@ pub struct Mixer {
     fade: Option<Fade>,
     /// The frame of the first deck at which the second one takes its place.
     splice: Option<u64>,
+    /// True when `b` is queued for zero-fade gapless handoff at `a`'s EOF.
+    gapless_pending: bool,
+    /// Set by the audio callback after swapping `b` into `a`, cleared by control loop.
+    gapless_swapped: bool,
+    /// Retired `a` deck parked here so deallocation happens off the audio thread.
+    retired: Option<Arc<Deck>>,
     volume: f32,
     scratch_a: Vec<u8>,
     scratch_b: Vec<u8>,
@@ -680,6 +687,9 @@ impl Mixer {
             b: None,
             fade: None,
             splice: None,
+            gapless_pending: false,
+            gapless_swapped: false,
+            retired: None,
             volume,
             scratch_a: Vec::new(),
             scratch_b: Vec::new(),
@@ -694,10 +704,46 @@ impl Mixer {
         }
     }
 
+    /// Seamlessly promotes `b` into `a` at EOF without allocating or dropping `a`
+    /// on the audio thread. When `exact` is `Some`, exclusive mode requires an exact
+    /// device format match before swapping.
+    fn swap_gapless(&mut self, exact: Option<DeviceFormat>) -> Option<Arc<Deck>> {
+        if !self.gapless_pending || self.fade.is_some() {
+            return None;
+        }
+        let a = self.a.as_ref()?;
+        if !a.is_over() {
+            return None;
+        }
+        let b = self.b.as_ref()?;
+        if b.is_over() || b.buffered_frames() == 0 {
+            return None;
+        }
+        let compatible = match exact {
+            Some(fmt) => format_of(&b.quality) == fmt,
+            None => {
+                a.quality.sample_rate == b.quality.sample_rate
+                    && a.quality.channels == b.quality.channels
+            }
+        };
+        if !compatible {
+            return None;
+        }
+        self.gapless_pending = false;
+        self.gapless_swapped = true;
+        // Park the old deck for the control loop to drop (never free on callback).
+        let old = std::mem::replace(&mut self.a, self.b.take());
+        if let Some(prev) = self.retired.replace(old?) {
+            // Unlikely back-to-back swap before a tick; keep retiring safe.
+            drop(prev);
+        }
+        self.a.clone()
+    }
+
     /// Whether the sound may be louder than what the device takes.
     fn may_exceed(&self) -> bool {
         let shaping = |deck: &Arc<Deck>| deck.voice.lock().is_shaping();
-        self.fade.is_some() || self.a.as_ref().is_some_and(shaping)
+        self.fade.is_some() || self.tone.late_night || self.a.as_ref().is_some_and(shaping)
     }
 
     /// Starts a short fade to silence before the queued audio is dropped for a seek.
@@ -825,19 +871,29 @@ impl Mixer {
     }
 
     /// Pops frames from the single active deck, applying the current volume.
+    /// When `gapless_pending` is armed and `a` reaches EOF mid-callback, `b` is
+    /// promoted immediately so zero silence frames sit between tracks.
     fn pull(&mut self, out: &mut [u8], frames: usize) -> usize {
         let Some(deck) = self.a.as_ref() else {
             return 0;
         };
         let fb = deck.taken_bytes();
-        let got = deck.take(&mut out[..frames * fb], &self.tone);
+        let mut got = deck.take(&mut out[..frames * fb], &self.tone);
+        let mut pulled_frames = got / fb;
+        if pulled_frames < frames {
+            if let Some(next_deck) = self.swap_gapless(None) {
+                let extra = next_deck.take(&mut out[got..frames * fb], &self.tone);
+                got += extra;
+                pulled_frames = got / fb;
+            }
+        }
         if got > 0 {
             if (self.volume - 1.0).abs() > f32::EPSILON {
                 crate::gain::apply(&mut out[..got], MIXED, self.volume);
             }
-            self.apply_seek_gain(&mut out[..got], got / fb, MIXED, fb);
+            self.apply_seek_gain(&mut out[..got], pulled_frames, MIXED, fb);
         }
-        got / fb
+        pulled_frames
     }
 
     /// Sums both decks with equal-power gains while a fade is armed.
@@ -937,7 +993,12 @@ impl Packer for DirectPacker {
             return 0;
         };
         let end = (frames * width).min(out.len());
-        let got = deck.take_untouched(&mut out[..end]);
+        let mut got = deck.take_untouched(&mut out[..end]);
+        if got < frames {
+            if let Some(next_deck) = mixer.swap_gapless(Some(format)) {
+                got += next_deck.take_untouched(&mut out[got * width..end]);
+            }
+        }
         let heard = &mut out[..got * width];
         mixer.apply_seek_gain(heard, got, format.sample_kind, width);
         drop(mixer);
@@ -966,6 +1027,7 @@ pub struct MixerPacker {
     scratch: Vec<u8>,
     converted: Vec<u8>,
     meter: Meter,
+    late_night: LateNight,
     limiter: Limiter,
     reverb: Reverb,
     /// The last frames heard without a conversion, for one that begins there.
@@ -988,6 +1050,7 @@ impl MixerPacker {
                 scratch: Vec::new(),
                 converted: Vec::new(),
                 meter,
+                late_night: LateNight::default(),
                 limiter: Limiter::default(),
                 reverb: Reverb::default(),
                 recent: Vec::with_capacity(crate::resample::HALF * 64),
@@ -1016,16 +1079,24 @@ impl Packer for MixerPacker {
         let sink = *self.sink.lock();
         let channels = usize::from(sink.channels);
         let width = channels * MIXED.bytes();
-        let (wanted, volume, levels, room) = {
+        let (wanted, volume, levels, room, late_night) = {
             let mixer = self.mixer.lock();
             let volume = f32::from_bits(mixer.after.load(Ordering::Relaxed));
             let room = mixer.effect.reverb;
-            (mixer.may_exceed(), volume, mixer.levels.clone(), room)
+            (
+                mixer.may_exceed(),
+                volume,
+                mixer.levels.clone(),
+                room,
+                mixer.tone.late_night,
+            )
         };
         let end = (frames * width).min(out.len());
         let format = (channels, sink.sample_rate);
         let filled = self.reverb.apply(&mut out[..end], filled, format, room);
-        let wanted = wanted || self.reverb.is_heard();
+        self.late_night
+            .apply(&mut out[..end], filled, format, late_night);
+        let wanted = wanted || self.reverb.is_heard() || self.late_night.is_active();
         self.limiter.lowest = 1.0;
         let filled = self
             .limiter
@@ -1385,6 +1456,7 @@ fn control_loop(
             Err(RecvTimeoutError::Disconnected) => break,
             Err(RecvTimeoutError::Timeout) => {
                 fall_asleep(&mut ctl, &events);
+                follow_gapless(&mut ctl, &events);
                 begin_next(&mut ctl, &events);
                 follow_mix(&mut ctl, &events);
                 report_position(&mut ctl, &events);
@@ -1438,7 +1510,11 @@ fn control_loop(
                     m.settle();
                     m.b = None;
                     m.splice = None;
+                    m.gapless_pending = false;
+                    m.gapless_swapped = false;
+                    let retired = m.retired.take();
                     drop(m);
+                    drop(retired);
                     end_mix(&mut ctl, &events);
                 }
                 // Rebuild for whatever is loaded, so the change is audible at once.
@@ -1494,13 +1570,19 @@ fn control_loop(
                 drop(sink);
                 ctl.sink_format = None;
                 end_mix(&mut ctl, &events);
-                let deck = ctl.mixer.lock().a.take();
-                if let Some(deck) = deck {
-                    deck.retire();
-                }
-                ctl.mixer.lock().b = None;
-                ctl.mixer.lock().fade = None;
-                ctl.mixer.lock().splice = None;
+                let retired = {
+                    let mut m = ctl.mixer.lock();
+                    if let Some(deck) = m.a.take() {
+                        deck.retire();
+                    }
+                    m.b = None;
+                    m.fade = None;
+                    m.splice = None;
+                    m.gapless_pending = false;
+                    m.gapless_swapped = false;
+                    m.retired.take()
+                };
+                drop(retired);
                 ctl.next = None;
                 ctl.ended_reported = false;
                 set_transport(&mut ctl, Transport::Idle, &events);
@@ -1568,20 +1650,45 @@ fn control_loop(
                     m.a = Some(deck);
                 }
             }
-            // Songs follow one another without a passage: the end of the current one
-            // begins the next.
-            Ok(Command::QueueNext { .. } | Command::QueueBlend { .. } | Command::Crossfade(_))
-                if ctl.is_exclusive() => {}
+            // Mixes and crossfades cannot run on an exclusive bit-perfect device.
+            // Zero-fade gapless `QueueNext` is allowed below when formats match exactly.
+            Ok(Command::QueueBlend { .. } | Command::Crossfade(_)) if ctl.is_exclusive() => {}
+            Ok(Command::QueueNext { fade, .. }) if ctl.is_exclusive() && !fade.is_zero() => {}
             Ok(Command::QueueNext { id, source, fade }) => {
                 let mut m = ctl.mixer.lock();
                 let current = m.a.as_ref().map(|deck| deck.quality);
                 if let Some(current) = current.filter(|_| m.fade.is_none()) {
                     let quality = source.quality();
-                    let source = crate::matched::matched(source, current);
+                    let gapless = fade.is_zero();
                     let capacity = buffer_capacity(&ctl.config);
+                    if ctl.is_exclusive() {
+                        // Exclusive gapless never resamples or alters samples. Only queue
+                        // when the next track matches the open device format exactly.
+                        let next_fmt = format_of(&quality);
+                        if next_fmt != format_of(&current) || ctl.sink_format != Some(next_fmt) {
+                            continue;
+                        }
+                        let deck = Deck::converted(source, quality, capacity);
+                        deck.begin();
+                        m.b = Some(deck);
+                        m.gapless_pending = true;
+                        m.gapless_swapped = false;
+                        drop(m);
+                        ctl.next = Some(Next {
+                            id,
+                            quality,
+                            fade,
+                            mix: None,
+                            current: None,
+                        });
+                        continue;
+                    }
+                    let source = crate::matched::matched(source, current);
                     let deck = Deck::converted(source, quality, capacity);
                     deck.begin();
                     m.b = Some(deck);
+                    m.gapless_pending = gapless;
+                    m.gapless_swapped = false;
                     drop(m);
                     ctl.next = Some(Next {
                         id,
@@ -1611,6 +1718,7 @@ fn control_loop(
                         }
                         m.b = Some(deck);
                         m.splice = Some(at);
+                        m.gapless_pending = false;
                         drop(m);
                         ctl.next = Some(Next {
                             id,
@@ -1623,11 +1731,13 @@ fn control_loop(
                 }
             }
             Ok(Command::DropNext) => {
+                follow_gapless(&mut ctl, &events);
                 follow_mix(&mut ctl, &events);
                 if ctl.next.take().is_some() {
                     let mut m = ctl.mixer.lock();
                     m.b = None;
                     m.splice = None;
+                    m.gapless_pending = false;
                 } else if let Some(at) = go_back(&mut ctl) {
                     let mut m = ctl.mixer.lock();
                     if let Some(deck) = m.a.clone() {
@@ -1699,21 +1809,29 @@ fn silence(ctl: &mut Control, events: &Sender<Event>) {
         mixing.new.retire();
     }
     end_mix(ctl, events);
-    let mut m = ctl.mixer.lock();
-    for deck in [m.a.take(), m.b.take()].into_iter().flatten() {
+    let (a, b, retired) = {
+        let mut m = ctl.mixer.lock();
+        m.fade = None;
+        m.splice = None;
+        m.gapless_pending = false;
+        m.gapless_swapped = false;
+        m.end_seek_fade();
+        (m.a.take(), m.b.take(), m.retired.take())
+    };
+    for deck in [a, b].into_iter().flatten() {
         deck.retire();
     }
-    m.fade = None;
-    m.splice = None;
-    m.end_seek_fade();
+    drop(retired);
 }
 
 /// Goes on with the prepared song at once, if it can be heard from its beginning.
 fn play_next(ctl: &mut Control, id: String, events: &Sender<Event>) {
+    follow_gapless(ctl, events);
     let ready = ctl.next.take();
     let ready = ready.filter(|next| next.id == id && next.mix.is_none());
     let deck = ready.and_then(|next| {
         let mut m = ctl.mixer.lock();
+        m.gapless_pending = false;
         let deck = m.b.take_if(|deck| !deck.is_over())?;
         Some((next, deck))
     });
@@ -1809,7 +1927,7 @@ fn follow_mix(ctl: &mut Control, events: &Sender<Event>) {
         mixing.handed = true;
         mixing.old.finished.store(true, Ordering::Release);
         let (id, quality) = (mixing.id.clone(), mixing.quality);
-        announce(ctl, id, quality, events);
+        announce(ctl, id, quality, true, events);
     }
     let over = ctl
         .mixing
@@ -1851,6 +1969,25 @@ impl Mixing {
     }
 }
 
+/// Drops any deck parked by a gapless callback swap and emits [`Event::NextStarted`].
+fn follow_gapless(ctl: &mut Control, events: &Sender<Event>) {
+    let (swapped, retired) = {
+        let mut m = ctl.mixer.lock();
+        let swapped = std::mem::take(&mut m.gapless_swapped);
+        (swapped, m.retired.take())
+    };
+    drop(retired);
+    if !swapped {
+        return;
+    }
+    if let Some(next) = ctl
+        .next
+        .take_if(|next| next.mix.is_none() && next.fade.is_zero())
+    {
+        announce(ctl, next.id, next.quality, false, events);
+    }
+}
+
 /// Starts the prepared song once the current one is near enough to its end.
 fn begin_next(ctl: &mut Control, events: &Sender<Event>) {
     if ctl.transport != Transport::Playing {
@@ -1868,8 +2005,13 @@ fn begin_next(ctl: &mut Control, events: &Sender<Event>) {
             // It cannot be heard. The current song ends by itself, and the
             // attempt to play this one tells what is wrong.
             m.b = None;
+            m.gapless_pending = false;
             drop(m);
             ctl.next = None;
+            return;
+        }
+        // Zero-fade gapless swaps run directly inside the audio callback.
+        if next.fade.is_zero() {
             return;
         }
         let rate = f64::from(a.quality.sample_rate);
@@ -1890,13 +2032,19 @@ fn begin_next(ctl: &mut Control, events: &Sender<Event>) {
         next.quality
     };
     if let Some(next) = ctl.next.take() {
-        announce(ctl, next.id, quality, events);
+        announce(ctl, next.id, quality, true, events);
     }
 }
 
 /// Tells that the song `id` is the current one from now on.
-fn announce(ctl: &Control, id: String, quality: SourceQuality, events: &Sender<Event>) {
-    let path = ctl.path_of(&quality, &quality, true);
+fn announce(
+    ctl: &Control,
+    id: String,
+    quality: SourceQuality,
+    mixed: bool,
+    events: &Sender<Event>,
+) {
+    let path = ctl.path_of(&quality, &quality, mixed);
     let label = id.clone();
     let _ = events.send(Event::NextStarted { id });
     let _ = events.send(Event::Prepared {
@@ -2085,16 +2233,21 @@ fn load_deck(
     }
     end_mix(ctl, events);
     let label = deck.label.clone();
-    {
+    let (old, retired) = {
         let mut m = ctl.mixer.lock();
-        if let Some(old) = m.a.take() {
-            old.retire();
-        }
+        let old = m.a.take();
         m.b = None;
         m.fade = None;
         m.splice = None;
+        m.gapless_pending = false;
+        m.gapless_swapped = false;
         m.a = Some(deck);
+        (old, m.retired.take())
+    };
+    if let Some(old) = old {
+        old.retire();
     }
+    drop(retired);
     ctl.ended_reported = false;
     let deck = ctl.mixer.lock().a.clone();
     match (resume, deck) {
@@ -2398,6 +2551,85 @@ mod tests {
         assert_eq!(frames, 16);
         let out: Vec<u8> = shorts(&out).iter().flat_map(|x| x.to_le_bytes()).collect();
         assert_eq!(out, data, "the pure path must not touch a single sample");
+    }
+
+    #[test]
+    fn gapless_shared_pull_seams_exact_samples_in_one_callback() {
+        // 4 stereo S16 frames (16 bytes) followed immediately by 4 more frames.
+        let first: Vec<u8> = (0..16u8).collect();
+        let second: Vec<u8> = (16..32u8).collect();
+        let deck_a = Deck::start(Box::new(PatternSource::new(first.clone())), 8192);
+        let deck_b = Deck::start(Box::new(PatternSource::new(second.clone())), 8192);
+        wait_for_fill(&deck_a, first.len());
+        wait_for_fill(&deck_b, second.len());
+        deck_a.join();
+
+        let mut mixer = Mixer::new(1.0);
+        mixer.a = Some(deck_a);
+        mixer.b = Some(deck_b);
+        mixer.gapless_pending = true;
+
+        let mut out = vec![0u8; 8 * 8];
+        let frames = mixer.pull(&mut out, 8);
+        assert_eq!(frames, 8);
+        assert!(mixer.gapless_swapped);
+        assert!(!mixer.gapless_pending);
+        assert!(mixer.retired.is_some());
+        assert!(mixer.b.is_none());
+
+        let actual: Vec<u8> = shorts(&out).iter().flat_map(|x| x.to_le_bytes()).collect();
+        let mut expected = first;
+        expected.extend_from_slice(&second);
+        assert_eq!(actual, expected);
+    }
+
+    #[test]
+    fn gapless_direct_packer_swaps_only_on_exact_format_match() {
+        let first: Vec<u8> = (0..16u8).collect();
+        let second: Vec<u8> = (16..32u8).collect();
+        let fmt = DeviceFormat::new(SampleKind::S16, 44_100, 2);
+
+        // Matching format swaps bit-exactly in one callback.
+        let deck_a = Deck::start(Box::new(PatternSource::new(first.clone())), 8192);
+        let deck_b = Deck::start(Box::new(PatternSource::new(second.clone())), 8192);
+        wait_for_fill(&deck_a, first.len());
+        wait_for_fill(&deck_b, second.len());
+        deck_a.join();
+
+        let mixer = Arc::new(Mutex::new(Mixer::new(1.0)));
+        {
+            let mut m = mixer.lock();
+            m.a = Some(deck_a);
+            m.b = Some(deck_b);
+            m.gapless_pending = true;
+        }
+        let mut packer = DirectPacker::new(mixer.clone(), fmt);
+        let mut out = vec![0u8; 32];
+        assert_eq!(packer.fill(&mut out, 8), 8);
+        let mut expected = first.clone();
+        expected.extend_from_slice(&second);
+        assert_eq!(out, expected);
+        assert!(mixer.lock().gapless_swapped);
+
+        // Mismatched sample rate must NOT swap into the exclusive sink.
+        let deck_a = Deck::start(Box::new(PatternSource::new(first.clone())), 8192);
+        let deck_b = Deck::start(Box::new(PatternSource::new(second).with_rate(96_000)), 8192);
+        wait_for_fill(&deck_a, first.len());
+        wait_for_fill(&deck_b, 16);
+        deck_a.join();
+
+        let mixer = Arc::new(Mutex::new(Mixer::new(1.0)));
+        {
+            let mut m = mixer.lock();
+            m.a = Some(deck_a);
+            m.b = Some(deck_b);
+            m.gapless_pending = true;
+        }
+        let mut packer = DirectPacker::new(mixer.clone(), fmt);
+        let mut out = vec![0u8; 32];
+        assert_eq!(packer.fill(&mut out, 8), 4);
+        assert!(!mixer.lock().gapless_swapped);
+        assert!(mixer.lock().b.is_some());
     }
 
     #[test]

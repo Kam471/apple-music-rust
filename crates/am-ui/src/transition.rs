@@ -38,6 +38,8 @@ const WORDS: Duration = Duration::from_secs(5);
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 enum Passage {
+    /// Zero-fade handoff right at track EOF (used for `Transition::None` and exclusive mode).
+    Gapless,
     Fade(Duration),
     AutoMix(MixLength),
 }
@@ -116,6 +118,7 @@ struct Opener {
     apple: Option<Arc<am_applemusic::AppleClient>>,
     keys: Arc<dyn am_applemusic::KeySource>,
     ram_cache: Option<Arc<am_applemusic::RamCachePolicy>>,
+    preloader: Option<am_applemusic::PreloadManager>,
     format: am_core::AudioFormat,
 }
 
@@ -125,6 +128,7 @@ impl Opener {
         let small = Self {
             format: am_core::AudioFormat::Normal,
             ram_cache: None,
+            preloader: None,
             ..self.clone()
         };
         let (source, words) = tokio::join!(small.open(id, downloaded), self.words(id));
@@ -164,6 +168,18 @@ impl Opener {
         }
         let apple = self.apple.as_ref();
         let apple = apple.ok_or(tr("Apple Music is not connected"))?;
+        if let Some(entry) = self
+            .preloader
+            .as_ref()
+            .and_then(|preloader| preloader.take_for_playback(id, self.format))
+        {
+            match entry.open_source().await {
+                Ok(opened) => return Ok(Box::new(opened)),
+                Err(error) => {
+                    tracing::debug!(song_id = id, %error, "preloaded transition open failed, retrying fresh");
+                }
+            }
+        }
         let opened = am_applemusic::AppleTrackSource::open(
             apple,
             id,
@@ -226,12 +242,13 @@ fn album_goes_on(track: &Track, next: &Track) -> bool {
 impl App {
     fn passage(&self) -> Option<Passage> {
         let audio = &self.services.config.lock().audio;
-        // Two songs heard together are neither of them bit by bit.
+        // Exclusive mode never sums or fades two tracks; zero-fade gapless keeps
+        // samples untouched when formats match.
         if audio.output_mode.is_exclusive() {
-            return None;
+            return audio.gapless.then_some(Passage::Gapless);
         }
         match audio.transition {
-            Transition::None => None,
+            Transition::None => audio.gapless.then_some(Passage::Gapless),
             Transition::Fade => Some(Passage::Fade(Duration::from_secs_f32(
                 audio.fade_secs.clamp(1.0, 12.0),
             ))),
@@ -241,6 +258,89 @@ impl App {
                 am_config::MixLength::Long => MixLength::Long,
             })),
         }
+    }
+
+    /// Synchronizes the 2-tier background preloader with the upcoming queue window.
+    pub(crate) fn sync_preloader(&self) {
+        let (preload_count, format) = {
+            let config = self.services.config.lock();
+            (
+                usize::from(config.apple_music.preload_count.min(5)),
+                config.apple_music.format,
+            )
+        };
+        if preload_count == 0
+            || self.repeat == Repeat::One
+            || self.on_radio()
+            || self.stops_after_song()
+            || self.pending_restore.is_some()
+        {
+            self.preloader.clear();
+            return;
+        }
+        let Some(apple) = self.services.apple.read().clone() else {
+            self.preloader.clear();
+            return;
+        };
+        if !self.loading.may_look_ahead(Instant::now())
+            || !matches!(self.transport, Transport::Playing | Transport::Paused)
+        {
+            return;
+        }
+        let mut window = Vec::with_capacity(preload_count);
+        let mut cursor = self.queue_index;
+        let len = self.queue.len();
+        // Past a shuffled boundary only the opener is known. Once it starts
+        // the new queue will supply the rest of the preload window.
+        let preload_count = if self.shuffled_repeat() {
+            preload_count.min(len.saturating_sub(cursor + 1).max(1))
+        } else {
+            preload_count
+        };
+        for offset in 0..preload_count {
+            let next_index = if offset == 0 {
+                self.following_index()
+            } else if cursor + 1 < len {
+                Some(cursor + 1)
+            } else if self.repeat == Repeat::All && len > 1 {
+                Some(0)
+            } else {
+                None
+            };
+            let Some(next_index) = next_index else {
+                break;
+            };
+            if next_index == self.queue_index {
+                break;
+            }
+            cursor = next_index;
+            let Some(track) = self.queue.get(cursor) else {
+                break;
+            };
+            let id = track.id.0.as_str();
+            if am_applemusic::radio::is_radio(id)
+                || am_catalog::is_local(id)
+                || self.is_downloaded(id)
+            {
+                continue;
+            }
+            let tier = if offset == 0 {
+                am_applemusic::PreloadTier::Hot
+            } else {
+                am_applemusic::PreloadTier::Warm
+            };
+            window.push(am_applemusic::PreloadRequest {
+                song_id: id.to_owned(),
+                tier,
+            });
+        }
+        self.preloader.sync_window(
+            &window,
+            format,
+            apple,
+            self.services.key_source.clone(),
+            Some(self.services.ram_cache.clone()),
+        );
     }
 
     /// Two songs are being mixed right now.
@@ -307,6 +407,29 @@ impl App {
         let nears = |fade: Duration| left <= fade.as_millis() as u64 + LEAD_MS;
         let Some(song) = self.upcoming_song.as_mut() else {
             let stage = match passage {
+                Passage::Gapless => {
+                    if left > LEAD_MS {
+                        return Task::none();
+                    }
+                    // In exclusive mode, only pre-queue when the upcoming track matches
+                    // the active sink format; otherwise keep it Hot in RAM so TrackEnded
+                    // switches the DAC rate cleanly without spawning a mismatched deck.
+                    if self.is_direct() {
+                        let Some(sink_fmt) = self.path.sink_format else {
+                            return Task::none();
+                        };
+                        let format = self.config().apple_music.format;
+                        if let Some((_, next_q)) = self.preloader.peek(&next.id.0, format) {
+                            let matches = sink_fmt.sample_kind == next_q.sample_kind
+                                && sink_fmt.sample_rate == next_q.sample_rate
+                                && sink_fmt.channels == next_q.channels.count();
+                            if !matches {
+                                return Task::none();
+                            }
+                        }
+                    }
+                    Stage::Preparing
+                }
                 Passage::Fade(fade) if !nears(fade) => return Task::none(),
                 Passage::AutoMix(_) if position < CALM_MS && left > HURRY_MS => {
                     return Task::none();
@@ -400,6 +523,7 @@ impl App {
             apple: self.services.apple.read().clone(),
             keys: self.services.key_source.clone(),
             ram_cache: Some(self.services.ram_cache.clone()),
+            preloader: Some(self.preloader.clone()),
             format: self.config().apple_music.format,
         }
     }
@@ -620,13 +744,28 @@ impl App {
         result: Result<(), String>,
         source: SourceSlot,
     ) {
+        let direct = self.is_direct();
+        let sink_format = self.path.sink_format;
         let Some(song) = self.upcoming_song.as_mut().filter(|song| song.id == id) else {
             return;
         };
         match (result, source.take()) {
             (Ok(()), Some(source)) => {
+                if direct && song.passage == Passage::Gapless {
+                    let next_q = source.quality();
+                    let matches = sink_format.is_some_and(|sink_fmt| {
+                        sink_fmt.sample_kind == next_q.sample_kind
+                            && sink_fmt.sample_rate == next_q.sample_rate
+                            && sink_fmt.channels == next_q.channels.count()
+                    });
+                    if !matches {
+                        self.upcoming_song = None;
+                        return;
+                    }
+                }
                 song.stage = Stage::Ready;
                 let fade = match song.passage {
+                    Passage::Gapless => Duration::ZERO,
                     Passage::Fade(fade) => fade,
                     Passage::AutoMix(_) => PLAIN,
                 };
@@ -648,6 +787,7 @@ impl App {
             return end;
         };
         self.prune_station_history();
+        self.sync_preloader();
         let shown = self.show_song(&track);
         self.lastfm.expect_deck(id.to_owned());
         self.follow_effect();
@@ -774,6 +914,25 @@ mod tests {
         assert!(matches!(stage(&app), Stage::Listening));
         let passage = app.upcoming_song.as_ref().map(|song| song.passage);
         assert_eq!(passage, Some(Passage::AutoMix(MixLength::Long)));
+        app.services.engine.shutdown();
+    }
+
+    #[tokio::test]
+    async fn gapless_toggle_gates_passage_and_preload_count_clamps() {
+        let (mut app, _) = App::new(crate::glass::preview_tests::services().await);
+        assert_eq!(app.passage(), Some(Passage::Gapless));
+        let _ = app.update_settings(Message::ToggleGapless);
+        assert_eq!(app.passage(), None);
+        app.services.config.lock().audio.output_mode = am_config::OutputMode::Exclusive;
+        assert_eq!(app.passage(), None);
+        let _ = app.update_settings(Message::ToggleGapless);
+        assert_eq!(app.passage(), Some(Passage::Gapless));
+
+        let _ = app.update_settings(Message::SetPreloadCount(9));
+        assert_eq!(app.config().apple_music.preload_count, 5);
+        let _ = app.update_settings(Message::SetPreloadCount(0));
+        assert_eq!(app.config().apple_music.preload_count, 0);
+        assert_eq!(app.preloader.stats().entries, 0);
         app.services.engine.shutdown();
     }
 }

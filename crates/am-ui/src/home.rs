@@ -571,6 +571,14 @@ impl App {
 
     /// Title of the open album or playlist, where a queue starts from.
     pub(crate) fn page_title(&self) -> Option<String> {
+        if let crate::Screen::SmartPlaylist(Some(id)) = self.screen {
+            return self
+                .smart
+                .lists
+                .iter()
+                .find(|list| list.id == id)
+                .map(|list| list.name.clone());
+        }
         let open = matches!(
             &self.screen,
             crate::Screen::Album(_) | crate::Screen::Playlist(_)
@@ -795,12 +803,24 @@ impl App {
                 station.next = Some(format!("/v1/me/stations/next-tracks/{id}"));
                 station.id = id;
                 station.source = ContinuationSource::Station;
-                let tracks = self.unheard(tracks);
+                let mut tracks = self.unheard(tracks);
+                self.without_blocked(&mut tracks);
                 // Added while none is marked yet, so they go last.
                 self.enqueue(tracks.clone());
                 station.similar = tracks.into_iter().map(|track| track.id.0).collect();
+                let emptied = station.similar.is_empty();
                 self.station = Some(station);
-                if waiting {
+                if emptied {
+                    // All of them are blocked: the station has others.
+                    if self.skip_blocked_page(true) {
+                        return self.request_station_page(waiting);
+                    }
+                    self.station = None;
+                    if waiting {
+                        self.transport = am_audio::Transport::Ended;
+                        self.status = Some(tr("No Similar Songs Found").to_string());
+                    }
+                } else if waiting {
                     self.queue_index += 1;
                     if let Some(next) = self.queue.get(self.queue_index).cloned() {
                         return self.play(next);
@@ -1026,6 +1046,20 @@ impl App {
                     has_next = station.next.is_some(),
                     "page of the source loaded"
                 );
+                // Only after the next page was worked out from what Apple
+                // sent. A playlist is the listener's own list.
+                if !playlist_source {
+                    let had = tracks.len();
+                    self.without_blocked(&mut tracks);
+                    let emptied = had > 0 && tracks.is_empty();
+                    if self.skip_blocked_page(emptied) && station.next.is_some() {
+                        // Still the first page if nothing of it was played.
+                        station.ready = !initial;
+                        let play = station.play_when_loaded;
+                        self.station = Some(station);
+                        return self.request_station_page(play);
+                    }
+                }
                 if tracks.is_empty() || repeated_page {
                     if initial || refill {
                         self.station = None;

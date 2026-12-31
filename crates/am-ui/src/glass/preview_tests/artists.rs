@@ -95,3 +95,48 @@ async fn render_library_artists() {
     }
     services.engine.shutdown();
 }
+
+/// An artist of the library: their songs and those they made some with.
+#[tokio::test]
+#[ignore = "requires a GPU; writes visual previews under target/ui-previews"]
+async fn render_artist_collaborations() {
+    const CREDITS: [&str; 7] = [
+        "21 Savage",
+        "21 Savage (feat. Doja Cat)",
+        "Metro Boomin",
+        "21 Savage & Metro Boomin",
+        "Travis Scott",
+        "21 Savage, Travis Scott & Metro Boomin",
+        "Doja Cat",
+    ];
+    let services = services().await;
+    for (width, height, dark, name) in [
+        (1280, 900, true, "artist-with-desktop-dark"),
+        (390, 844, false, "artist-with-narrow-light"),
+    ] {
+        let mut app = preview_app(services.clone());
+        let mut host = Headless::new(width, height, 1.0).expect("preview renderer");
+        app.setup(&mut host.ctx);
+        {
+            let mut state = app.app.lock();
+            state.dark = dark;
+            state.library.account_tracks = CREDITS
+                .iter()
+                .enumerate()
+                .map(|(index, credit)| {
+                    let mut song = track(0);
+                    song.id = am_core::Id::new(index.to_string());
+                    song.title = format!("Song {index}");
+                    song.artist = credit.to_string();
+                    song
+                })
+                .collect();
+            state.rebuild_library_tracks();
+            let _ = state.update(Message::OpenArtist("21 Savage".into()));
+            assert_eq!(state.detail_tracks.len(), 4);
+        }
+        host.settle(&mut app, 0.6);
+        save_preview(&host, width, height, name);
+    }
+    services.engine.shutdown();
+}

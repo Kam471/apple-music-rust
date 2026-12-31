@@ -512,6 +512,7 @@ impl GlassApp {
             }
             Some(Some(_)) => square(track.artwork.as_ref()),
             Some(None) => false,
+            None if !app.room_for_tall_cover() => square(track.artwork.as_ref()),
             None => {
                 self.send(Message::LoadTallCover(key));
                 false

@@ -314,14 +314,23 @@ fn held(moment: &Moment) -> Score {
     }
 }
 
+/// A short handoff, with no echo or room carrying words into the next line.
+/// Equal power for independent inputs, adjusted at render time when the
+/// signals are alike. Both ends land exactly on their own song.
+pub(crate) fn handoff(length: f64) -> Score {
+    let (mut old, mut new) = (Lane::still(1.0), Lane::still(0.0));
+    for step in 1..16 {
+        let part = f64::from(step) / 16.0;
+        let (incoming, outgoing) = (part * std::f64::consts::FRAC_PI_2).sin_cos();
+        old = old.to(length * part, outgoing as f32);
+        new = new.to(length * part, incoming as f32);
+    }
+    volumes(old.to(length, 0.0), new.to(length, 1.0))
+}
+
 /// One goes away while the other comes in. With words up to the last moment,
 /// they are left to ring.
 pub(crate) fn fade(length: f64, rings: bool, beats: bool) -> Score {
-    if length < 4.0 {
-        let old = Lane::still(1.0).ease(0.0, length, 0.0);
-        let new = Lane::still(0.0).to(length * 0.5, 1.0);
-        return volumes(old, new);
-    }
     let old = Knobs {
         volume: Lane::still(1.0).ease(length * 0.35, length, 0.0),
         filter: Lane::still(0.0).to(length * 0.3, 0.0).to(length, 0.5),

@@ -67,6 +67,17 @@ fn only_a_public_application_id_is_accepted() {
 }
 
 #[test]
+fn the_player_has_its_own_application_id_unless_another_is_saved() {
+    let mut config = DiscordConfig::default();
+    if option_env!("AM_DISCORD_APPLICATION_ID").is_none() {
+        assert_eq!(application_id(&config), "1588044532501577780");
+    }
+    assert!(valid_id(application_id(&config)));
+    config.application_id = "123456789012345678".into();
+    assert_eq!(application_id(&config), "123456789012345678");
+}
+
+#[test]
 fn listening_payload_is_configurable_and_truncates_on_character_boundaries() {
     let mut config = DiscordConfig::default();
     let mut song = track("1234");
@@ -355,5 +366,49 @@ async fn preview_matches_sending_and_private_changes_clear_once() {
     services.config.lock().discord.enabled = false;
     presence.sync(&app, &tx);
     assert!(presence.worker.is_none());
+    services.engine.shutdown();
+}
+
+#[tokio::test]
+async fn shared_pause_stops_presence_and_survives_a_restart() {
+    let folder = tempfile::tempdir().unwrap();
+    let mut services = crate::glass::preview_tests::services().await;
+    let paths = &mut std::sync::Arc::get_mut(&mut services).unwrap().paths;
+    paths.data_dir = folder.path().to_owned();
+    paths.config_file = folder.path().join("config.toml");
+    let settings = DiscordConfig {
+        application_id: "123456789012345678".into(),
+        enabled: true,
+        quality: true,
+        ..Default::default()
+    };
+    services.config.lock().discord = settings.clone();
+    let (mut app, _) = App::new(services.clone());
+    let (worker, updates) = ipc::Worker::simulated(&settings.application_id);
+    let mut presence = Presence {
+        worker: Some(worker),
+        ..Default::default()
+    };
+    let (tx, _) = tokio::sync::mpsc::unbounded_channel();
+    drop(app.dispatch(Message::PauseSharing(true)));
+    presence.sync(&app, &tx);
+    assert!(updates.has_changed().is_err());
+    assert!(presence.worker.is_none());
+    assert!(app.lastfm.sharing_paused);
+    drop(app.dispatch(Message::DiscordStatus(
+        settings.application_id.clone(),
+        Status::Sharing,
+    )));
+    assert_eq!(app.discord_status, Status::Waiting);
+    app.save_config_if_changed();
+    *services.config.lock() = am_config::Config::load_strict(&services.paths.config_file).unwrap();
+    let (mut restored, _) = App::new(services.clone());
+    assert!(restored.lastfm.sharing_paused);
+    assert!(restored.config().paused_sharing);
+    assert_eq!(restored.config().discord, settings);
+    drop(restored.dispatch(Message::PauseSharing(false)));
+    assert!(!restored.lastfm.sharing_paused);
+    assert!(!restored.config().paused_sharing);
+    assert_eq!(restored.config().discord, settings);
     services.engine.shutdown();
 }

@@ -10,6 +10,7 @@ use am_applemusic::AppleError;
 use am_core::{Artwork, Track};
 use serde::{Deserialize, Serialize};
 
+use crate::library_artists::Credits;
 use crate::{App, Message, Screen, Task};
 
 /// Where they are kept in the `key_value` table.
@@ -121,14 +122,16 @@ fn sample(songs: &[String]) -> Vec<String> {
 
 impl ArtistPictures {
     /// The songs of the library have changed.
-    pub(crate) fn follow(&mut self, account: &[Track]) {
+    pub(crate) fn follow(&mut self, account: &[Track], credits: &Credits) {
         self.songs.clear();
         for track in account.iter().filter(|track| in_catalog(&track.id.0)) {
-            match self.songs.get_mut(&track.artist) {
-                Some(songs) => songs.push(track.id.0.clone()),
-                None => {
-                    let songs = vec![track.id.0.clone()];
-                    self.songs.insert(track.artist.clone(), songs);
+            for name in credits.names(&track.artist) {
+                match self.songs.get_mut(name) {
+                    Some(songs) => songs.push(track.id.0.clone()),
+                    None => {
+                        let songs = vec![track.id.0.clone()];
+                        self.songs.insert(name.to_string(), songs);
+                    }
                 }
             }
         }
@@ -324,7 +327,8 @@ impl App {
 
     fn ask_artist_pictures(&mut self) -> Task<Message> {
         let pictures = &mut self.artist_pictures;
-        if self.screen != Screen::Artists {
+        // The page of an artist shows those they made songs with.
+        if !matches!(self.screen, Screen::Artists | Screen::Artist(_)) {
             pictures.wanted.clear();
             return Task::none();
         }

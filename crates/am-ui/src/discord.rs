@@ -25,11 +25,16 @@ pub enum Status {
     Rejected,
 }
 
+/// The public ID of this player's own Discord application.
+const APPLICATION_ID: &str = "1588044532501577780";
+
 pub(crate) fn application_id(config: &DiscordConfig) -> &str {
     if config.application_id.is_empty() {
+        // A build may name another one. An empty variable is not a choice.
         option_env!("AM_DISCORD_APPLICATION_ID")
-            .unwrap_or_default()
-            .trim()
+            .map(str::trim)
+            .filter(|id| !id.is_empty())
+            .unwrap_or(APPLICATION_ID)
     } else {
         config.application_id.trim()
     }
@@ -162,7 +167,7 @@ impl Presence {
     pub(crate) fn sync(&mut self, app: &App, input: &UnboundedSender<Message>) {
         let config = app.services.config.lock();
         let settings = &config.discord;
-        if !settings.enabled || !valid_id(application_id(settings)) {
+        if config.paused_sharing || !settings.enabled || !valid_id(application_id(settings)) {
             if self.worker.is_some() {
                 *self = Self::default();
             }

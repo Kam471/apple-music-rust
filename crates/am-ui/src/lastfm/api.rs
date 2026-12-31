@@ -21,10 +21,35 @@ pub struct Keys {
 }
 
 impl Keys {
-    pub(crate) fn configured() -> Option<Self> {
+    /// The process environment does not change while the player is running.
+    /// Avoid copying the credentials every time Settings draws a frame.
+    pub(crate) fn configured() -> Option<&'static Self> {
+        static REGISTRATION: std::sync::OnceLock<Option<Keys>> = std::sync::OnceLock::new();
+        REGISTRATION.get_or_init(Self::registration).as_ref()
+    }
+
+    fn registration() -> Option<Self> {
+        let key = std::env::var("AM_LASTFM_API_KEY").ok();
+        let secret = std::env::var("AM_LASTFM_SHARED_SECRET").ok();
+        if key.is_none() && secret.is_none() {
+            return Self::registered();
+        }
+        Self::pair(key.as_deref(), secret.as_deref())
+    }
+
+    // Only an explicitly registered distributor build supplies these. Never
+    // capture the listener's runtime variables in a binary.
+    fn registered() -> Option<Self> {
+        Self::pair(
+            option_env!("AM_LASTFM_APP_KEY"),
+            option_env!("AM_LASTFM_APP_SECRET"),
+        )
+    }
+
+    fn pair(key: Option<&str>, secret: Option<&str>) -> Option<Self> {
         let keys = Self {
-            key: std::env::var("AM_LASTFM_API_KEY").ok()?,
-            secret: std::env::var("AM_LASTFM_SHARED_SECRET").ok()?,
+            key: key?.trim().into(),
+            secret: secret?.trim().into(),
         };
         keys.valid().then_some(keys)
     }
@@ -92,6 +117,8 @@ pub enum Error {
     Expired,
     Rejected,
     Browser,
+    Callback,
+    TimedOut,
 }
 
 fn add_song(form: &mut Form, song: &Song, suffix: &str) {

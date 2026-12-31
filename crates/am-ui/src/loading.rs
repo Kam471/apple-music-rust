@@ -178,6 +178,15 @@ impl Loading {
         self.refused_until.is_some_and(|until| now < until)
     }
 
+    /// Whether the songs after the current one can be asked for: whoever is
+    /// skipping leaves them too, and the current one must not wait for them.
+    pub(crate) fn may_look_ahead(&self, now: Instant) -> bool {
+        let hasty = self
+            .asked
+            .is_some_and(|asked| now.duration_since(asked) < HASTE);
+        !self.pending && !hasty && !self.is_refused(now)
+    }
+
     /// How long to wait before asking Apple for a song chosen `now`.
     fn pause(&mut self, now: Instant) -> Duration {
         let last = self.asked.replace(now);
@@ -253,8 +262,22 @@ impl App {
         let slot = SourceSlot::new();
         let source = slot.clone();
         let id = track.id.0.clone();
+        let preloaded = self.preloader.take_for_playback(&id, format);
         let opened = async move {
-            tokio::time::sleep(wait).await;
+            if !wait.is_zero() {
+                tokio::time::sleep(wait).await;
+            }
+            if let Some(entry) = preloaded {
+                match entry.open_source().await {
+                    Ok(opened) => {
+                        source.put(Box::new(opened));
+                        return Ok(());
+                    }
+                    Err(error) => {
+                        tracing::debug!(song_id = %id, %error, "preloaded track open failed, retrying fresh");
+                    }
+                }
+            }
             let opened = am_applemusic::AppleTrackSource::open(
                 &apple,
                 &id,
@@ -397,5 +420,36 @@ mod tests {
         assert!(matches!(messages.recv().await, Some(Message::Previous)));
         // The channel closes: the other one is not waiting any more.
         assert!(messages.recv().await.is_none());
+    }
+
+    #[tokio::test]
+    async fn skipping_asks_for_no_song_in_advance() {
+        let (mut app, _) = App::new(crate::glass::preview_tests::services().await);
+        *app.services.apple.write() = Some(std::sync::Arc::new(
+            am_applemusic::AppleClient::new(Default::default()).expect("client"),
+        ));
+        app.services.config.lock().apple_music.preload_count = 2;
+        app.queue = ["1", "2", "3", "4", "5", "6"]
+            .map(|id| crate::account_sync_tests::track(id, "Song", 45_000))
+            .to_vec();
+        for index in 0..3 {
+            app.queue_index = index;
+            drop(app.play(app.queue[index].clone()));
+            assert_eq!(app.preloader.stats().window, 0);
+            app.sync_preloader();
+            assert_eq!(app.preloader.stats().window, 0);
+        }
+        // It is here, but the listener may still be looking for another one.
+        app.loading.answered();
+        app.sync_preloader();
+        assert_eq!(app.preloader.stats().window, 0);
+        app.loading.asked = None;
+        app.sync_preloader();
+        assert_eq!(app.preloader.stats().window, 2);
+        // The next choice leaves what was going on for the songs after it.
+        app.queue_index = 3;
+        drop(app.play(app.queue[3].clone()));
+        assert_eq!(app.preloader.stats().window, 0);
+        app.services.engine.shutdown();
     }
 }

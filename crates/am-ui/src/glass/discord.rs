@@ -32,13 +32,15 @@ impl GlassApp {
         &mut self,
         ui: &mut Ui,
         app: &App,
-        config: &DiscordConfig,
+        config: &am_config::Config,
         status: Status,
     ) {
+        let paused = config.paused_sharing;
+        let config = &config.discord;
         let mut changed = config.clone();
         group(ui, "Discord", |ui| {
             self.discord_preview(ui, app, config);
-            self.discord_connection(ui, &mut changed, status);
+            self.discord_connection(ui, &mut changed, status, paused);
         });
         group(ui, tr("Profile Text"), |ui| {
             let formats = [
@@ -127,7 +129,7 @@ impl GlassApp {
             if switch(
                 ui,
                 tr("Listen on Apple Music"),
-                tr("Add a button for songs with a public Apple Music link."),
+                tr("Add a button for songs with a public Apple Music link. Discord shows it only to other people."),
                 config.link,
             ) {
                 changed.link = !config.link;
@@ -160,7 +162,13 @@ impl GlassApp {
         }
     }
 
-    fn discord_connection(&mut self, ui: &mut Ui, config: &mut DiscordConfig, status: Status) {
+    fn discord_connection(
+        &mut self,
+        ui: &mut Ui,
+        config: &mut DiscordConfig,
+        status: Status,
+        paused: bool,
+    ) {
         let edit = Id::new("discord-application-id");
         let current = application_id(config);
         if let Some(mut draft) = ui.ctx.get::<Option<String>>(edit) {
@@ -201,6 +209,7 @@ impl GlassApp {
             return;
         }
         let notice = match status {
+            _ if paused => tr("Sharing is paused"),
             _ if !config.enabled => intro,
             Status::Waiting => tr("Waiting for the Discord desktop app…"),
             Status::Ready => tr("Connected. Start a song to share it."),

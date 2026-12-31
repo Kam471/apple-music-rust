@@ -97,9 +97,12 @@ mod album;
 mod artist;
 mod artists;
 mod artwork;
+mod artwork_inbox;
 mod big_player;
+mod blocking;
 mod card_motion;
 mod clock;
+mod collaborators;
 mod collection_menu;
 mod collections;
 mod discord;
@@ -112,7 +115,9 @@ mod home;
 mod icons;
 mod immersive;
 mod lastfm;
+mod library_tools;
 mod local_editor;
+mod locate;
 mod logo;
 mod lyrics;
 mod marquee;
@@ -124,12 +129,16 @@ mod playlist_folders;
 mod playlists;
 mod properties;
 mod queue;
+mod queue_button;
 #[cfg(test)]
 mod readme;
+mod requests;
 mod search;
 mod settings;
 mod shell;
 mod side_buttons;
+mod smart_playlists;
+mod song_order;
 mod sound;
 mod tray;
 mod video;
@@ -137,7 +146,7 @@ mod welcome;
 
 type SharedApp = Arc<Mutex<App>>;
 type SharedWaker = Arc<Mutex<Option<Waker>>>;
-type PendingArtwork = Arc<Mutex<Vec<DecodedArtwork>>>;
+type PendingArtwork = Arc<Mutex<artwork_inbox::Inbox>>;
 
 /// A cover ready for the renderer.
 struct DecodedArtwork {
@@ -172,13 +181,37 @@ fn decode_artwork(url: String, bytes: &[u8]) -> Option<DecodedArtwork> {
 }
 
 /// Decodes away from the interface thread, then asks for a frame.
-fn spawn_decode(url: String, bytes: Vec<u8>, pending: &PendingArtwork, waker: &SharedWaker) {
-    let (pending, waker) = (pending.clone(), waker.clone());
+fn spawn_decode(
+    url: &str,
+    bytes: &mut Vec<u8>,
+    pending: &PendingArtwork,
+    waker: &SharedWaker,
+    input: &UnboundedSender<Message>,
+) {
+    if bytes.is_empty() {
+        return;
+    }
+    if pending.lock().suspended() {
+        // The existing empty result finishes the request without marking the
+        // picture as uploaded. A long stay in the tray needn't keep its key.
+        bytes.clear();
+        return;
+    }
+    let (url, bytes) = (url.to_owned(), bytes.to_vec());
+    let (pending, waker, input) = (pending.clone(), waker.clone(), input.clone());
     tokio::task::spawn_blocking(move || {
-        let Some(artwork) = decode_artwork(url, &bytes) else {
+        if pending.lock().defer(&url) {
+            return;
+        }
+        let Some(artwork) = decode_artwork(url.clone(), &bytes) else {
+            // A download with invalid pixels was marked loaded but will
+            // never produce a texture eviction. Keep the UI retry delay.
+            let _ = input.send(Message::ArtworksEvicted(vec![url]));
             return;
         };
-        pending.lock().push(artwork);
+        if !pending.lock().push(artwork) {
+            return;
+        }
         if let Some(waker) = waker.lock().clone() {
             waker.wake();
         }
@@ -225,15 +258,15 @@ fn dispatch_message(
     input: &UnboundedSender<Message>,
     waker: &SharedWaker,
     pending_artwork: &PendingArtwork,
-    message: Message,
+    mut message: Message,
 ) {
-    match &message {
+    match &mut message {
         Message::ArtworkLoaded { url, bytes } => {
-            spawn_decode(url.clone(), bytes.clone(), pending_artwork, waker);
+            spawn_decode(url, bytes, pending_artwork, waker, input);
         }
         Message::ArtworksLoaded(artworks) => {
             for (url, bytes) in artworks {
-                spawn_decode(url.clone(), bytes.clone(), pending_artwork, waker);
+                spawn_decode(url, bytes, pending_artwork, waker, input);
             }
         }
         _ => {}
@@ -419,7 +452,7 @@ struct GlassApp {
     glow: glow::Glow,
     covers: artwork::ArtworkCache,
     /// Thumbnails already asked for, so a frame does not ask twice.
-    artwork_requested: RefCell<HashSet<String>>,
+    artwork_requested: RefCell<requests::Requests>,
     window: Option<WindowHandle>,
     window_maximized: bool,
     /// The window buttons on screen.
@@ -436,9 +469,11 @@ struct GlassApp {
     library_tab: usize,
     text_editing: bool,
     lastfm_form: Option<crate::lastfm::Keys>,
-    /// Track whose artist and album ids were last asked for.
-    links_requested: std::collections::HashMap<String, std::time::Instant>,
+    /// Recent requests for song artist and album IDs.
+    links_requested: requests::Requests,
     playlist_view: crate::playlist_view::PlaylistView,
+    library_tools: library_tools::LibraryTools,
+    smart_page: Option<Box<smart_playlists::Page>>,
     /// The playlist folders open in the sidebar.
     open_folders: HashSet<String>,
     big_player: big_player::BigPlayer,
@@ -560,7 +595,7 @@ impl GlassApp {
         } else {
             artwork_cache_key(&sized)
         };
-        if self.artwork_requested.borrow_mut().insert(key) {
+        if self.artwork_requested.borrow_mut().artwork(key) {
             self.send(Message::PrefetchArtworks(vec![artwork.clone()]));
         }
         None
@@ -582,7 +617,7 @@ impl GlassApp {
         } else {
             url
         };
-        if self.artwork_requested.borrow_mut().insert(request) {
+        if self.artwork_requested.borrow_mut().artwork(request) {
             self.send(Message::LoadArtwork(artwork.clone()));
         }
         self.covers
@@ -620,15 +655,11 @@ impl GlassApp {
                 if let Some(backdrop) = cover.backdrop {
                     ctx.remove_image(backdrop);
                 }
-                self.artwork_requested.get_mut().remove(&url);
-                self.artwork_requested
-                    .get_mut()
-                    .remove(&format!("{}{url}", crate::library_cache::DISK_ART));
                 urls.push(url);
             }
-            self.send(Message::ArtworksEvicted(urls));
+            self.forget_artwork_requests(urls);
         }
-        let pending = std::mem::take(&mut *self.pending_artwork.lock());
+        let pending = std::mem::take(&mut self.pending_artwork.lock().ready);
         for artwork in pending {
             if self.covers.contains(&artwork.url) {
                 continue;
@@ -661,6 +692,9 @@ impl GlassApp {
     }
 
     fn sync_nav(&mut self, screen: &Screen) {
+        if !matches!(screen, Screen::SmartPlaylist(_)) {
+            self.smart_page = None;
+        }
         if screen != &Screen::Settings {
             self.lastfm_form = None;
         }
@@ -707,6 +741,7 @@ impl GlassApp {
             Screen::LocalSongs => self.draw_local_songs(ui, app),
             Screen::Playlists => self.draw_my_playlists(ui, app, metrics),
             Screen::NewPlaylist => self.draw_new_playlist(ui, app),
+            Screen::SmartPlaylist(id) => self.draw_smart_playlist(ui, app, *id),
             Screen::ImportTrack => self.draw_local_editor(ui, app),
         }
         // Keep playlist progress visible while the listener moves to another
@@ -943,7 +978,24 @@ impl GlassApp {
     }
 
     fn draw_tracks(&mut self, ui: &mut Ui, tracks: &[am_core::Track], limit: usize, app: &App) {
+        self.draw_track_rows(ui, tracks, limit, app, None);
+    }
+
+    /// A Smart Playlist draws a window of its matched songs, but a click
+    /// should still start at the right spot in the entire filtered queue.
+    fn draw_track_rows(
+        &mut self,
+        ui: &mut Ui,
+        tracks: &[am_core::Track],
+        limit: usize,
+        app: &App,
+        smart: Option<(&[usize], usize)>,
+    ) {
         let count = tracks.len().min(limit);
+        let button = app.song_button();
+        let show_added = app.screen == Screen::Songs
+            && app.services.config.lock().ui.song_sort.key == am_config::SongKey::Added;
+        let reveal = locate::target(ui.ctx, app, &tracks[..count]);
         let reorderable = self.drag_reorder.is_some();
         if reorderable {
             self.drag_rows.clear();
@@ -975,6 +1027,12 @@ impl GlassApp {
             }
             if !row.expand(192.0).intersects(&ui.clip) && !ui.ctx.accessibility() {
                 let response = ui.allocate_response(row.size(), Sense::Hover);
+                if reveal == Some(index) {
+                    locate::found(ui.ctx, response.id);
+                }
+                if response.focused {
+                    ui.focusable(response.id);
+                }
                 if ui.ctx.popup_open(response.id.with("ctx")) {
                     self.track_menu(ui, &response, track, app);
                 }
@@ -993,7 +1051,10 @@ impl GlassApp {
                 false => am_platform::format_duration(track.duration_ms),
             };
             let audio = self.track_audio(app, track);
+            let quick = queue_button::available(button, track);
             let row = widgets::TrackRow {
+                show_play: !quick,
+                show_added,
                 title: &track.title,
                 artist: &track.artist,
                 duration: &duration,
@@ -1012,7 +1073,23 @@ impl GlassApp {
             if carried {
                 ui.opacity = opacity * 0.3;
             }
-            let (response, artist_clicked) = widgets::track_row(ui, &row, image, active, app.dark);
+            let (mut response, artist_clicked) =
+                widgets::track_row(ui, &row, image, active, app.dark);
+            if quick && !carried && (response.rect.intersects(&ui.clip) || ui.ctx.accessibility()) {
+                let at = vec2(response.rect.max.x - 22., response.rect.center().y);
+                let area = Rect::from_center_size(at, vec2(42., 42.));
+                self.queue_button(
+                    ui,
+                    &mut response,
+                    track,
+                    button,
+                    area,
+                    colors::label(app.dark),
+                );
+            }
+            if reveal == Some(index) {
+                locate::found(ui.ctx, response.id);
+            }
             if carried {
                 ui.opacity = opacity;
             }
@@ -1046,10 +1123,13 @@ impl GlassApp {
             }
             // A click that became a drag plays nothing.
             if self.track_drag.is_none() && response.clicked() {
-                let (tracks, start) = self
-                    .playlist_view
-                    .queue_from(track, index)
-                    .unwrap_or_else(|| (tracks.iter().take(count).cloned().collect(), index));
+                let (tracks, start) = if let Some((order, start)) = smart {
+                    (crate::smart_playlists::queue(app, order), start)
+                } else {
+                    self.playlist_view
+                        .queue_from(track, index)
+                        .unwrap_or_else(|| (tracks.iter().take(count).cloned().collect(), index))
+                };
                 self.send(if app.screen == Screen::Search {
                     Message::PlayFound { tracks, start }
                 } else {
@@ -1225,6 +1305,8 @@ impl GlassApp {
         };
         let audio = self.track_audio(app, track);
         let view = widgets::TrackRow {
+            show_play: true,
+            show_added: false,
             title: &track.title,
             artist: &track.artist,
             duration: &duration,
@@ -1501,15 +1583,21 @@ impl GlassApp {
             &mut open,
             tr("Delete Playlist?"),
             &fill(
-                "Delete the playlist “{0}”? This cannot be undone.",
+                if self.app.lock().linked_playlist(&confirmation.id) {
+                    "Delete “{0}” on this PC and from Apple Music? This cannot be undone."
+                } else {
+                    "Delete the playlist “{0}”? This cannot be undone."
+                },
                 &[&confirmation.name],
             ),
-            &[tr("Cancel"), tr("Delete")],
+            // Return chooses the final action when nothing has focus.
+            // Removing a linked list needs an explicit choice.
+            &[tr("Delete"), tr("Cancel")],
         );
         if choice.is_some() || !open {
             self.playlist_deletion = None;
         }
-        if choice == Some(1) {
+        if choice == Some(0) {
             let edit = if confirmation.local {
                 crate::playlist_edit::PlaylistEdit::DeleteLocalPlaylist {
                     playlist: confirmation.id,
@@ -1576,6 +1664,7 @@ impl GlassApp {
     }
 
     fn handle_keyboard(&self, ctx: &mut Context) {
+        self.reveal_playing(ctx);
         use rust_glass::input::Key;
         if take_command(&mut ctx.input, Key::Char(',')) {
             self.send(Message::Navigate(Screen::Settings));
@@ -1585,11 +1674,16 @@ impl GlassApp {
         }
         // A modifier can already have been released by the end of the
         // frame. Use the modifiers recorded with each unhandled key.
+        let remote = ctx.remote;
         let input = &mut ctx.input;
         for (key, held) in input.keys.clone() {
             let Some(name) = shortcut(key, held, self.text_editing) else {
                 continue;
             };
+            // With a remote the arrows move between the controls.
+            if remote && !held.command && matches!(key, Key::Left | Key::Right) {
+                continue;
+            }
             // Holding a volume or seek key repeats. A held shortcut should
             // not skip a whole album or keep toggling playback.
             let repeat = !held.command || held.alt || matches!(key, Key::Up | Key::Down);
@@ -1695,6 +1789,7 @@ impl AppTrait for GlassApp {
     }
 
     fn window_visibility_changed(&mut self, ctx: &mut Context, visible: bool) {
+        self.artwork_visibility(visible);
         if !visible {
             self.suspend_motion();
             self.card_motion.stop_all(ctx);
@@ -1800,6 +1895,7 @@ impl AppTrait for GlassApp {
             let app = self.app.lock();
             let config = app.services.config.lock();
             let ui = &config.ui;
+            ctx.wheel_multiplier = ui.wheel_speed.multiplier();
             (ui.scale, ui.design, ui.glass, ui.window_buttons, ui.corners)
         };
         self.chosen_zoom = zoom_in(self.window_points, scale);
@@ -1902,6 +1998,7 @@ impl AppTrait for GlassApp {
                     // itself: it moves the page this frame is drawn with.
                     self.scroll_for_drag(ui, &app, height, metrics);
                     self.start_page(ui, &app);
+                    locate::queue_top(ui, &app);
                     if app.screen == Screen::Settings {
                         self.settings_page(ui, &app, metrics.bottom_inset);
                         return;
@@ -1956,8 +2053,9 @@ impl AppTrait for GlassApp {
             ctx.cursor = rust_glass::context::Cursor::Grab;
         }
         drop(app);
-        let confirming_playlist_delete =
-            self.draw_confirmation(ctx) | self.draw_playlist_deletion_confirmation(ctx);
+        let confirming_playlist_delete = self.draw_confirmation(ctx)
+            | self.draw_playlist_deletion_confirmation(ctx)
+            | self.smart_page.as_ref().is_some_and(|page| page.deleting);
         let confirming_track_delete = self.draw_track_deletion_confirmation(ctx);
         let showing_properties = self.draw_properties(ctx);
         let showing_update = self.draw_update(ctx, &shared.lock());
@@ -2016,7 +2114,7 @@ pub fn run(services: Arc<Services>, link: Option<String>) -> Result<(), String> 
     let shared_app = Arc::new(Mutex::new(app));
     let (input, receiver) = tokio::sync::mpsc::unbounded_channel();
     let waker = Arc::new(Mutex::new(None));
-    let pending_artwork = Arc::new(Mutex::new(Vec::new()));
+    let pending_artwork = PendingArtwork::default();
     let initial_task = Task::batch([
         initial_task,
         Task::done(Message::LoadPlaylists),
@@ -2099,6 +2197,8 @@ pub fn run(services: Arc<Services>, link: Option<String>) -> Result<(), String> 
             lastfm_form: None,
             links_requested: Default::default(),
             playlist_view: Default::default(),
+            library_tools: Default::default(),
+            smart_page: None,
             open_folders: Default::default(),
             big_player: Default::default(),
             card_motion: Default::default(),
@@ -2141,6 +2241,8 @@ pub(crate) mod preview_tests {
     mod narrow_player;
     mod preferences;
     mod side_buttons;
+    mod smart_playlist_pages;
+    mod square_covers;
     use super::*;
     use rust_glass::headless::Headless;
 
@@ -2152,7 +2254,7 @@ pub(crate) mod preview_tests {
         }
     }
 
-    pub(super) fn track(index: usize) -> am_core::Track {
+    pub(crate) fn track(index: usize) -> am_core::Track {
         let titles = ["Velvet Lights", "Blue Hour", "Afterglow", "Night Drive"];
         am_core::Track {
             id: am_core::Id::new(format!("preview-{index}")),
@@ -2169,6 +2271,7 @@ pub(crate) mod preview_tests {
             has_lyrics: false,
             is_favourite: false,
             info: am_core::TrackInfo {
+                added_at: None,
                 unavailable: false,
                 explicit: index % 3 == 1,
                 genre: Some("Electronic".into()),
@@ -2439,7 +2542,7 @@ pub(crate) mod preview_tests {
             video: Default::default(),
             sound: Default::default(),
             turn: Default::default(),
-            pending_artwork: Arc::new(Mutex::new(Vec::new())),
+            pending_artwork: PendingArtwork::default(),
             lyrics_view: Default::default(),
             glow: Default::default(),
             covers: Default::default(),
@@ -2458,6 +2561,8 @@ pub(crate) mod preview_tests {
             lastfm_form: None,
             links_requested: Default::default(),
             playlist_view: Default::default(),
+            library_tools: Default::default(),
+            smart_page: None,
             open_folders: Default::default(),
             big_player: Default::default(),
             card_motion: Default::default(),
@@ -2665,6 +2770,7 @@ pub(crate) mod preview_tests {
                 curator: Some("Apple Music".into()),
                 modified: Some("2026-12-01T10:00:00Z".into()),
                 copyright: None,
+                share_id: None,
                 editable: true,
             });
         }
@@ -3703,6 +3809,7 @@ pub(crate) mod preview_tests {
             // The zoom of a full screen this large.
             let zoom = (height as f32 / 960.0).max(1.0);
             let mut headless = Headless::new(width, height, zoom).expect("GPU headless renderer");
+            headless.ctx.set_accessibility(name == "compact");
             app.setup(&mut headless.ctx);
             app.covers = Default::default();
             let cover = headless.ctx.add_image(256, 256, cover_pixels());
@@ -3773,6 +3880,64 @@ pub(crate) mod preview_tests {
                 }
             }
             save_preview(&headless, width, height, &format!("immersive-{name}"));
+            if name == "compact" {
+                use rust_glass::accessibility::Action;
+                use rust_glass::input::{Event, Key};
+                let control = |host: &Headless, label: &str| {
+                    let node = host
+                        .ctx
+                        .access_nodes()
+                        .iter()
+                        .rev()
+                        .find(|n| n.label == label)
+                        .unwrap_or_else(|| panic!("missing {label}"));
+                    (node.id, node.rect)
+                };
+                let song = app.app.lock().now.clone().unwrap();
+                assert!(
+                    headless.ctx.access_nodes().iter().any(|node| {
+                        node.role == rust_glass::accessibility::Role::Label
+                            && node.label.contains(&song.title)
+                            && node.label.contains(&song.artist)
+                    }),
+                    "the full title and artist stay available while lyrics are shown"
+                );
+                let mut edge = 0.0;
+                for label in [
+                    tr("Shuffle"),
+                    tr("Previous"),
+                    tr("Pause"),
+                    tr("Next"),
+                    crate::Repeat::Off.label(),
+                ] {
+                    let (_, area) = control(&headless, label);
+                    assert!(area.min.x >= edge && area.max.x <= width as f32);
+                    assert!(area.width() >= 44.0 && area.height() >= 44.0);
+                    edge = area.max.x;
+                }
+                let (id, next) = control(&headless, tr("Next"));
+                for event in [
+                    Event::PointerMoved(next.center()),
+                    Event::TouchDown,
+                    Event::PointerUp,
+                ] {
+                    headless.step(&mut app, 1.0 / 60.0, &[event]);
+                }
+                headless.ctx.move_focus_to(id);
+                headless.step(&mut app, 1.0 / 60.0, &[Event::Key(Key::Enter)]);
+                let sent = std::iter::from_fn(|| asked.try_recv().ok())
+                    .filter(|m| matches!(m, Message::Next));
+                assert_eq!(sent.count(), 2, "one touch and one key press");
+                let (position, scrubber) = control(&headless, tr("Position"));
+                assert!(scrubber.width() > 200.0);
+                headless.step(
+                    &mut app,
+                    1.0 / 60.0,
+                    &[Event::Access(position, Action::SetNumber(17.0))],
+                );
+                assert!(std::iter::from_fn(|| asked.try_recv().ok())
+                    .any(|m| matches!(m, Message::Seek(ms) if (ms - 17_000.0).abs() < 1.0)));
+            }
             if name.starts_with("options") {
                 use rust_glass::input::{Event, Key};
                 headless.step(&mut app, 1.0 / 60.0, &[Event::Key(Key::Escape)]);
@@ -3801,7 +3966,8 @@ pub(crate) mod preview_tests {
             // The arrow over the bar closes it, and the page comes back.
             let (wide, tall) = (width as f32 / zoom, height as f32 / zoom);
             let bar = immersive::controls_width(headless.ctx.screen);
-            let arrow = vec2((wide + bar) * 0.5 - 20.0, tall - 72.0 - 34.0 - 26.0);
+            let (bar_height, gap) = immersive::controls_size(wide);
+            let arrow = vec2((wide + bar) * 0.5 - 20.0, tall - bar_height - gap - 26.0);
             for event in [
                 Event::PointerMoved(arrow),
                 Event::PointerDown,
@@ -3964,6 +4130,7 @@ pub(crate) mod preview_tests {
             curator: None,
             modified: None,
             copyright: None,
+            share_id: None,
             editable: true,
         });
         let mut app = GlassApp {
@@ -3973,7 +4140,7 @@ pub(crate) mod preview_tests {
             video: Default::default(),
             sound: Default::default(),
             turn: Default::default(),
-            pending_artwork: Arc::new(Mutex::new(Vec::new())),
+            pending_artwork: PendingArtwork::default(),
             lyrics_view: Default::default(),
             glow: Default::default(),
             covers: Default::default(),
@@ -3992,6 +4159,8 @@ pub(crate) mod preview_tests {
             lastfm_form: None,
             links_requested: Default::default(),
             playlist_view: Default::default(),
+            library_tools: Default::default(),
+            smart_page: None,
             open_folders: Default::default(),
             big_player: Default::default(),
             card_motion: Default::default(),
@@ -4511,7 +4680,17 @@ pub(crate) mod preview_tests {
                 host.step(&mut app, 1.0 / 60.0, &[Event::PointerMoved(title)]);
                 host.step(&mut app, 1.0 / 60.0, &[Event::SecondaryDown]);
                 host.settle(&mut app, 0.8);
-                let submenu = find(&host, "Last.fm").center();
+                // The page heading can have the same name as the menu.
+                let submenu = host
+                    .ctx
+                    .access_nodes()
+                    .iter()
+                    .find(|n| {
+                        n.role == rust_glass::accessibility::Role::MenuItem && n.label == "Last.fm"
+                    })
+                    .expect("Last.fm submenu")
+                    .rect
+                    .center();
                 for event in [
                     Event::PointerMoved(submenu),
                     Event::PointerDown,
@@ -4882,6 +5061,7 @@ pub(crate) mod preview_tests {
             curator: None,
             modified: None,
             copyright: None,
+            share_id: None,
             editable: true,
         };
         let folder =

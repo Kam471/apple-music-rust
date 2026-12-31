@@ -1,6 +1,6 @@
 //! What the back and forward buttons on the side of the mouse do.
 
-use am_config::MouseButtons;
+use am_config::{MouseButtons, WheelSpeed};
 use rust_glass::input::SideButton;
 use rust_glass::prelude::*;
 
@@ -70,7 +70,7 @@ impl GlassApp {
         }
     }
 
-    pub(super) fn mouse_settings(&mut self, ui: &mut Ui, chosen: MouseButtons) {
+    pub(super) fn mouse_settings(&mut self, ui: &mut Ui, chosen: MouseButtons, speed: WheelSpeed) {
         const CHOICES: [MouseButtons; 3] =
             [MouseButtons::Page, MouseButtons::Song, MouseButtons::Off];
         group(ui, "", |ui| {
@@ -80,6 +80,22 @@ impl GlassApp {
             let on = on.unwrap_or(0);
             if let Some(index) = choice(ui, tr("Mouse Side Buttons"), text, on, &labels) {
                 self.send(Message::SetMouseButtons(CHOICES[index]));
+            }
+            let speeds = [
+                WheelSpeed::Half,
+                WheelSpeed::Normal,
+                WheelSpeed::Faster,
+                WheelSpeed::Double,
+            ];
+            let picked = speeds.iter().position(|s| *s == speed).unwrap_or(1);
+            if let Some(index) = choice(
+                ui,
+                tr("Mouse Wheel Speed"),
+                tr("How far a single step of the wheel scrolls."),
+                picked,
+                &["50%", "100%", "150%", "200%"],
+            ) {
+                self.send(Message::SetWheelSpeed(speeds[index]));
             }
         });
     }
@@ -104,6 +120,70 @@ mod tests {
             assert_eq!(song(Back), Some(Act::Previous));
             assert_eq!(song(Forward), Some(Act::Next));
         }
+    }
+
+    #[tokio::test]
+    #[ignore = "requires a GPU; checks the setting and per-window scale"]
+    async fn wheel_speed_changes_on_the_next_frame_and_resets() {
+        use crate::glass::{
+            preview_tests::{preview_app, save_preview, services},
+            AppTrait,
+        };
+        use crate::preferences::Page;
+        use rust_glass::{headless::Headless, input::Event};
+        let services = services().await;
+        for (w, h) in [(390, 844), (1280, 800)] {
+            let mut app = preview_app(services.clone());
+            let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+            app.input = tx;
+            {
+                let mut state = app.app.lock();
+                state.screen = crate::Screen::Settings;
+                state.preferences.page = Some(Page::Shortcuts);
+                state.dark = w > 400;
+            }
+            let mut host = Headless::new(w, h, 1.).unwrap();
+            host.ctx.set_accessibility(true);
+            app.setup(&mut host.ctx);
+            host.settle(&mut app, 0.7);
+            assert_eq!(host.ctx.wheel_multiplier, 1.);
+            let volume = app.app.lock().volume;
+            for (name, factor) in [("200%", 2.), ("50%", 0.5), ("150%", 1.5)] {
+                let target = host
+                    .ctx
+                    .access_nodes()
+                    .iter()
+                    .find(|n| n.label == name)
+                    .unwrap()
+                    .rect
+                    .center();
+                assert!(host.ctx.screen.contains(target));
+                for event in [
+                    Event::PointerMoved(target),
+                    Event::PointerDown,
+                    Event::PointerUp,
+                ] {
+                    host.step(&mut app, 1. / 60., &[event]);
+                    while let Ok(message) = rx.try_recv() {
+                        if let Message::SetWheelSpeed(_) = message {
+                            drop(app.app.lock().dispatch(message));
+                        }
+                    }
+                }
+                host.settle(&mut app, 0.4);
+                assert_eq!(host.ctx.wheel_multiplier, factor);
+            }
+            save_preview(&host, w, h, &format!("wheel-speed-{w}"));
+            drop(
+                app.app
+                    .lock()
+                    .dispatch(Message::ResetSettings(Page::Shortcuts)),
+            );
+            host.settle(&mut app, 0.4);
+            assert_eq!(host.ctx.wheel_multiplier, 1.);
+            assert_eq!(app.app.lock().volume, volume);
+        }
+        services.engine.shutdown();
     }
 
     #[test]

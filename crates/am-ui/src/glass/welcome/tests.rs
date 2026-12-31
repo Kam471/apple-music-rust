@@ -467,3 +467,38 @@ async fn render_every_greeting() {
     }
     stage.finish();
 }
+
+/// A finger swipes up from `from` to `to`, as the window reports it, with
+/// `per_frame` reports between two frames: a slow device has many.
+async fn swipe(per_frame: usize) -> Step {
+    let mut stage = Stage::new(411, 890, 1.0).await;
+    stage.wait(1.0);
+    let (from, to) = (vec2(205.0, 712.0), vec2(205.0, 267.0));
+    let mut reports = vec![vec![Event::PointerMoved(from), Event::TouchDown]];
+    for i in 1..=20 {
+        reports.push(vec![Event::PointerMoved(
+            from + (to - from) * (i as f32 / 20.0),
+        )]);
+    }
+    reports.push(vec![
+        Event::PointerMoved(to),
+        Event::PointerUp,
+        Event::PointerLeft,
+    ]);
+    for frame in reports.chunks(per_frame) {
+        stage.step(&frame.concat());
+    }
+    stage.wait(3.0);
+    stage.app.welcome.step
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_finger_opens_the_greeting_at_any_frame_rate() {
+    for per_frame in [1, 4, 11, 30] {
+        assert_eq!(
+            swipe(per_frame).await,
+            Step::Language,
+            "{per_frame} reports a frame"
+        );
+    }
+}

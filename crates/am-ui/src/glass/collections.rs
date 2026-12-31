@@ -54,16 +54,15 @@ impl GlassApp {
 
     pub(super) fn draw_songs(&mut self, ui: &mut Ui, app: &App) {
         widgets::page_title(ui, tr("Songs"), None, app.dark);
-        if ui
-            .add(Button::new(tr("Add Song")).icon(Icon::Plus))
-            .clicked()
-        {
-            self.send(Message::Navigate(Screen::ImportTrack));
-        }
+        self.song_tools(ui, app);
         ui.space(spacing::LG);
         let wait = app.library_wait(app.account_songs_read);
-        let none = tr("No Songs in the Library");
-        self.track_page(ui, app, &app.library.tracks, none, wait);
+        if app.library.tracks.is_empty() {
+            let none = tr("No Songs in the Library");
+            self.track_page(ui, app, &app.library.tracks, none, wait);
+        } else {
+            self.song_list(ui, app);
+        }
     }
 
     /// The songs added from this computer, newest first. With an account they
@@ -156,23 +155,19 @@ impl GlassApp {
                 app.dark,
             );
         } else {
-            self.draw_albums(ui, &app.library.albums, usize::MAX, metrics);
+            self.album_list(ui, app, metrics);
         }
     }
 
     /// Asks for the artists and the album of a song, unless they are known or
     /// on their way. After a failure they are asked for again, but not at once.
     pub(super) fn request_links(&mut self, app: &App, track: &am_core::Track) {
-        const AGAIN: std::time::Duration = std::time::Duration::from_secs(15);
         let id = &track.id.0;
         let radio = am_applemusic::radio::is_radio(id);
         if radio || am_catalog::is_local(id) || app.links_for(track).is_some() {
             return;
         }
-        self.links_requested.retain(|_, at| at.elapsed() < AGAIN);
-        if !self.links_requested.contains_key(id) {
-            self.links_requested
-                .insert(id.clone(), std::time::Instant::now());
+        if self.links_requested.links(id) {
             self.send(Message::LoadTrackLinks(id.clone()));
         }
     }
@@ -390,6 +385,9 @@ impl GlassApp {
             self.send(Message::TrackMenu(TrackMenuMessage::SuggestLess(Box::new(
                 track.clone(),
             ))));
+            close(ui);
+        }
+        if self.block_items(ui, app, track) {
             close(ui);
         }
         if ui
@@ -661,7 +659,8 @@ impl GlassApp {
         if app.can_share(&track.id.0) && !account.is_empty() {
             ui.caption(tr("  Those of your account (♥) upload it to Apple."));
         }
-        let rows = app.local_playlists.len() + account.len();
+        let local = app.visible_local_playlists();
+        let rows = local.clone().count() + account.len();
         // Past eight playlists the list scrolls, so the menu stays on screen.
         let height = rows.min(8) as f32 * 38.0;
         if rows > 0 {
@@ -669,7 +668,7 @@ impl GlassApp {
                 .id("playlist-choices")
                 .height(height)
                 .show(ui, |ui| {
-                    for playlist in &app.local_playlists {
+                    for playlist in local {
                         let name = widgets::fitted(&playlist.name, 200.0, 17.0);
                         if ui.add(MenuItem::new(&name).icon(Icon::Layers)).clicked() {
                             self.send(if position == 2 {

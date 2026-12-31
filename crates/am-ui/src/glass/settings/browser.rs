@@ -1,7 +1,7 @@
 //! A short index in the page, never another app sidebar. Narrow windows
 //! show just the index or the selected section. The two panes scroll separately.
 use super::{group, GlassApp, Page, PAGE};
-use crate::lang::tr;
+use crate::lang::{search_fold, tr};
 use crate::theme::{colors, spacing};
 use crate::{widgets, App, Message};
 use rust_glass::input::Key;
@@ -103,13 +103,13 @@ impl Hit {
 // translated names as well as the English terms used in help pages.
 fn find(query: &str) -> Vec<Hit> {
     use Page::*;
-    let text = query.trim().to_lowercase();
+    let text = search_fold(query.trim());
     if text.is_empty() {
         return Vec::new();
     }
     let mut out = Vec::new();
     for page in Page::CATEGORIES {
-        let title = page.title().to_lowercase();
+        let title = search_fold(page.title());
         if title.contains(&text) {
             out.push(Hit { page, key: None });
             continue;
@@ -126,25 +126,33 @@ fn find(query: &str) -> Vec<Hit> {
             Appearance => &[
                 "Theme",
                 "App Size",
+                "Player Controls",
                 "Design",
                 "Transparency",
                 "Window Buttons",
                 "Window Corners",
+                "Square Covers",
+                "Sidebar",
                 "Font",
                 "Emoji",
             ],
             Playback => &[
                 "Transition Between Songs",
+                "Gapless Playback",
                 "Fade Length",
                 "Mix Length",
+                "Song Row Button",
                 "Similar Songs",
                 "Restart with Previous",
                 "Slow Connection",
+                "Preload Next Songs",
                 "Sleep Timer",
+                "Blocked from Stations",
             ],
             Quality => &["Song Format", "Audio Output", "Bit-perfect", "Volume Step"],
             Effects => &[
                 "Even volume",
+                "Equalizer by Genre",
                 "Equalizer",
                 "Equalizer type",
                 "Preamp",
@@ -157,6 +165,7 @@ fn find(query: &str) -> Vec<Hit> {
                 "Only for this song",
             ],
             Immersive => &[
+                "Player Controls",
                 "Open in Full Screen",
                 "Background",
                 "Clock",
@@ -170,13 +179,15 @@ fn find(query: &str) -> Vec<Hit> {
                 "Music Folders",
                 "Look for New Songs",
                 "Added Songs",
+                "Remember Library",
                 "Saved Covers",
                 "Downloaded Songs",
                 "History",
             ],
-            Integrations => &["Last.fm", "Discord"],
+            Integrations => &["Pause Sharing", "Last.fm", "Discord"],
             Shortcuts => &[
                 "Mouse Side Buttons",
+                "Mouse Wheel Speed",
                 "Keyboard Shortcuts",
                 "Previous",
                 "Next",
@@ -185,6 +196,7 @@ fn find(query: &str) -> Vec<Hit> {
                 "Mute",
                 "Shuffle",
                 "Repeat",
+                "Show Current Song",
                 "Search",
                 "Open Settings",
                 "Back",
@@ -198,23 +210,34 @@ fn find(query: &str) -> Vec<Hit> {
                 "Audio Output" => "speakers devices dac headphones",
                 "Bit-perfect" => "exclusive wasapi",
                 "Transition Between Songs" => "automix crossfade fade",
-                "Equalizer" => "eq bass equaliser filters",
+                "Gapless Playback" => "gapless seamless transition silence",
+                "Preload Next Songs" => "preload prefetch buffer cache next memory",
+                "Equalizer" => "eq bass equaliser filters late night dynamic range compression drc",
+                "Preset" => "late night drc",
                 "Language" => "english",
+                "Remember Library" => "startup cache playlists songs",
                 "Saved Covers" => "storage cache artwork",
+                "Song Row Button" => "queue play next last track add",
                 "Similar Songs" => "autoplay recommendations",
+                "Pause Sharing" => "private privacy stop sharing",
                 "Open Settings" => "keyboard shortcuts ctrl command",
                 "App Size" => "scale zoom dpi",
                 "Design" => "glass frosted solid",
+                "Square Covers" => "album playlist artwork cover art wide header",
+                "Player Controls" => "player bar buttons icons show hide heart favorite favourite volume effects audio quality next previous shuffle repeat lyrics queue",
                 "Sleep Timer" => "sleep stop bedtime",
                 "Speed and pitch" => "slowed sped up",
                 "Theme" => "auto dark light",
+                "Sidebar" => "hide pages tabs menu",
+                "Blocked from Stations" => "block hide artist song radio autoplay",
                 "Mouse Side Buttons" => "back forward thumb navigation",
+                "Mouse Wheel Speed" => "scroll scrolling speed sensitivity wheel",
                 "Open in Full Screen" => "fullscreen window monitor",
                 "Keep Running When Closed" => "system tray close background quit",
                 "Hide When Minimised" => "system tray minimize background",
                 _ => "",
             };
-            let words = format!("{title} {key} {} {synonyms}", tr(key)).to_lowercase();
+            let words = search_fold(&format!("{title} {key} {} {synonyms}", tr(key)));
             if text.split_whitespace().all(|word| words.contains(word)) {
                 out.push(Hit {
                     page,
@@ -557,19 +580,25 @@ impl GlassApp {
                 });
                 x += 46.;
             }
-            let room = (header.max.x - x - if split { 0. } else { 52. }).max(40.);
-            let title = ui.layout_text(
-                page.title(),
-                &TextStyle::new(if split { 27. } else { 23. })
-                    .weight(Weight::Bold)
-                    .truncate(room),
-            );
+            // This page has a Back button but no trailing account button.
+            // A longer translation can use two lines in the existing header.
+            let room = (header.max.x - x).max(40.);
+            let style = TextStyle::new(if split { 27. } else { 23. }).weight(Weight::Bold);
+            let mut title = ui.layout_text(page.title(), &style.wrap(room));
+            if title.size.y > TOP - spacing::SM || title.size.x > room {
+                title = ui.layout_text(page.title(), &style.truncate(room));
+            }
+            let at = vec2(x, header.min.y + (25. - title.size.y * 0.5).max(0.));
+            let bounds = Rect::from_min_size(at, title.size);
+            if let Some(node) = ui.access(
+                ui.make_id("section-title"),
+                rust_glass::accessibility::Role::Heading,
+                bounds,
+            ) {
+                node.label(page.title());
+            }
             let ink = ui.surface.text_color();
-            ui.painter().text(
-                vec2(x, header.min.y + 25. - title.size.y * 0.5),
-                &title,
-                ink,
-            );
+            ui.painter().text(at, &title, ink);
             let jump_id = Id::new("preferences-target");
             if change {
                 set_scroll_offset(ui, DETAIL, Vec2::ZERO);
@@ -613,12 +642,30 @@ mod tests {
         assert!(find("automix")
             .iter()
             .any(|hit| hit.key == Some("Transition Between Songs")));
+        assert!(find("gapless")
+            .iter()
+            .any(|hit| hit.page == Page::Playback && hit.key == Some("Gapless Playback")));
+        assert!(find("preload")
+            .iter()
+            .any(|hit| hit.page == Page::Playback && hit.key == Some("Preload Next Songs")));
+        assert!(find("late night")
+            .iter()
+            .any(|hit| hit.page == Page::Effects && hit.key == Some("Equalizer")));
+        assert!(find("late night")
+            .iter()
+            .any(|hit| hit.page == Page::Effects && hit.key == Some("Preset")));
         for (term, page, key) in [
             ("tasti laterali", Page::Shortcuts, "Mouse Side Buttons"),
             ("mouse back", Page::Shortcuts, "Mouse Side Buttons"),
+            ("scroll speed", Page::Shortcuts, "Mouse Wheel Speed"),
+            ("ricorda libreria", Page::Library, "Remember Library"),
+            ("playlist cache", Page::Library, "Remember Library"),
             ("scorciatoie", Page::Shortcuts, "Keyboard Shortcuts"),
             ("schermo intero", Page::Immersive, "Open in Full Screen"),
             ("fullscreen", Page::Immersive, "Open in Full Screen"),
+            ("album artwork", Page::Appearance, "Square Covers"),
+            ("barra laterale", Page::Appearance, "Sidebar"),
+            ("hide pages", Page::Appearance, "Sidebar"),
             ("tray", Page::General, "Keep Running When Closed"),
             ("minimize tray", Page::General, "Hide When Minimised"),
         ] {
@@ -627,6 +674,53 @@ mod tests {
             assert!(hits.iter().any(found), "{term}");
         }
         assert!(find("  ").is_empty());
+    }
+
+    #[test]
+    fn turkish_search_handles_dotted_and_dotless_i() {
+        crate::lang::tests::only_here("tr-TR");
+        for (term, key) in [
+            ("indirilen şarkılar", "Downloaded Songs"),
+            ("İNDİRİLEN ŞARKILAR", "Downloaded Songs"),
+            ("yazi tipi", "Font"),
+            ("YAZI TİPİ", "Font"),
+            ("ISOLATED", "unused"),
+        ] {
+            if key == "unused" {
+                assert!(find(term).is_empty());
+            } else {
+                assert!(find(term).iter().any(|hit| hit.key == Some(key)), "{term}");
+            }
+        }
+    }
+
+    #[tokio::test]
+    #[ignore = "requires a GPU; checks the actual Settings rows"]
+    async fn search_reaches_the_shortcut_list_and_library_cache_switch() {
+        use crate::glass::preview_tests::{preview_app, services};
+        use crate::glass::AppTrait;
+        use rust_glass::headless::Headless;
+        let services = services().await;
+        for width in [390, 1280] {
+            let mut app = preview_app(services.clone());
+            let mut host = Headless::new(width, 844, 1.0).unwrap();
+            app.setup(&mut host.ctx);
+            for (page, key) in [
+                (Page::Shortcuts, "Keyboard Shortcuts"),
+                (Page::Library, "Remember Library"),
+                (Page::Appearance, "Sidebar"),
+            ] {
+                assert!(find(key)
+                    .iter()
+                    .any(|hit| hit.page == page && hit.key == Some(key)));
+                drop(app.app.lock().open_settings(Some(page), Some(key)));
+                host.settle(&mut app, 0.45);
+                let jump: Jump = host.ctx.get(Id::new("preferences-target"));
+                assert_eq!(jump.label, Some(tr(key)));
+                assert!(jump.y.is_some(), "no destination for {key} at {width}");
+            }
+        }
+        services.engine.shutdown();
     }
 
     #[tokio::test]

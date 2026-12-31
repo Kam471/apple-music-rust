@@ -172,10 +172,26 @@ pub(super) fn choice(
 }
 
 pub(super) fn switch(ui: &mut Ui, title: &str, text: &str, on: bool) -> bool {
-    row(ui, title, text, 60.0, |ui, _| {
+    switch_enabled(ui, title, text, on, true)
+}
+
+pub(super) fn switch_enabled(
+    ui: &mut Ui,
+    title: &str,
+    text: &str,
+    on: bool,
+    enabled: bool,
+) -> bool {
+    let opacity = ui.opacity;
+    if !enabled {
+        ui.opacity = opacity * 0.45;
+    }
+    let changed = row(ui, title, text, 60.0, |ui, _| {
         let mut value = on;
-        ui.add(Toggle::new(&mut value)).changed()
-    })
+        ui.add_enabled(enabled, |ui| ui.add(Toggle::new(&mut value)).changed())
+    });
+    ui.opacity = opacity;
+    enabled && changed
 }
 
 pub(super) fn button(ui: &mut Ui, title: &str, text: &str, label: &str) -> bool {
@@ -234,7 +250,7 @@ fn keyboard_shortcuts(ui: &mut Ui) {
     } else {
         "Ctrl"
     };
-    group(ui, tr("Playback"), |ui| {
+    group(ui, tr("Keyboard Shortcuts"), |ui| {
         shortcut(
             ui,
             &format!("{} / {}", tr("Play"), tr("Pause")),
@@ -249,6 +265,7 @@ fn keyboard_shortcuts(ui: &mut Ui) {
         shortcut(ui, tr("Repeat"), "R");
     });
     group(ui, tr("General"), |ui| {
+        shortcut(ui, tr("Show Current Song"), &format!("{command} + L"));
         shortcut(ui, tr("Search"), &format!("{command} + F"));
         shortcut(ui, tr("Open Settings"), &format!("{command} + ,"));
         shortcut(ui, tr("Back"), "Esc");
@@ -351,7 +368,11 @@ impl GlassApp {
                 });
             }
             Page::Appearance => self.look_settings(ui, app, &app.config()),
-            Page::Playback => self.playback_settings(ui, app, &app.config()),
+            Page::Playback => {
+                let config = app.config();
+                self.playback_settings(ui, app, &config);
+                self.blocked_settings(ui, &config);
+            }
             Page::Quality => {
                 let config = app.config();
                 group(ui, "", |ui| {
@@ -391,6 +412,7 @@ impl GlassApp {
             Page::Immersive => {
                 let config = app.config();
                 group(ui, "", |ui| {
+                    self.choose_buttons(ui, true, config.ui.immersive_buttons);
                     self.immersive_settings(ui, config.ui.immersive);
                 });
             }
@@ -399,11 +421,26 @@ impl GlassApp {
                 self.storage_settings(ui, app);
             }
             Page::Integrations => {
+                let config = app.config();
+                group(ui, "", |ui| {
+                    if switch(
+                        ui,
+                        tr("Pause Sharing"),
+                        tr("Pause Discord and Last.fm without clearing pending scrobbles."),
+                        config.paused_sharing,
+                    ) {
+                        self.send(Message::PauseSharing(!config.paused_sharing));
+                    }
+                });
                 self.lastfm_settings(ui, app);
-                self.discord_settings(ui, app, &app.config().discord, app.discord_status);
+                self.discord_settings(ui, app, &config, app.discord_status);
             }
             Page::Shortcuts => {
-                self.mouse_settings(ui, app.config().ui.mouse_buttons);
+                let (buttons, speed) = {
+                    let config = app.services.config.lock();
+                    (config.ui.mouse_buttons, config.ui.wheel_speed)
+                };
+                self.mouse_settings(ui, buttons, speed);
                 keyboard_shortcuts(ui);
             }
             Page::Advanced => group(ui, "", |ui| {
@@ -485,8 +522,47 @@ impl GlassApp {
                 self.send(Message::SetAppearance(looks[index]));
             }
             self.size_setting(ui, config);
+            self.choose_buttons(ui, false, config.ui.player_buttons);
             self.style_settings(ui, config);
+            let text = tr("Show artwork beside the album or playlist title in wide windows.");
+            if switch(ui, tr("Square Covers"), text, config.ui.square_covers) {
+                self.send(Message::SetSquareCovers(!config.ui.square_covers));
+            }
             self.font_settings(ui, config);
+        });
+        self.sidebar_settings(ui, config);
+    }
+
+    /// Which pages the sidebar lists.
+    fn sidebar_settings(&mut self, ui: &mut Ui, config: &am_config::Config) {
+        use super::shell::HIDEABLE;
+        group(ui, tr("Sidebar"), |ui| {
+            let width = ui.available_width();
+            let inside = ui.allocate(vec2(width, 0.0));
+            let inside = Rect {
+                min: inside.min + PAD,
+                max: vec2(inside.min.x + width - PAD.x, ui.max_rect.max.y),
+            };
+            let (pressed, used) = ui.in_rect_sized("sidebar-pages", inside, |ui| {
+                let dark = ui.surface.text_color().r > 0.5;
+                let soft = ui.surface.secondary_color();
+                let text = tr("Press a page to hide it, or to bring it back.");
+                let style = TextStyle::new(12.5).wrap(ui.available_width());
+                let text = ui.layout_text(text, &style);
+                let line = ui.allocate(text.size);
+                ui.painter().text(line.min, &text, soft);
+                ui.space(spacing::MD);
+                let hidden = &config.ui.hidden_sidebar;
+                let labels: Vec<_> = HIDEABLE
+                    .iter()
+                    .map(|(key, label, _)| (tr(label), !hidden.contains(*key)))
+                    .collect();
+                super::library_tools::chips(ui, dark, &labels, usize::MAX)
+            });
+            ui.allocate(vec2(width, used.y + PAD.y * 2.0));
+            if let Some(index) = pressed {
+                self.send(Message::ToggleSidebarPage(HIDEABLE[index].0));
+            }
         });
     }
 
@@ -703,6 +779,34 @@ impl GlassApp {
                 Transition::Fade => self.fade_length(ui, config.audio.fade_secs),
                 Transition::AutoMix => self.mix_length(ui, config.audio.mix_length),
             }
+            let gapless_enabled =
+                config.audio.output_mode.is_exclusive() || chosen == Transition::None;
+            let text = tr("Plays consecutive songs without silence when Transition is None.");
+            if switch_enabled(
+                ui,
+                tr("Gapless Playback"),
+                text,
+                config.audio.gapless,
+                gapless_enabled,
+            ) {
+                self.send(Message::ToggleGapless);
+            }
+            let buttons = [
+                am_config::SongButton::Play,
+                am_config::SongButton::Next,
+                am_config::SongButton::Last,
+            ];
+            let index = buttons
+                .iter()
+                .position(|b| *b == config.ui.song_button)
+                .unwrap_or(0);
+            let text = tr(
+                "Choose what the button beside a song does during playback. Click the song itself to play it.",
+            );
+            let labels = [tr("Play"), tr("Play Next"), tr("Play Last")];
+            if let Some(picked) = choice(ui, tr("Song Row Button"), text, index, &labels) {
+                self.send(Message::SetSongButton(buttons[picked]));
+            }
             let text = tr("When the queue ends, it goes on with songs that resemble it.");
             if switch(ui, tr("Similar Songs"), text, config.audio.autoplay) {
                 self.send(Message::ToggleAutoplay);
@@ -723,6 +827,20 @@ impl GlassApp {
             let on = config.apple_music.cache_track_in_ram;
             if switch(ui, tr("Slow Connection"), text, on) {
                 self.send(Message::ToggleSlowNetwork);
+            }
+            let preload_labels = [tr("Off"), "1", "2", "3", "4", "5"];
+            let preload_on = usize::from(config.apple_music.preload_count.min(5));
+            let text = tr(
+                "Preloads upcoming tracks in memory to eliminate gaps on Lossless and Dolby Atmos.",
+            );
+            let picked = row(ui, tr("Preload Next Songs"), text, 280.0, |ui, width| {
+                let mut selected = preload_on;
+                let control = Segmented::new(&mut selected, &preload_labels).width(width);
+                ui.add(control);
+                (selected != preload_on).then_some(selected)
+            });
+            if let Some(index) = picked {
+                self.send(Message::SetPreloadCount(index as u8));
             }
             let timer = match app.sleeps_in() {
                 Some(left) => fill("Music stops in {0} minutes", &[&left]),

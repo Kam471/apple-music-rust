@@ -18,6 +18,7 @@ mod apple_fonts;
 mod artist;
 mod artist_pictures;
 mod artwork_disk;
+mod blocking;
 mod chrome;
 mod collection_menu;
 mod collections;
@@ -31,6 +32,7 @@ mod glyphs;
 mod home;
 mod lang;
 mod lastfm;
+mod library_artists;
 mod library_cache;
 mod library_items;
 mod library_lists;
@@ -40,6 +42,8 @@ mod loading;
 mod local_editor;
 mod media_session;
 mod navigation;
+#[cfg(any(target_os = "android", target_os = "tvos"))]
+mod no_clipboard;
 mod pictures;
 mod playlist_cover;
 mod playlist_edit;
@@ -54,9 +58,11 @@ mod session;
 mod settings;
 mod settings_reset;
 mod sign_in_error;
+mod smart_playlists;
 mod song_sound;
 mod song_tone;
 mod stations;
+mod sync_refusals;
 mod system_theme;
 mod task;
 mod taskbar;
@@ -69,6 +75,7 @@ mod transition;
 mod tray;
 mod update;
 mod video;
+mod volume;
 mod widgets;
 
 pub(crate) use collections::{
@@ -242,6 +249,7 @@ fn is_final(error: &am_applemusic::AppleError) -> bool {
 
 /// Songs whose artists and album are remembered before starting over.
 const LINKS_KEPT: usize = 500;
+const TALL_COVERS_KEPT: usize = 200;
 
 /// Live numbers shown by the debug panel.
 #[derive(Debug, Clone)]
@@ -368,6 +376,8 @@ pub enum Screen {
     DownloadedGroup(String),
     Playlists,
     NewPlaylist,
+    /// The local rule editor (None) or a saved Smart Playlist.
+    SmartPlaylist(Option<u64>),
     Playlist(String),
     Queue,
     Lyrics,
@@ -389,6 +399,7 @@ pub enum Repeat {
 #[derive(Debug, Clone)]
 pub enum Message {
     Navigate(Screen),
+    PauseSharing(bool),
     SetDiscord(am_config::DiscordConfig),
     DiscordStatus(String, discord::Status),
     OpenSettings(preferences::Page, Option<&'static str>),
@@ -499,7 +510,7 @@ pub enum Message {
         id: String,
         result: Result<(), String>,
     },
-    /// Opens a playlist and starts it as soon as its first page is in.
+    /// Plays an open playlist or starts it when all its pages are in.
     PlayPlaylist {
         id: String,
         shuffle: bool,
@@ -606,7 +617,7 @@ pub enum Message {
     AlbumLoaded {
         id: String,
         generation: u64,
-        result: Result<(Album, Vec<Track>), String>,
+        result: Result<(Album, Vec<Track>), Arc<am_catalog::CatalogError>>,
     },
     OpenPlaylist(String),
     /// Opens a playlist card from Home. Apple can represent its generated
@@ -659,6 +670,8 @@ pub enum Message {
         source: SourceSlot,
     },
     SetTransition(am_config::Transition),
+    ToggleGapless,
+    SetPreloadCount(u8),
     /// AutoMix listened to two songs and chose how to pass from the one to the
     /// other.
     MixChosen {
@@ -692,6 +705,7 @@ pub enum Message {
     Previous,
     Seek(f32),
     SeekReleased,
+    /// Moves the volume to a position of the slider, from 0 to 1.
     SetVolume(f32),
     SetVolumeStep(f32),
     ToggleSlowNetwork,
@@ -811,19 +825,32 @@ pub enum Message {
     OpenTrackAlbum(String),
     AlbumNotFound(Option<String>),
     NewPlaylist(NewPlaylistMessage),
+    SmartPlaylist(smart_playlists::Change),
     PlaylistCover(CoverMessage),
     SetPlaylistSort(String, playlist_view::PlaylistSort),
+    SetSongSort(am_config::SongSort),
+    SetAlbumSort(am_config::AlbumSort),
+    /// Hides a sidebar page, or brings it back.
+    ToggleSidebarPage(&'static str),
+    Blocking(blocking::Change),
     SetRemainingTime(bool),
+    SetSongButton(am_config::SongButton),
+    SetPlayerButtons {
+        immersive: bool,
+        buttons: am_config::PlayerButtons,
+    },
     SetDesign(am_config::DesignStyle),
     SetGlassClarity(am_config::GlassClarity),
     SetWindowButtons(am_config::WindowButtons),
     SetMouseButtons(am_config::MouseButtons),
+    SetWheelSpeed(am_config::WheelSpeed),
     /// Whether the window hides next to the clock when closed and when minimised.
     SetTray {
         closed: bool,
         minimised: bool,
     },
     SetCorners(am_config::Corners),
+    SetSquareCovers(bool),
     SetImmersive(am_config::ImmersiveConfig),
     /// Jumps to a place of the queue, which stays as it is.
     PlayQueued(usize),
@@ -873,6 +900,7 @@ pub enum Message {
     PlaylistEdit(playlist_edit::PlaylistEdit),
     PlaylistFolder(playlist_folders::FolderMessage),
     ArtistPictures(artist_pictures::ArtistPicturesMessage),
+    ArtistCredits(library_artists::CreditsMessage),
 }
 
 /// Payload of a successful sign-in.
@@ -913,6 +941,42 @@ pub struct LibrarySnapshot {
     pub artists: Vec<am_core::Artist>,
     pub playlists: Vec<Playlist>,
     pub local_folders: Vec<String>,
+}
+
+impl LibrarySnapshot {
+    /// Offline only. Two editions can have identical names and artists.
+    /// Keep the original library rows, before local twins replace them.
+    fn saved_album(&self, id: &str) -> Option<(Album, Vec<Track>)> {
+        if !id.starts_with("l.") {
+            return None;
+        }
+        let album = &self
+            .account_albums
+            .as_ref()?
+            .iter()
+            .find(|item| item.album.id.as_str() == id)?
+            .album;
+        let mut tracks: Vec<_> = self
+            .account_tracks
+            .iter()
+            .filter(|song| song.album_id.as_ref() == Some(&album.id))
+            .cloned()
+            .collect();
+        if tracks.is_empty() {
+            return None;
+        }
+        // The library is in addition order. Keep the order of unnumbered
+        // uploads relative to one another at the end of each disc.
+        tracks.sort_by_key(|song| {
+            (
+                song.disc_number.unwrap_or(1),
+                song.track_number.unwrap_or(u32::MAX),
+            )
+        });
+        let mut saved = album.clone();
+        saved.track_count = Some(tracks.len() as u32);
+        Some((saved, tracks))
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -957,6 +1021,7 @@ impl SyncScope {
             Screen::Albums | Screen::RecentlyAdded => (false, true, false),
             Screen::Library => (true, true, false),
             Screen::Favourites => (false, false, true),
+            Screen::SmartPlaylist(_) => (true, false, true),
             // Its button updates the whole library.
             Screen::Account => (true, true, true),
             _ => (false, false, false),
@@ -1158,6 +1223,9 @@ pub struct App {
     artists: artist::Artists,
     /// The upright covers known so far; `None` while one is on its way.
     tall_covers: HashMap<String, Option<am_applemusic::motion::TallCover>>,
+    /// Only completed lookups can be displaced. A pending one prevents a
+    /// second request for the same album, even during rapid skips.
+    tall_cover_order: std::collections::VecDeque<String>,
     services: Arc<Services>,
     downloads: am_catalog::DownloadManager,
     /// The registry is the single source of truth for persistent download state.
@@ -1220,12 +1288,18 @@ pub struct App {
     play_after_load: Option<(String, bool)>,
     account_sync_running: bool,
     account_sync_generation: u64,
+    /// Account syncs Apple has refused since the last one that worked.
+    sync_refusals: sync_refusals::Refusals,
     last_account_sync: Option<std::time::Instant>,
     /// The reading of the long lists of the account.
     library_lists: library_lists::Lists,
     /// The songs of the account are known, from Apple or an earlier launch.
     account_songs_read: bool,
     library_cache: library_cache::LibraryCache,
+    /// Counts the changes of the library, for what is worked out from it.
+    library_revision: u64,
+    /// Station pages in a row that held only blocked songs.
+    blocked_pages: u8,
     /// When the pin list was last downloaded: it needs a full DAAP session.
     last_pins_sync: Option<std::time::Instant>,
     /// Listens for library changes made by other clients (DAAP long-poll).
@@ -1258,6 +1332,7 @@ pub struct App {
     /// What is known to be in the library of the account.
     library_items: library_items::LibraryItems,
     artist_pictures: artist_pictures::ArtistPictures,
+    credits: library_artists::Credits,
     /// Catalog ids behind the names of the current track.
     track_links: HashMap<String, am_applemusic::client::SongLinks>,
     /// The picture of the account; the outer `None` until Apple has answered.
@@ -1308,6 +1383,7 @@ pub struct App {
     /// Failed tracks skipped since one last played to its end or was chosen by hand.
     skipped: u32,
     loading: loading::Loading,
+    preloader: am_applemusic::PreloadManager,
     now: Option<Track>,
     pub(crate) sound: song_sound::SongSound,
     /// Start timestamp and container of the current remote play activity.
@@ -1317,12 +1393,15 @@ pub struct App {
     position_ms: u64,
     duration_ms: Option<u64>,
     scrubbing: Option<f32>,
+    /// The position of the slider; the configuration and the engine have its gain.
     volume: f32,
     /// The volume before the sound was turned off.
     unmuted: f32,
     debug: bool,
     stats: Option<LiveStats>,
     shuffle: bool,
+    /// Stable while a transition and its preload are being prepared.
+    shuffle_draw: usize,
     /// The queue in its own order, while shuffle is on.
     unshuffled: Option<Vec<Track>>,
     repeat: Repeat,
@@ -1377,11 +1456,15 @@ pub struct App {
     /// Recently played tracks, newest first.
     played: Vec<Track>,
     local_playlists: Vec<am_db::Playlist>,
+    smart: smart_playlists::Playlists,
+    /// Visible account playlist ID to the local copy made at creation.
+    playlist_links: HashMap<String, i64>,
     /// Local tracks on their way to (or just arrived in) the cloud library.
     uploads: std::collections::HashMap<String, UploadPhase>,
     /// ID of tracks whose removal from the library is still running.
     removal_pending: HashSet<String>,
     local_covers: HashMap<i64, Artwork>,
+    cover_uploads: HashMap<String, playlist_cover::Upload>,
     local_editor: local_editor::LocalEditor,
     pub(crate) new_playlist: NewPlaylist,
     /// Room taken on the disk, once measured.
@@ -1409,6 +1492,7 @@ impl App {
             !config.library.disable_snapshots,
         );
         let restore_library = library_cache.restore();
+        let smart = smart_playlists::Playlists::load(&services, account.as_ref());
         drop(account);
         let library_link = if web_only {
             LibraryLink::Ready
@@ -1475,15 +1559,18 @@ impl App {
         };
         let station_generation = if restored_station.is_some() { 1 } else { 0 };
         let downloads = services.catalog.downloads(services.paths.downloads_dir());
+        let mut lastfm = lastfm::LastFm::load(&services.paths.data_dir);
+        lastfm.set_sharing_paused(config.paused_sharing);
         let app = Self {
             home: Default::default(),
-            lastfm: lastfm::LastFm::load(&services.paths.data_dir),
+            lastfm,
             stations,
             station_create_pending: false,
             station_native_loading: false,
             station_delete_pending: HashSet::new(),
             artists: Default::default(),
             tall_covers: HashMap::new(),
+            tall_cover_order: Default::default(),
             services,
             downloads,
             download_records: Vec::new(),
@@ -1525,10 +1612,13 @@ impl App {
             play_after_load: None,
             account_sync_running: false,
             account_sync_generation: 0,
+            sync_refusals: Default::default(),
             last_account_sync: None,
             library_lists: Default::default(),
             account_songs_read: false,
             library_cache,
+            library_revision: 0,
+            blocked_pages: 0,
             last_pins_sync: None,
             daap_watcher: Some(am_cloudsync::daap::DaapWatcher::new()),
             daap_watch_running: false,
@@ -1548,6 +1638,7 @@ impl App {
             detail_album: None,
             library_items: Default::default(),
             artist_pictures: Default::default(),
+            credits: Default::default(),
             track_links: HashMap::new(),
             profile: None,
             detail_loading: false,
@@ -1580,6 +1671,7 @@ impl App {
             last_session_save: None,
             skipped: 0,
             loading: loading::Loading::default(),
+            preloader: am_applemusic::PreloadManager::new(),
             now: if resume {
                 session.current_track.clone()
             } else {
@@ -1604,11 +1696,12 @@ impl App {
                 None
             },
             scrubbing: None,
-            volume: config.audio.volume,
-            unmuted: config.audio.volume,
+            volume: volume::position(config.audio.volume),
+            unmuted: volume::position(config.audio.volume),
             debug: config.ui.debug,
             stats: None,
             shuffle: if resume { session.shuffle } else { false },
+            shuffle_draw: rand::random(),
             unshuffled: if resume {
                 session.unshuffled.clone()
             } else {
@@ -1654,9 +1747,12 @@ impl App {
             favourite_ids: HashSet::new(),
             played: Vec::new(),
             local_playlists: Vec::new(),
+            smart,
+            playlist_links: HashMap::new(),
             removal_pending: HashSet::new(),
             uploads: std::collections::HashMap::new(),
             local_covers: HashMap::new(),
+            cover_uploads: HashMap::new(),
             local_editor: Default::default(),
             new_playlist: NewPlaylist::default(),
             storage: None,
@@ -1721,6 +1817,7 @@ impl App {
             queue_index: self.queue_index,
             current_track: self.now.clone(),
             position_ms: self.position_ms(),
+            progress_id: None,
             shuffle: self.shuffle,
             unshuffled: self.unshuffled.clone(),
             repeat: self.repeat,
@@ -1747,6 +1844,23 @@ impl App {
         }
     }
 
+    /// Compare the live queues by reference before making an owned copy.
+    /// Do the small comparisons first, so a changed route or song is cheap.
+    fn same_session_base(&self, state: &session::SessionState) -> bool {
+        state.window_size == session::window_size(self.window_size)
+            && state.screen == self.screen
+            && state.collapsed_sections == self.collapsed_sections
+            && state.queue_index == session::queue_index(self.queue_index, self.queue.len())
+            && state.shuffle == self.shuffle
+            && state.repeat == self.repeat
+            && state.add_only_here == self.add_only_here
+            && state.queue_source == self.queue_source
+            && state.current_track == self.now
+            && state.station == self.station
+            && state.queue == self.queue
+            && state.unshuffled == self.unshuffled
+    }
+
     /// Avoids a disk write on every engine position event. The close path
     /// calls `save_session_state` directly and therefore never loses the last
     /// few milliseconds.
@@ -1757,11 +1871,29 @@ impl App {
         {
             return;
         }
-        let state = self.session_state().normalized();
-        if self.session_saved.as_ref() == Some(&state) {
-            return;
-        }
+        // A check that found no change also starts a new interval. Otherwise
+        // the next 80 ms tick would compare a paused queue all over again.
         self.last_session_save = Some(std::time::Instant::now());
+        let position = self.position_ms();
+        let transport = self.transport.into();
+        if let Some(saved) = &self.session_saved {
+            if self.same_session_base(saved) {
+                if saved.position_ms == position && saved.transport == transport {
+                    return;
+                }
+                if saved.progress_id.is_some_and(|id| {
+                    session::checkpoint(&self.services.paths.data_dir, id, position, transport)
+                }) {
+                    if let Some(saved) = &mut self.session_saved {
+                        saved.position_ms = position;
+                        saved.transport = transport;
+                    }
+                    return;
+                }
+            }
+        }
+        let mut state = self.session_state().normalized();
+        state.allow_checkpoints();
         match session::save(&self.services.paths.data_dir, &state) {
             Ok(()) => self.session_saved = Some(state),
             Err(error) => {
@@ -1801,6 +1933,11 @@ impl App {
             | Screen::Songs
             | Screen::LocalSongs => Task::batch([
                 Task::done(Message::RefreshLibrary),
+                Task::done(Message::OpenLibraryPage),
+            ]),
+            Screen::SmartPlaylist(_) => Task::batch([
+                Task::done(Message::RefreshLibrary),
+                Task::done(Message::LoadCollections),
                 Task::done(Message::OpenLibraryPage),
             ]),
             Screen::Favourites => Task::batch([
@@ -1859,6 +1996,7 @@ impl App {
     /// Drops the detail working set when its route is left. Returning to the
     /// route loads a fresh page instead of retaining hidden pagination.
     fn invalidate_detail(&mut self) {
+        self.play_after_load = None;
         self.playlist_refresh = None;
         self.library_cache.opening = None;
         self.detail_generation += 1;
@@ -1875,6 +2013,10 @@ impl App {
 
     /// Makes `owner` the playlist being loaded and drops older page requests.
     fn replace_detail(&mut self, owner: Option<String>) {
+        // The first page also replaces the detail, keeping the same owner.
+        if self.detail_owner != owner {
+            self.play_after_load = None;
+        }
         self.playlist_refresh = None;
         self.library_cache.opening = None;
         if owner.is_none() {
@@ -1910,15 +2052,18 @@ impl App {
     /// Rebuilds the visible library without discarding either local or cloud
     /// rows. This is called after either source changes.
     fn rebuild_library_tracks(&mut self) {
+        self.library_revision = self.library_revision.wrapping_add(1);
+        self.smart.library_changed();
         (self.library.tracks, self.shared_songs) =
             merge_library_tracks(&self.library.local_tracks, &self.library.account_tracks);
-        self.library.artists = artists_of(&self.library.tracks);
-        self.artist_pictures.follow(&self.library.account_tracks);
+        self.order_songs();
+        self.rebuild_library_artists();
         self.refresh_search_library();
     }
 
     /// Rebuilds the visible albums after either source changes.
     fn rebuild_library_albums(&mut self) {
+        self.library_revision = self.library_revision.wrapping_add(1);
         let library = &mut self.library;
         let account = library.account_albums.as_deref().unwrap_or_default();
         library.albums =
@@ -1938,6 +2083,7 @@ impl App {
     /// Drops what was read from the account: it is another one, or none.
     fn forget_account_library(&mut self) {
         self.library_cache.leave();
+        self.cover_uploads.clear();
         self.pinned_songs.clear();
         self.song_pin_pending.clear();
         if self
@@ -1978,6 +2124,7 @@ impl App {
     /// ids of equivalent local/cloud twins are marked too, so the heart is
     /// consistent whichever row is being drawn.
     fn rebuild_favourites(&mut self) {
+        self.smart.library_changed();
         let mut favourites = self.local_favourites.clone();
         if let Some(account) = &self.account_favourites {
             for track in account {
@@ -2068,6 +2215,7 @@ impl App {
 
     /// Forgets what is known about the library: the account has changed.
     fn reset_library_link(&mut self) {
+        self.sync_refusals = Default::default();
         self.daap_watch_generation += 1;
         self.daap_watcher = Some(am_cloudsync::daap::DaapWatcher::new());
         self.daap_watch_running = false;
@@ -2288,17 +2436,9 @@ impl App {
                         .iter()
                         .any(|playlist| playlist.id.0.as_str() == open.id.as_str())
             });
-        let artworks: Vec<Artwork> = if playlists_changed {
-            snapshot
-                .playlists
-                .iter()
-                .filter_map(|playlist| playlist.artwork.clone())
-                .collect()
-        } else {
-            Vec::new()
-        };
         if playlists_changed {
-            self.playlists = snapshot.playlists.clone();
+            self.playlists = snapshot.playlists;
+            self.refresh_playlist_links();
         }
         let mut folders_changed = false;
         if let Some(folders) = snapshot.folders.take() {
@@ -2327,16 +2467,8 @@ impl App {
             playlists_changed || folders_changed || (pins_changed && self.pin_pending.is_empty()),
             playlists_changed,
         );
-        let mut tasks = Vec::new();
-        if playlists_changed {
-            tasks.push(self.prefetch_artworks(artworks));
-        }
-        if let Some(open) = snapshot.open_playlist {
-            // The request may have started before the user changed screens.
-            // Never navigate away or replace a page the user left behind.
-            if !open_is_current {
-                return Task::batch(tasks);
-            }
+        // Never navigate away or replace a page the user left behind.
+        if let Some(open) = snapshot.open_playlist.filter(|_| open_is_current) {
             if missing_open {
                 let title = if self.detail_title.is_empty() {
                     open.id.clone()
@@ -2347,17 +2479,38 @@ impl App {
                 self.detail_loading = false;
                 self.detail_playlist = None;
                 self.status = Some(fill("Playlist removed by another device: {0}", &[&title]));
-                tasks.push(Task::done(Message::Navigate(Screen::Playlists)));
-            } else if self.open_playlist_changed(&open)
+                return Task::done(Message::Navigate(Screen::Playlists));
+            }
+            if self.open_playlist_changed(&open)
                 || (open.result.is_err() && self.detail_playlist.is_none())
             {
-                tasks.push(self.refresh_playlist(open));
+                return self.refresh_playlist(open);
             }
         }
-        Task::batch(tasks)
+        Task::none()
     }
 
     fn update(&mut self, message: Message) -> Task<Message> {
+        // An explicit playback choice takes precedence over a playlist still loading.
+        if self.play_after_load.is_some()
+            && matches!(
+                &message,
+                Message::PlayTrack(_)
+                    | Message::PlayFound { .. }
+                    | Message::PlayTracks { .. }
+                    | Message::PlayShuffled(_)
+                    | Message::PlayQueued(_)
+                    | Message::PlayStation(_)
+                    | Message::PlaySavedStation(_)
+                    | Message::PlayRadio(_)
+                    | Message::Next
+                    | Message::Previous
+                    | Message::TogglePlay
+                    | Message::Pause
+            )
+        {
+            self.play_after_load = None;
+        }
         match message {
             // The media keys still arrive while the app is closed off.
             Message::TogglePlay | Message::Next | Message::Previous
@@ -2366,6 +2519,12 @@ impl App {
             Message::OpenSettings(page, target) => return self.open_settings(Some(page), target),
             Message::ResetSettings(page) => return self.reset_settings(page),
             Message::Navigate(screen) => return self.navigate(screen),
+            Message::PauseSharing(paused)
+            | Message::LastFm(lastfm::Action::SharingPaused(paused)) => {
+                self.services.config.lock().paused_sharing = paused;
+                self.discord_status = discord::Status::Waiting;
+                self.lastfm.set_sharing_paused(paused);
+            }
             Message::SetDiscord(settings) => {
                 let mut config = self.services.config.lock();
                 if config.discord.enabled != settings.enabled
@@ -2377,7 +2536,10 @@ impl App {
             }
             Message::DiscordStatus(id, status) => {
                 let config = self.services.config.lock();
-                if config.discord.enabled && discord::application_id(&config.discord) == id {
+                if !config.paused_sharing
+                    && config.discord.enabled
+                    && discord::application_id(&config.discord) == id
+                {
                     self.discord_status = status;
                 }
             }
@@ -2530,14 +2692,15 @@ impl App {
                     }
                 }
             }
+            Message::SmartPlaylist(change) => return self.update_smart_playlist(change),
             Message::PlaylistEdit(message) => return self.update_playlist_edit(message),
             Message::PlaylistFolder(message) => return self.update_playlist_folders(message),
             Message::ArtistPictures(message) => return self.update_artist_pictures(message),
+            Message::ArtistCredits(message) => return self.update_artist_credits(message),
             Message::TrackMenu(message) => return self.update_track_menu(message),
             Message::Collection(message) => return self.update_collection_menu(message),
             Message::PlayPlaylist { id, shuffle } => {
-                self.play_after_load = Some((id.clone(), shuffle));
-                return Task::done(Message::OpenPlaylist(id));
+                return self.request_playlist_play(id, shuffle)
             }
             message @ (Message::LoadCollections
             | Message::CollectionsLoaded(_)
@@ -2746,14 +2909,13 @@ impl App {
                 let waiting = self.pending_full_sync || self.pending_changed_playlists.is_some();
                 self.last_account_sync = (!waiting).then(std::time::Instant::now);
                 return match result {
-                    Ok(snapshot) => self.apply_account_sync(snapshot),
+                    Ok(snapshot) => {
+                        self.sync_refusals = Default::default();
+                        self.apply_account_sync(snapshot)
+                    }
                     Err(error) => {
                         tracing::warn!(%error, "account sync failed");
-                        // With web access nothing else notices an expired sign-in.
-                        if web_sign_in_expired(&error) && self.web_only() {
-                            self.library_link = LibraryLink::SignInNeeded;
-                            self.silence_if_closed();
-                        }
+                        self.account_sync_failed(&error, std::time::Instant::now());
                         Task::none()
                     }
                 };
@@ -3100,10 +3262,7 @@ impl App {
                         async move {
                             if am_catalog::is_local(&id) {
                                 let title = id.strip_prefix("local:").unwrap_or(&id).to_string();
-                                let tracks = catalog
-                                    .local_album_tracks(&title)
-                                    .await
-                                    .map_err(|e| e.to_string())?;
+                                let tracks = catalog.local_album_tracks(&title).await?;
                                 let album = Album {
                                     id: Id::new(id.clone()),
                                     title: title.clone(),
@@ -3119,13 +3278,13 @@ impl App {
                                 };
                                 Ok((album, tracks))
                             } else {
-                                catalog.apple_album(&id).await.map_err(|e| e.to_string())
+                                catalog.apple_album(&id).await
                             }
                         },
                         move |result| Message::AlbumLoaded {
                             id: result_id,
                             generation,
-                            result,
+                            result: result.map_err(Arc::new),
                         },
                     ),
                 ]);
@@ -3140,6 +3299,15 @@ impl App {
                 {
                     return Task::none();
                 }
+                // A fresh response, including an empty one, is authoritative.
+                // Only consult saved rows when the service is unreachable.
+                let result = result.or_else(|error| match error.as_ref() {
+                    am_catalog::CatalogError::NotConnected
+                    | am_catalog::CatalogError::Apple(am_applemusic::AppleError::Http(_)) => {
+                        self.library.saved_album(&id).ok_or(error)
+                    }
+                    _ => Err(error),
+                });
                 match result {
                     Ok((album, mut tracks)) => {
                         self.freshen(&mut tracks);
@@ -3153,7 +3321,7 @@ impl App {
                     }
                     Err(e) => {
                         self.detail_loading = false;
-                        self.error = Some(e);
+                        self.error = Some(e.to_string());
                     }
                 }
             }
@@ -3208,6 +3376,7 @@ impl App {
                     }
                     Err(error) => {
                         self.detail_loading = false;
+                        self.play_after_load = None;
                         tracing::error!(playlist_id = %id, %error, "loading the playlist failed");
                         self.error = Some(error);
                     }
@@ -3270,9 +3439,6 @@ impl App {
                         self.detail_next = next.clone();
                         self.detail_tracks.extend(tracks);
                         self.detail_loading = next.is_some();
-                        if next.is_none() {
-                            self.remember_open_playlist();
-                        }
                         if let Some(next) = next {
                             return Task::done(Message::LoadPlaylistPage {
                                 generation,
@@ -3280,9 +3446,12 @@ impl App {
                                 next,
                             });
                         }
+                        self.remember_open_playlist();
+                        return self.play_requested_playlist();
                     }
                     Err(error) => {
                         self.detail_loading = false;
+                        self.play_after_load = None;
                         tracing::error!(playlist_id = %id, %error, "playlist page failed");
                         self.error = Some(error);
                     }
@@ -3562,9 +3731,10 @@ impl App {
             }
             Message::ScrubberMoved(ms) => self.scrubbing = Some(ms),
             Message::SetVolume(value) => {
+                let gain = volume::gain(value);
                 self.volume = value;
-                self.services.engine.set_volume(value);
-                self.services.config.lock().audio.volume = value;
+                self.services.engine.set_volume(gain);
+                self.services.config.lock().audio.volume = gain;
             }
             Message::SetVolumeStep(value) => {
                 self.services.config.lock().audio.volume_step = value.clamp(0.01, 0.5);
@@ -3583,7 +3753,8 @@ impl App {
                     Repeat::Off => Repeat::All,
                     Repeat::All => Repeat::One,
                     Repeat::One => Repeat::Off,
-                }
+                };
+                self.sync_preloader();
             }
             Message::ToggleAutoplay => {
                 let on = !self.goes_on();
@@ -3596,6 +3767,15 @@ impl App {
             }
             Message::MoveQueued { from, to } => self.move_upcoming(from, to),
             Message::SetPlaylistSort(id, sort) => self.set_playlist_sort(id, sort),
+            Message::SetSongSort(sort) => self.set_song_sort(sort),
+            Message::SetAlbumSort(sort) => self.services.config.lock().ui.album_sort = sort,
+            Message::Blocking(change) => self.change_blocked(change),
+            Message::ToggleSidebarPage(page) => {
+                let hidden = &mut self.services.config.lock().ui.hidden_sidebar;
+                if !hidden.remove(page) {
+                    hidden.insert(page.to_owned());
+                }
+            }
             Message::PlayQueued(index) => {
                 let Some(track) = self.queue.get(index).cloned() else {
                     return Task::none();
@@ -3609,14 +3789,24 @@ impl App {
                 }
                 return self.play(track);
             }
+            Message::SetSongButton(mode) => self.services.config.lock().ui.song_button = mode,
             Message::SetRemainingTime(on) => {
                 self.services.config.lock().ui.show_remaining_time = on;
+            }
+            Message::SetPlayerButtons { immersive, buttons } => {
+                let mut config = self.services.config.lock();
+                if immersive {
+                    config.ui.immersive_buttons = buttons;
+                } else {
+                    config.ui.player_buttons = buttons;
+                }
             }
             Message::SetDesign(design) => self.services.config.lock().ui.design = design,
             Message::SetGlassClarity(glass) => self.services.config.lock().ui.glass = glass,
             Message::SetWindowButtons(buttons) => {
                 self.services.config.lock().ui.window_buttons = buttons;
             }
+            Message::SetWheelSpeed(speed) => self.services.config.lock().ui.wheel_speed = speed,
             Message::SetMouseButtons(buttons) => {
                 self.services.config.lock().ui.mouse_buttons = buttons;
             }
@@ -3625,6 +3815,7 @@ impl App {
                 (ui.close_to_tray, ui.minimise_to_tray) = (closed, minimised);
             }
             Message::SetCorners(corners) => self.services.config.lock().ui.corners = corners,
+            Message::SetSquareCovers(on) => self.services.config.lock().ui.square_covers = on,
             Message::SetImmersive(shown) => self.services.config.lock().ui.immersive = shown,
             Message::ToggleSidebarSection(section) => {
                 if !self.collapsed_sections.remove(&section) {
@@ -3779,6 +3970,7 @@ impl App {
                     tasks.push(self.apply_engine_event(event));
                 }
                 tasks.extend(self.follow_lastfm());
+                self.sync_preloader();
                 self.follow_diagnostics();
                 tasks.extend(self.follow_library_rules());
                 tasks.extend(self.keep_reached());
@@ -3790,7 +3982,8 @@ impl App {
                     WATCHED_SYNC_SAFETY_INTERVAL
                 } else {
                     ACCOUNT_SYNC_INTERVAL
-                };
+                }
+                .max(self.sync_refusals.wait());
                 tasks.push(self.read_changed_lists());
                 if self
                     .last_account_sync
@@ -3825,6 +4018,8 @@ impl App {
             | Message::ToggleBitPerfect
             | Message::OutputsChanged { .. }
             | Message::SetTransition(_)
+            | Message::ToggleGapless
+            | Message::SetPreloadCount(_)
             | Message::SetFade(_)
             | Message::SetMixLength(_)
             | Message::ToggleResume
@@ -3908,6 +4103,12 @@ impl App {
                 if self.tall_covers.contains_key(&key) {
                     return Task::none();
                 }
+                if self.tall_covers.len() >= TALL_COVERS_KEPT {
+                    let Some(oldest) = self.tall_cover_order.pop_front() else {
+                        return Task::none();
+                    };
+                    self.tall_covers.remove(&oldest);
+                }
                 self.tall_covers.insert(key.clone(), None);
                 let apple = self.services.apple.clone();
                 let dir = self.services.paths.artwork_cache.clone();
@@ -3943,10 +4144,15 @@ impl App {
                 });
             }
             Message::TallCoverLoaded(key, Some(cover)) => {
-                self.tall_covers.insert(key, Some(cover));
+                if let Some(slot @ None) = self.tall_covers.get_mut(&key) {
+                    *slot = Some(cover);
+                    self.tall_cover_order.push_back(key);
+                }
             }
             Message::TallCoverLoaded(key, None) => {
-                self.tall_covers.remove(&key);
+                if matches!(self.tall_covers.get(&key), Some(None)) {
+                    self.tall_covers.remove(&key);
+                }
             }
             Message::LoadCardMotion(key, width, slot) => {
                 let apple = self.services.apple.clone();
@@ -3999,14 +4205,14 @@ impl App {
             }
             Message::ConnectAccount => {
                 let web_only = std::mem::take(&mut self.web_connect);
+                let pending_store = self.pending_store.take();
+                let pending_store_windows = self.pending_store_windows.take();
                 let cookie = self.cookie_input.trim().to_string();
                 if cookie.is_empty() {
                     self.account_busy = false;
                     self.error = Some("paste the value of the media-user-token cookie".into());
                     return Task::none();
                 }
-                let pending_store = self.pending_store.clone();
-                let pending_store_windows = self.pending_store_windows.clone();
                 let config = self.config();
                 let storefront = self.services.storefront.lock().clone();
                 let store = self.services.session.clone();
@@ -4089,6 +4295,7 @@ impl App {
                 self.pin_pending.clear();
                 self.playlist_edit_pending = 0;
                 self.playlists.clear();
+                self.playlist_links.clear();
                 self.playlist_folders.clear();
                 self.folder_edits = Default::default();
                 self.profile = None;
@@ -4104,6 +4311,7 @@ impl App {
                         // A fresh sign-in may belong to a different listener.
                         self.lastfm.account_changed();
                         *self.services.apple.write() = payload.client.clone();
+                        self.switch_smart_playlists();
                         // Its credentials are new: the library is tried at once.
                         self.reset_library_link();
                         *self.services.storefront.lock() =
@@ -4153,6 +4361,7 @@ impl App {
                 self.pin_pending.clear();
                 self.playlist_edit_pending = 0;
                 self.playlists.clear();
+                self.playlist_links.clear();
                 self.playlist_folders.clear();
                 self.folder_edits = Default::default();
                 self.profile = None;
@@ -4161,10 +4370,14 @@ impl App {
                 self.forget_account_library();
                 drop(self.reset_library_cache(false, true));
                 self.home = Default::default();
+                self.preloader.clear();
                 *self.services.apple.write() = None;
+                self.switch_smart_playlists();
                 self.reset_library_link();
                 // Drop every trace, otherwise the field would offer the old token back.
                 self.cookie_input.clear();
+                self.pending_store = None;
+                self.pending_store_windows = None;
                 self.account_note = Some(tr("signed out: no saved session").into());
                 self.status = Some(tr("Signed out").into());
             }
@@ -4180,7 +4393,7 @@ impl App {
                 }
                 self.account_busy = true;
                 self.error = None;
-                tracing::info!(email = %email, "signing in");
+                tracing::info!("signing in");
                 let data_dir = self.services.paths.data_dir.clone();
                 let storefront = self.services.storefront.lock().clone();
                 let language = self.config().apple_music.language;
@@ -4310,7 +4523,7 @@ impl App {
                         "m" => {
                             let silent = self.volume <= 0.0;
                             let before = std::mem::replace(&mut self.unmuted, self.volume);
-                            let volume = if silent { before.max(volume_step) } else { 0.0 };
+                            let volume = if silent { volume::unmuted(before) } else { 0.0 };
                             return Task::done(Message::SetVolume(volume));
                         }
                         "+" => {
@@ -4617,10 +4830,14 @@ impl App {
         let shown = self.show_song(&track);
         if ready {
             let begun = self.begin_prepared(&track);
+            self.sync_preloader();
             return Task::batch([shown, begun]);
         }
         self.services.engine.silence();
         let load = self.load_song(track);
+        // The songs after the one just left are not the next ones any more. What
+        // follows this one is asked for once it is here: see `sync_preloader`.
+        self.preloader.cancel_in_flight();
         Task::batch([shown, load])
     }
 
@@ -4728,6 +4945,10 @@ impl App {
             },
             Message::QualitiesLoaded,
         )
+    }
+
+    fn room_for_tall_cover(&self) -> bool {
+        self.tall_covers.len() < TALL_COVERS_KEPT || !self.tall_cover_order.is_empty()
     }
 
     /// Starts loading artwork in the background; already-cached urls are skipped.
@@ -4954,21 +5175,6 @@ fn merge_library_albums(
     }
     albums.sort_by_cached_key(|album| (album.artist.to_lowercase(), album.title.to_lowercase()));
     albums
-}
-
-/// Every artist of `tracks`, by name.
-fn artists_of(tracks: &[Track]) -> Vec<am_core::Artist> {
-    let mut seen = HashSet::new();
-    let mut artists: Vec<am_core::Artist> = tracks
-        .iter()
-        .filter(|track| !track.artist.is_empty() && seen.insert(track.artist.as_str()))
-        .map(|track| am_core::Artist {
-            id: Id::new(format!("local:{}", track.artist)),
-            name: track.artist.clone(),
-        })
-        .collect();
-    artists.sort_by_cached_key(|artist| artist.name.to_lowercase());
-    artists
 }
 
 /// Rounds a float millisecond value into `u64`.
@@ -5306,6 +5512,11 @@ impl App {
     /// The cover of the open album or playlist. Without one of its own, that
     /// of its first song that has one.
     pub(crate) fn page_artwork(&self) -> Option<&Artwork> {
+        if let Screen::Playlist(id) = &self.screen {
+            if let Some(upload) = self.cover_uploads.get(id) {
+                return Some(&upload.preview);
+            }
+        }
         if let Screen::Artist(name) = &self.screen {
             if let Some(page) = self.artists.pages.get(name) {
                 return page.portrait.as_ref();
@@ -5372,7 +5583,7 @@ impl App {
 }
 
 /// Whether an account sync failed because Apple no longer accepts the token.
-fn web_sign_in_expired(error: &str) -> bool {
+fn sign_in_expired(error: &str) -> bool {
     ["rejected by Apple: 401", "rejected by Apple: 403"]
         .iter()
         .any(|refusal| error.contains(refusal))
@@ -5432,7 +5643,7 @@ mod account_sync_tests {
     use super::*;
     use crate::library_lists::{Items, List};
 
-    fn track(id: &str, title: &str, duration_ms: u64) -> Track {
+    pub(super) fn track(id: &str, title: &str, duration_ms: u64) -> Track {
         Track {
             id: am_core::Id::new(id),
             title: title.into(),
@@ -5492,7 +5703,7 @@ mod account_sync_tests {
         assert_eq!(shared, local.map(|t| t.id.0).into_iter().collect());
     }
 
-    fn snapshot() -> AccountSyncSnapshot {
+    pub(crate) fn snapshot() -> AccountSyncSnapshot {
         AccountSyncSnapshot {
             folders: None,
             playlists: Vec::new(),
@@ -5513,6 +5724,7 @@ mod account_sync_tests {
             curator: None,
             modified: None,
             copyright: None,
+            share_id: None,
             editable: true,
         }
     }
@@ -5808,6 +6020,74 @@ mod account_sync_tests {
         services.engine.shutdown();
     }
 
+    fn sample_store_session(windows: bool) -> am_auth::store::StoreSession {
+        am_auth::store::StoreSession {
+            guid: "test-guid".into(),
+            dsid: "test-dsid".into(),
+            password_token: "test-token".into(),
+            storefront: "143441-1,29".into(),
+            cookie: None,
+            windows,
+            pet: None,
+            apple_id: None,
+        }
+    }
+
+    #[tokio::test]
+    async fn connect_account_consumes_pending_store_credentials() {
+        let services = crate::glass::preview_tests::services().await;
+        let (mut app, _) = App::new(services.clone());
+
+        app.cookie_input = "account-a-cookie".into();
+        app.pending_store = Some(sample_store_session(false));
+        app.pending_store_windows = Some(sample_store_session(true));
+        drop(app.update(Message::ConnectAccount));
+        assert!(app.pending_store.is_none());
+        assert!(app.pending_store_windows.is_none());
+
+        // Even an aborted connect (empty cookie) must not keep stale credentials.
+        app.cookie_input.clear();
+        app.pending_store = Some(sample_store_session(false));
+        app.pending_store_windows = Some(sample_store_session(true));
+        drop(app.update(Message::ConnectAccount));
+        assert!(app.pending_store.is_none());
+        assert!(app.pending_store_windows.is_none());
+
+        services.engine.shutdown();
+    }
+
+    #[tokio::test]
+    async fn disconnect_account_clears_pending_store_credentials() {
+        let folder = tempfile::tempdir().expect("folder");
+        let store = am_applemusic::SessionStore::new(folder.path().join("session.json"));
+        let mut services = crate::glass::preview_tests::services().await;
+        Arc::get_mut(&mut services).expect("one owner").session = store;
+        let (mut app, _) = App::new(services.clone());
+
+        app.pending_store = Some(sample_store_session(false));
+        app.pending_store_windows = Some(sample_store_session(true));
+        drop(app.update(Message::DisconnectAccount));
+        assert!(app.pending_store.is_none());
+        assert!(app.pending_store_windows.is_none());
+
+        services.engine.shutdown();
+    }
+
+    #[tokio::test]
+    async fn a_burst_of_refused_syncs_does_not_ask_for_the_sign_in() {
+        let services = crate::glass::preview_tests::services().await;
+        let (mut app, _) = App::new(services.clone());
+        assert!(!app.web_only());
+        app.library_link = LibraryLink::Ready;
+        let generation = app.account_sync_generation;
+        for _ in 0..10 {
+            let result = Err("apple music: request rejected by Apple: 403 ".to_string());
+            drop(app.update(Message::AccountSyncLoaded { generation, result }));
+            assert_eq!(app.library_link, LibraryLink::Ready);
+        }
+        services.engine.shutdown();
+    }
+
     #[tokio::test]
     async fn the_account_library_fills_songs_artists_and_albums() {
         let services = crate::glass::preview_tests::services().await;
@@ -5834,6 +6114,69 @@ mod account_sync_tests {
         assert_eq!(ids(&library.recent_albums), ["l.new", "l.old"]);
         app.forget_account_library();
         assert!(app.library.albums.is_empty() && app.library.artists.is_empty());
+        services.engine.shutdown();
+    }
+
+    #[tokio::test]
+    async fn a_saved_album_offline_uses_only_its_own_tracks() {
+        let services = crate::glass::preview_tests::services().await;
+        let (mut app, _) = App::new(services.clone());
+        app.screen = Screen::RecentlyAdded;
+        let first = album("l.saved", "Album", "2026-01-01");
+        let other = album("l.other", "Album", "2025-01-01");
+        app.receive(List::Albums, Ok(Items::Albums(vec![first, other])));
+        let song = |n: u32, group: &str| Track {
+            album_id: Some(Id::new(group)),
+            track_number: Some(n),
+            ..track(&format!("i.{n}"), "Song", 1000)
+        };
+        let encore = Track {
+            disc_number: Some(2),
+            track_number: Some(1),
+            ..song(8, "l.saved")
+        };
+        app.receive(
+            List::Songs,
+            Ok(Items::Songs(vec![
+                encore.clone(),
+                // Library additions can arrive in the reverse of album order.
+                song(7, "l.saved"),
+                song(3, "l.other"),
+                song(1, "l.saved"),
+                track("i.unknown", "Song", 1000),
+            ])),
+        );
+        let id = app.library.recent_albums[0].id.0.clone();
+        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+        app.dispatch(Message::OpenAlbum(id)).spawn(tx);
+        while let Some(result) = rx.recv().await {
+            drop(app.dispatch(result));
+        }
+        assert_eq!(
+            app.detail_tracks,
+            [song(1, "l.saved"), song(7, "l.saved"), encore]
+        );
+        assert_eq!(app.detail_album.as_ref().unwrap().track_count, Some(3));
+        assert!(!app.detail_loading);
+        assert!(app.error.is_none());
+
+        // A fresh empty list or a removed album must not resurrect those rows.
+        let album = app.detail_album.clone().unwrap();
+        for result in [
+            Ok((album, vec![])),
+            Err(Arc::new(am_catalog::CatalogError::NotFound("album".into()))),
+        ] {
+            let id = "l.saved".to_string();
+            drop(app.dispatch(Message::OpenAlbum(id.clone())));
+            let failed = result.is_err();
+            drop(app.dispatch(Message::AlbumLoaded {
+                id,
+                generation: app.detail_generation,
+                result,
+            }));
+            assert!(app.detail_tracks.is_empty());
+            assert_eq!(app.error.is_some(), failed);
+        }
         services.engine.shutdown();
     }
 

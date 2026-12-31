@@ -46,7 +46,7 @@ impl LastFm {
         favourite: bool,
         current: bool,
     ) -> Option<u64> {
-        if !self.sharing() || !self.profile.as_ref()?.sync_favourites || track.info.unavailable {
+        if !self.sharing() || !self.profile.as_ref()?.sync_loves() || track.info.unavailable {
             return None;
         }
         if current {

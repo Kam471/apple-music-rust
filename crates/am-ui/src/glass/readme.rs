@@ -376,7 +376,7 @@ impl Film {
         let covers: Vec<_> = covers.into_iter().filter(real).collect();
         if let (Some(live), false) = (live(), covers.is_empty()) {
             let ready = live.covers(covers, size);
-            self.app.pending_artwork.lock().extend(ready);
+            self.app.pending_artwork.lock().ready.extend(ready);
         }
     }
 
@@ -997,6 +997,7 @@ async fn playlist() {
             curator: None,
             modified: None,
             copyright: None,
+            share_id: None,
             editable: true,
         });
         if let Some(cover) = live().map(|_| song(3).artwork) {
@@ -1502,6 +1503,7 @@ async fn in_sync() {
                 curator: None,
                 modified: None,
                 copyright: None,
+                share_id: None,
                 editable: true,
             };
             state.playlists = (0..8).map(named).collect();

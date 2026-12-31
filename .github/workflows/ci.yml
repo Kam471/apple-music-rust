@@ -67,17 +67,19 @@ jobs:
       - name: Format
         run: cargo fmt --all --check
 
+      # No debug information in the two builds below: they compile and link sooner. It is
+      # set here, not in CARGO_PROFILE_*, so that the key of the cache stays the same.
       - name: Clippy
-        run: cargo clippy --workspace --all-targets -- -D warnings -A clippy::chunks_exact_to_as_chunks
+        run: cargo clippy --config profile.dev.debug=false --workspace --all-targets -- -D warnings -A clippy::chunks_exact_to_as_chunks
 
       - name: Test
-        run: cargo test --workspace
+        run: cargo test --config profile.dev.debug=false --workspace
 
       - name: Test the media controls on Linux
         if: matrix.os == 'ubuntu-latest'
         # With the whole workspace, as above: a single package has other features, and
         # everything would be compiled again.
-        run: dbus-run-session -- cargo test --workspace --lib -- mpris --include-ignored
+        run: dbus-run-session -- cargo test --config profile.dev.debug=false --workspace --lib -- mpris --include-ignored
 
   # The slowest build: pull requests skip it, and main runs it after the merge. On its own,
   # it runs next to the checks and stays out of their cache.
@@ -226,6 +228,8 @@ jobs:
 
       - name: Play and record in the virtual machine
         if: runner.os == 'Linux'
+        # It takes seconds. When the virtual machine hangs, don't wait for the job to end.
+        timeout-minutes: 5
         run: |
           program=$(cargo test -p am-output --test loopback --no-run --message-format=json |
             sed -n 's/.*"executable":"\([^"]*loopback-[^"]*\)".*/\1/p')

@@ -9,6 +9,7 @@
 output_mode = "shared"
 # "pure-lossless" or "automix".
 mode = "pure-lossless"
+# Gain of the samples, not the position of the slider: 0.1 is its middle.
 volume = 1.0
 # Step of the mouse wheel and of the shortcuts, from 0.01 to 0.5.
 volume_step = 0.05

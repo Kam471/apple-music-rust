@@ -24,6 +24,8 @@ const FOLDER_INDENT: f32 = 22.0;
 
 enum Card<'a> {
     New,
+    NewSmart,
+    Smart(&'a crate::smart_playlists::Playlist),
     Local(&'a am_db::Playlist),
     Apple(&'a am_core::Playlist),
 }
@@ -38,7 +40,9 @@ impl GlassApp {
         }
         widgets::section_title(ui, tr("Created by You"), app.dark);
         let local: Vec<_> = std::iter::once(Card::New)
-            .chain(app.local_playlists.iter().map(Card::Local))
+            .chain(app.smart.available().then_some(Card::NewSmart))
+            .chain(app.smart.lists.iter().map(Card::Smart))
+            .chain(app.visible_local_playlists().map(Card::Local))
             .collect();
         self.playlist_grid(ui, app, &local, metrics);
         if !app.playlists.is_empty() {
@@ -117,8 +121,21 @@ impl GlassApp {
     fn playlist_card(&mut self, ui: &mut Ui, app: &App, card: &Card<'_>) {
         match card {
             Card::New => {
-                if new_playlist_card(ui, app.dark).clicked() {
+                if new_playlist_card(ui, app.dark, tr("New Playlist"), Icon::Plus).clicked() {
                     self.send(Message::Navigate(Screen::NewPlaylist));
+                }
+            }
+            Card::NewSmart => {
+                if new_playlist_card(ui, app.dark, tr("New Smart Playlist"), Icon::Filter).clicked()
+                {
+                    self.send(Message::Navigate(Screen::SmartPlaylist(None)));
+                }
+            }
+            Card::Smart(playlist) => {
+                if widgets::album_card(ui, &playlist.name, tr("Smart Playlist"), None, app.dark)
+                    .clicked()
+                {
+                    self.send(Message::Navigate(Screen::SmartPlaylist(Some(playlist.id))));
                 }
             }
             Card::Local(playlist) => {
@@ -132,17 +149,15 @@ impl GlassApp {
                 }
             }
             Card::Apple(playlist) => {
-                let image = self.listed_artwork(playlist.artwork.as_ref());
+                let art = app.listed_playlist_art(playlist);
+                let image = self.listed_artwork(art);
                 let count = playlist.track_count.map(|n| track_count(n as usize));
                 let subtitle = count
                     .as_deref()
                     .or(playlist.description.as_deref())
                     .unwrap_or("Apple Music");
                 let response = widgets::album_card(ui, &playlist.name, subtitle, image, app.dark);
-                self.request_card_artwork(
-                    response.rect.intersects(&ui.clip),
-                    playlist.artwork.as_ref(),
-                );
+                self.request_card_artwork(response.rect.intersects(&ui.clip), art);
                 if response.clicked() {
                     self.send(Message::OpenPlaylist(playlist.id.0.clone()));
                 }
@@ -204,6 +219,9 @@ impl GlassApp {
         } else {
             self.detail_header(ui, app, metrics, all);
             ui.space(spacing::XL);
+            if let Screen::Artist(name) = &app.screen {
+                self.draw_collaborators(ui, app, name);
+            }
         }
         if let (Some((id, sort, ..)), Some(page)) = (&playlist, page) {
             if !app.detail_tracks.is_empty() {
@@ -659,11 +677,17 @@ fn playlist_head<'a>(app: &'a App, id: &'a str, tracks: &'a [am_core::Track]) ->
 }
 
 /// The tile that opens the "new playlist" page, sized like the other cards.
-fn new_playlist_card(ui: &mut Ui, dark: bool) -> Response {
+fn new_playlist_card(ui: &mut Ui, dark: bool, title: &str, icon: Icon) -> Response {
     let width = ui.available_width();
     let response = ui.allocate_response(vec2(width, width + 62.0), Sense::Click);
     ui.ctx.focusable(response.id);
-    ui.ctx.access_label(response.id, tr("New Playlist"));
+    if let Some(node) = ui.access(
+        response.id,
+        rust_glass::accessibility::Role::Button,
+        response.rect,
+    ) {
+        node.label(title);
+    }
     let tile = rect(response.rect.min.x, response.rect.min.y, width, width);
     let fill = if response.hovered {
         colors::label(dark).alpha(0.10)
@@ -675,13 +699,13 @@ fn new_playlist_card(ui: &mut Ui, dark: bool) -> Response {
     ui.painter().icon(
         tile.center(),
         width * 0.24,
-        Icon::Plus,
+        icon,
         crate::song_tone::accent(colors::SYSTEM_BLUE),
     );
     widgets::text(
         ui,
         response.rect.min + vec2(0.0, width + 10.0),
-        tr("New Playlist"),
+        &widgets::fitted(title, width, 15.0),
         15.0,
         Weight::Semibold,
         colors::label(dark),

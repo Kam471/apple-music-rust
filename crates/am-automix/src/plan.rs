@@ -8,6 +8,7 @@ use am_analysis::{Bar, Grid, Pulse, Shape};
 
 use crate::moves::{self, Moment};
 use crate::render::Score;
+use crate::room::RINGS;
 use crate::stretch::Path;
 
 /// Up to this the next song can wait for its moment at the tempo of the
@@ -20,6 +21,8 @@ const STRANGE: f64 = 0.12;
 const SLOWLY: f64 = 0.008;
 /// More times than this, the same piece of music gets tiring.
 const TIMES: i64 = 8;
+/// A beat relative to its usual strength in the song.
+const MARKED: f32 = 0.35;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Style {
@@ -169,7 +172,7 @@ pub fn plan(request: &Request) -> Option<(Mix, Score)> {
     let made = if request.untouched {
         joined(request)
     } else {
-        on_the_beat(request).unwrap_or_else(|| fade(request))
+        on_the_beat(request).or_else(|| fade(request))?
     };
     (made.0.leaves >= request.earliest).then_some(made)
 }
@@ -186,6 +189,8 @@ pub(crate) struct View {
     pub grid: Rc<Grid>,
     /// How much of each bar is sung.
     voice: Rc<[f32]>,
+    /// Distinguish actual line timings from the middle-band estimate.
+    timed: bool,
     /// Music from near its beginning, that can be heard again and again
     /// before the song itself: its first bar and how many bars.
     pub piece: Option<(i64, i64)>,
@@ -226,6 +231,7 @@ impl View {
         };
         let view = Self {
             voice: (0..grid.bars.len()).map(voice).collect(),
+            timed: words.is_some_and(|lines| !lines.is_empty()),
             grid: Rc::new(grid.clone()),
             piece: None,
             begins: 0,
@@ -264,7 +270,7 @@ impl View {
     fn piece_of(&self, near: i64, from: i64, to: i64, sung: f32) -> Option<(i64, i64)> {
         let plays = |bar: i64| {
             let own = self.bar(bar);
-            self.voice(bar) <= sung && own.middle.max(own.high) > -9.0 && own.beat > 0.35
+            self.voice(bar) <= sung && own.middle.max(own.high) > -9.0 && own.beat > MARKED
         };
         [4, 2, 1].into_iter().find_map(|long| {
             // At the same point of a phrase as `near`.
@@ -450,18 +456,38 @@ struct Idea {
     worth: f64,
 }
 
+/// A steady middle can give the whole song a trusted grid even during a
+/// free-time outro. Look for a pulse in either of the next two bars.
+fn marked(grid: &Grid, at: i64) -> bool {
+    [at, at + 1].into_iter().any(|bar| {
+        grid.bars
+            .get(bar as usize)
+            .is_some_and(|bar| bar.beat > MARKED)
+    })
+}
+
+fn distant(speed: f64) -> bool {
+    speed.max(speed.recip()) > 1.0 + NEAR
+}
+
 fn on_the_beat(request: &Request) -> Option<(Mix, Score)> {
-    let trusted = |grid: &'_ Option<Grid>| {
-        let grid = grid.as_ref().filter(|grid| grid.pulse.trust >= TRUST);
-        grid.filter(|grid| grid.bars.len() > 8).cloned()
-    };
+    fn trusted(grid: &Option<Grid>) -> Option<&Grid> {
+        grid.as_ref()
+            .filter(|grid| grid.pulse.trust >= TRUST && grid.bars.len() > 8)
+    }
     let (old, new) = (
         trusted(&request.current.tail)?,
         trusted(&request.next.head)?,
     );
-    let mut old = View::new(&old, request.current, request.current_words);
-    let mut new = View::new(&new, request.next, request.next_words);
-    let (speed, half) = speeds(&old.grid.pulse, &new.grid.pulse);
+    let (speed, half) = speeds(&old.pulse, &new.pulse);
+    // The analyser can keep a pulse supported by fewer than half of the
+    // voting sections. Don't commit to a large stretch on that evidence.
+    // Compare after correcting half-time and double-time readings.
+    if old.pulse.trust.min(new.pulse.trust) < 0.5 && distant(speed) {
+        return None;
+    }
+    let mut old = View::new(old, request.current, request.current_words);
+    let mut new = View::new(new, request.next, request.next_words);
     match half {
         // A bar of the one is then as long as a bar of the other.
         Some(true) => old = old.halved(),
@@ -528,7 +554,8 @@ fn ideas(request: &Request, old: &View, new: &View, speed: f64) -> Option<Idea> 
 
     let mut best: Option<Idea> = None;
     for (style, swap, bars) in recipes {
-        let length = leading(swap, bars, bar, speed).when(bars as f64 * bar);
+        let leaving = leading(swap, bars, bar, speed);
+        let length = leaving.when(bars as f64 * bar);
         let points = |heard: f32| {
             let heard = f64::from(heard) / bars as f64 * length;
             // The same few beats get tiring sooner.
@@ -538,21 +565,49 @@ fn ideas(request: &Request, old: &View, new: &View, speed: f64) -> Option<Idea> 
         if points(0.0).is_none() || style == Style::Loop && length > 26.0 {
             continue;
         }
+        // The incoming song must last until both the effects and the
+        // tempo ramp have finished. Otherwise blend would have to abandon
+        // the chosen transition after decoding both songs.
+        let path = Path {
+            speed,
+            ends: 1.0,
+            ..leaving
+        };
+        let need = path.at((length + RINGS).max(path.settled()));
+        let last_entry = farthest.min(new.grid.when(new.end - need).floor() as i64);
         let again = if request.last == Some(style) {
             0.4
         } else {
             0.0
         };
+        if last_entry < -swap {
+            continue;
+        }
         for current in first..=last {
-            for next in -swap..=farthest {
-                let mut idea = Idea {
+            if !marked(&old.grid, current) {
+                continue;
+            }
+            // All entry points use the same piece of the current song.
+            let held = match style {
+                Style::Loop => {
+                    let piece = old.alone(current, (current - 16).max(0), current + 8);
+                    if piece.is_none() && old.timed && old.voice(current) > 0.2 {
+                        continue;
+                    }
+                    piece.or(Some((current, 1)))
+                }
+                Style::Swap => old.alone(current + swap, (current - 24).max(0), current + swap + 8),
+                _ => None,
+            };
+            for next in -swap..=last_entry {
+                let idea = Idea {
                     style,
                     swap,
                     bars,
                     current,
                     next,
                     begins: 0,
-                    held: None,
+                    held: if style == Style::Loop { held } else { None },
                     worth: 0.0,
                 };
                 // Its bars before the swap, or a piece of it in their place.
@@ -572,10 +627,6 @@ fn ideas(request: &Request, old: &View, new: &View, speed: f64) -> Option<Idea> 
                         best = Some(idea);
                     }
                 };
-                if style == Style::Loop {
-                    let piece = old.alone(current, (current - 16).max(0), current + 8);
-                    idea.held = piece.or(Some((current, 1)));
-                }
                 consider(idea);
                 if style != Style::Swap {
                     continue;
@@ -588,8 +639,6 @@ fn ideas(request: &Request, old: &View, new: &View, speed: f64) -> Option<Idea> 
                     consider(later);
                 }
                 // Music of the last minute, if there is some without words.
-                let swaps = current + swap;
-                let held = old.alone(swaps, (current - 24).max(0), swaps + 8);
                 if held.is_some() {
                     consider(Idea { held, ..idea });
                     if later.begins > 0 {
@@ -682,7 +731,10 @@ fn worth(idea: &Idea, old: &View, new: &View, speed: f64) -> Option<f64> {
         takes
     };
     let (ends, drops) = (current + bars, new.bar(arrives));
-    if arrives < 0 {
+    // With no intro to loop, don't spend the entire lead-in waiting for
+    // the next song. The fader would jump from silent to full at the swap.
+    if arrives < 0 || !marked(&new.grid, arrives) || style == Style::Swap && new.waits(next) >= swap
+    {
         return None;
     }
     let mut worth = 1.8 * f64::from(drops.drop) + 0.7 * f64::from(drops.seam);
@@ -764,8 +816,6 @@ fn worth(idea: &Idea, old: &View, new: &View, speed: f64) -> Option<f64> {
         _ => {}
     }
 
-    worth += 1.1 * f64::from(harmony(old, new, idea).0);
-
     // Two people singing at once, and words that cannot be made out.
     let bar_long = old.grid.bar();
     let (mut both, mut covered, mut strange) = (0.0, 0.0, 0.0);
@@ -782,6 +832,11 @@ fn worth(idea: &Idea, old: &View, new: &View, speed: f64) -> Option<f64> {
         let gone = bar as f64 / bars as f64;
         strange += f64::from(a * sings) * far(1.0 + (1.0 / speed - 1.0) * gone);
         strange += f64::from(b * other) * far(speed + (1.0 - speed) * gone);
+    }
+    // A strong drop must not outweigh an entire bar of competing lines.
+    // Only veto on real timings, never on the middle-band approximation.
+    if old.timed && new.timed && both >= 1.0 {
+        return None;
     }
     worth -= 0.24 * both * bar_long;
     worth -= 0.05 * covered * bar_long;
@@ -804,6 +859,7 @@ fn worth(idea: &Idea, old: &View, new: &View, speed: f64) -> Option<f64> {
     if left > 95.0 {
         return None;
     }
+    worth += 1.1 * f64::from(harmony(old, new, idea).0);
     Some(worth)
 }
 
@@ -858,7 +914,7 @@ fn made(idea: &Idea, request: &Request, old: &View, new: &View, speed: f64) -> (
     (mix, score)
 }
 
-fn fade(request: &Request) -> (Mix, Score) {
+fn fade(request: &Request) -> Option<(Mix, Score)> {
     let (old, new) = (request.current, request.next);
     let (end, full) = (old.end, old.full_until);
     // The music without words at the end of the one and at the beginning of
@@ -867,16 +923,46 @@ fn fade(request: &Request) -> (Mix, Score) {
     let first = request.next_words.and_then(|words| words.first());
     let after = last.map_or(5.0, |words| end - words.1);
     let before = first.map_or(4.0, |words| words.0 - new.start);
-    let length = (after.max(0.0) + before.max(0.0)).max(end - full + 1.0);
+    let free = after.max(0.0) + before.max(0.0);
+    let length = free.max(end - full + 1.0);
     let (least, most) = request.length.fade();
-    let length = length.clamp(least, most);
-    let mut leaves = (end - length).max(request.earliest.min(end - 1.0));
+    // With timestamps on both songs, shorten the fade to the vocal-free
+    // window. Where the lines meet, use a brief handoff without effects.
+    let gap = last.zip(first).map(|_| free);
+    let vocals = gap.unwrap_or(f64::INFINITY).max(0.75);
+    let available = new.end - new.start;
+    // Keep most of each song out of the overlap, even for short interludes.
+    let limit = (0.45 * (end - old.start).min(available)).min(vocals);
+    if end - request.earliest < 1.0 || limit <= 0.0 {
+        return None;
+    }
+    // If both grids are plausible but a free-running fade would put
+    // markedly different tempos on top of each other, keep it to one bar.
+    let limit = match (&old.tail, &new.head) {
+        (Some(a), Some(b)) if a.pulse.trust.min(b.pulse.trust) >= TRUST => {
+            let (speed, _) = speeds(&a.pulse, &b.pulse);
+            if distant(speed) {
+                limit.min(a.bar())
+            } else {
+                limit
+            }
+        }
+        _ => limit,
+    };
+    let mut leaves = (end - length.clamp(least, most).min(limit)).max(request.earliest);
     let mut echo = 0.0;
     // The next one still begins on a beat of the current one.
-    if let Some(grid) = old.tail.as_ref().filter(|grid| grid.pulse.trust >= TRUST) {
+    if let Some(grid) = old
+        .tail
+        .as_ref()
+        .filter(|grid| grid.pulse.trust >= TRUST && marked(grid, grid.when(leaves).floor() as i64))
+    {
         let pulse = grid.pulse;
-        let near = pulse.bar + ((leaves - pulse.bar) / pulse.beat).round() * pulse.beat;
-        if near >= request.earliest && end - near > 0.8 {
+        let mut near = pulse.bar + ((leaves - pulse.bar) / pulse.beat).round() * pulse.beat;
+        if near < request.earliest || end - near > limit {
+            near += pulse.beat;
+        }
+        if near >= request.earliest && end - near > 0.8 && end - near <= limit {
             leaves = near;
         }
         echo = pulse.beat * 0.75;
@@ -884,12 +970,19 @@ fn fade(request: &Request) -> (Mix, Score) {
     let length = end - leaves;
     let mix = Mix::simple(Style::Fade, leaves, length, new.start);
     let rings = after < 3.0 && end - full < 2.0;
+    let dry = length < 4.0
+        || length + RINGS > available
+        || rings && gap.is_some_and(|space| length + RINGS > space);
     let score = Score {
-        echo,
+        echo: if dry { 0.0 } else { echo },
         louder: new.usual() - old.usual(),
-        ..moves::fade(length, rings, echo > 0.0)
+        ..if dry {
+            moves::handoff(length)
+        } else {
+            moves::fade(length, rings, echo > 0.0)
+        }
     };
-    (mix, score)
+    Some((mix, score))
 }
 
 #[cfg(test)]

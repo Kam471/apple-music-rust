@@ -11,7 +11,7 @@ use std::sync::OnceLock;
 const FILE: &str = include_str!("translations.txt");
 
 /// Tags other than the source language, in the order of a row.
-const TAGS: [&str; 11] = [
+const TAGS: [&str; 12] = [
     "it",
     "zh-Hans-CN",
     "zh-Hant-TW",
@@ -23,6 +23,7 @@ const TAGS: [&str; 11] = [
     "pt-BR",
     "ko",
     "en-US",
+    "tr-TR",
 ];
 /// The language of the texts in the code.
 pub(crate) const DEFAULT: &str = "en-GB";
@@ -95,6 +96,21 @@ pub(crate) fn current() -> usize {
         return language;
     }
     CURRENT.load(Ordering::Relaxed)
+}
+
+/// Settings searches accept both keyboard variants of Turkish i, including
+/// English help-page terms. Other languages retain their existing case folding.
+pub(crate) fn search_fold(text: &str) -> String {
+    if TAGS.get(current()) == Some(&"tr-TR") {
+        text.chars()
+            .flat_map(|c| match c {
+                'I' | 'İ' | 'ı' => 'i'.to_lowercase(),
+                _ => c.to_lowercase(),
+            })
+            .collect()
+    } else {
+        text.to_lowercase()
+    }
 }
 
 /// [`tr`] for a text that comes from elsewhere, unchanged if it is not known.
@@ -214,6 +230,43 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn turkish_covers_every_text_and_preserves_placeholders() {
+        let index = TAGS.iter().position(|tag| *tag == "tr-TR").unwrap();
+        let placeholders = |text: &'static str| {
+            let mut values: Vec<_> = text
+                .split('{')
+                .skip(1)
+                .filter_map(|rest| rest.split_once('}').map(|(value, _)| value))
+                .collect();
+            values.sort_unstable();
+            values
+        };
+        for (english, row) in table() {
+            let turkish = row[index].unwrap_or_else(|| panic!("no Turkish for {english}"));
+            assert!(!turkish.trim().is_empty(), "{english}");
+            assert_eq!(placeholders(english), placeholders(turkish), "{english}");
+        }
+
+        assert_eq!(selected(Some("tr-TR")), "tr-TR");
+        only_here("tr-TR");
+        assert_eq!(tr("Settings"), "Ayarlar");
+        assert_eq!(tr("Favourites"), "Favoriler");
+        assert_eq!(tr("Downloaded|songs"), "İndirilenler");
+        assert_eq!(fill("{0} of {1} songs", &[&2, &9]), "9 şarkıdan 2 tanesi");
+        assert_eq!(
+            fill("Playlist “{0}” created", &[&"My Playlist"]),
+            "“My Playlist” çalma listesi oluşturuldu"
+        );
+        assert_eq!(
+            fill("Coming {0} {1}", &[&5, &tr("January")]),
+            "5 Ocak tarihinde çıkıyor"
+        );
+        only_here(DEFAULT);
+        assert_eq!(tr("Settings"), "Settings");
+        assert_eq!(tr("Downloaded|songs"), "Downloaded");
+    }
+
+    #[test]
     fn the_sign_in_languages_are_all_here() {
         let offered = crate::glass::LANGUAGES.iter().map(|language| language.tag);
         for tag in offered.filter(|tag| *tag != DEFAULT) {
@@ -232,7 +285,10 @@ pub(crate) mod tests {
         assert_eq!(selected(Some("en-GB")), "en-GB");
         assert_eq!(selected(Some("en-US")), "en-US");
         assert_eq!(selected(Some("de-DE")), "de-DE");
+        let love = "Love songs on Last.fm when you favourite them or play a favourite. Removing a favourite won’t unlove it.";
         only_here("en-US");
+        assert_eq!(tr("Love Favourites"), "Love Favorites");
+        assert_eq!(tr(love), love.replace("favourite", "favorite"));
         assert_eq!(tr("Favourites"), "Favorites");
         assert_eq!(tr("Remove from Favourites"), "Remove from Favorites");
         assert_eq!(tr("No Favourites"), "No Favorites");
@@ -243,6 +299,8 @@ pub(crate) mod tests {
         );
         assert_eq!(tr("Station not found."), "Station not found.");
         only_here("en-GB");
+        assert_eq!(tr("Love Favourites"), "Love Favourites");
+        assert_eq!(tr(love), love);
         assert_eq!(tr("Favourites"), "Favourites");
         assert_eq!(tr("Add to Favourites"), "Add to Favourites");
     }

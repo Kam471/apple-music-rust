@@ -278,7 +278,7 @@ impl SignIn {
             || answer.hsc() == Some(409)
             || matches!(au, Some(gsa::AU_SMS | gsa::AU_DEVICE))
         {
-            tracing::info!(email = %self.email, ?au, "two-factor verification needed");
+            tracing::info!(?au, "two-factor verification needed");
             let adsid = session
                 .adsid
                 .clone()

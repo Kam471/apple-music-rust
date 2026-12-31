@@ -3,7 +3,7 @@
 use crate::lang::tr;
 use rust_glass::prelude::*;
 
-use super::album::{album_artist_track, song_by};
+use super::album::{album_artist_track, album_songs, song_by};
 use super::collections::back_item;
 use super::{Confirm, GlassApp, PlaylistDeletion};
 use crate::collection_menu::{CollectionMessage, ALBUM_DOWNLOAD};
@@ -14,6 +14,59 @@ use crate::widgets;
 use crate::{App, Message, Screen};
 
 const WIDTH: f32 = 300.0;
+
+/// Return a borrowed ID so drawing the header does not format a URL or lock
+/// the storefront. A previous page's metadata can still be present on navigation.
+fn playlist_share_id<'a>(
+    screen: &'a Screen,
+    detail: Option<&'a am_core::Playlist>,
+) -> Option<&'a str> {
+    let Screen::Playlist(id) = screen else {
+        return None;
+    };
+    let id = if id.starts_with("p.") {
+        detail
+            .filter(|playlist| playlist.id.as_str() == id)?
+            .share_id
+            .as_deref()?
+    } else {
+        id.as_str()
+    };
+    am_applemusic::link::is_catalog_playlist(id).then_some(id)
+}
+
+fn playlist_link(app: &App, id: &str) -> String {
+    format!(
+        "https://music.apple.com/{}/playlist/{id}",
+        app.services.storefront.lock().0
+    )
+}
+
+fn copy_link(ui: &mut Ui, link: String) {
+    ui.ctx.copy_text(link);
+    ui.ctx.toast(Some(Icon::Check), tr("Link copied"));
+}
+
+pub(super) fn playlist_share_button(
+    ui: &mut Ui,
+    app: &App,
+    page: super::album::Page,
+    origin: Vec2,
+) -> bool {
+    use super::album::{round, BUTTON};
+    let Some(id) = playlist_share_id(&app.screen, app.detail_playlist.as_ref()) else {
+        return false;
+    };
+    let right = origin.x + ui.available_width();
+    let row = rect(right - BUTTON, origin.y, BUTTON, BUTTON);
+    let share = ui.row_in_rect("playlist-share", row, |ui| round(ui, page, tr("Share")));
+    ui.painter()
+        .icon(share.rect.center(), 21.0, Icon::Share, page.ink);
+    if share.clicked() {
+        copy_link(ui, playlist_link(app, id));
+    }
+    true
+}
 
 /// The page on Apple Music of the open album or playlist, if it has one that
 /// other people can open.
@@ -26,10 +79,24 @@ fn public_link(app: &App) -> Option<String> {
                 .and_then(|album| album.about.url.clone())
                 .unwrap_or_else(|| format!("https://music.apple.com/{}/album/{id}", storefront())),
         ),
-        Screen::Playlist(id) if id.starts_with("pl.") => Some(format!(
-            "https://music.apple.com/{}/playlist/{id}",
-            storefront()
-        )),
+        Screen::Playlist(_) => playlist_share_id(&app.screen, app.detail_playlist.as_ref())
+            .map(|id| playlist_link(app, id)),
+        _ => None,
+    }
+}
+
+/// Only a link supplied for the open library album can lead to its full release.
+fn complete_album(app: &App) -> Option<String> {
+    let Screen::Album(id) = &app.screen else {
+        return None;
+    };
+    let album = app.detail_album.as_ref()?;
+    if !id.starts_with("l.") || album.id.as_str() != id {
+        return None;
+    }
+    use am_applemusic::link::AppleLink;
+    match AppleLink::parse(album.about.url.as_deref()?)? {
+        AppleLink::Album { id, song: None } => Some(id),
         _ => None,
     }
 }
@@ -73,6 +140,13 @@ impl GlassApp {
             }
         }
         context_menu(ui.ctx, &target, WIDTH, |ui| {
+            let playable;
+            let tracks = if matches!(app.screen, Screen::Album(_)) {
+                playable = album_songs(tracks);
+                &playable[..]
+            } else {
+                tracks
+            };
             if ui.ctx.get::<u8>(face) == 1 {
                 self.collection_playlists(ui, menu, face, app, tracks);
             } else {
@@ -213,6 +287,15 @@ impl GlassApp {
                 close(ui);
             }
         }
+        if !album {
+            if let Some(&row) = app.playlist_links.get(id) {
+                // Keep songs that have not finished syncing reachable.
+                if item(ui, tr("Show Local Copy"), Icon::Layers) {
+                    self.send(Message::OpenPlaylist(crate::local_playlist_id(row)));
+                    close(ui);
+                }
+            }
+        }
         let filed = !album && app.connected() && app.playlists.iter().any(|p| p.id.0 == id);
         if filed && item(ui, tr("Move to Folder…"), Icon::Folder) {
             self.ask_folder_of(id, &app.detail_title);
@@ -231,10 +314,15 @@ impl GlassApp {
                 close(ui);
             }
         }
+        if let Some(catalog) = complete_album(app) {
+            if item(ui, tr("Show Complete Album"), Icon::Music) {
+                self.send(Message::OpenAlbum(catalog));
+                close(ui);
+            }
+        }
         if let Some(link) = public_link(app) {
             if item(ui, tr("Share"), Icon::Share) {
-                ui.ctx.copy_text(link);
-                ui.ctx.toast(Some(Icon::Check), tr("Link copied"));
+                copy_link(ui, link);
                 close(ui);
             }
         }
@@ -339,11 +427,10 @@ impl GlassApp {
         let account: Vec<_> = app
             .playlists
             .iter()
-            .filter(|p| apple && p.editable && p.id.0 != open)
+            .filter(|p| apple && p.editable && !app.showing_playlist(p.id.as_str()))
             .collect();
         let local: Vec<_> = app
-            .local_playlists
-            .iter()
+            .visible_local_playlists()
             .filter(|p| local_playlist_row(open) != Some(p.id))
             .collect();
         let rows = local.len() + account.len();
@@ -381,5 +468,66 @@ impl GlassApp {
             self.send(Message::Navigate(Screen::NewPlaylist));
             ui.ctx.set_popup(menu, false);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_playlist_link_never_uses_private_or_stale_ids() {
+        // An entry from the old cache has no share ID.
+        let mut saved: am_core::Playlist =
+            serde_json::from_str(r#"{"id":"p.one","name":"One"}"#).unwrap();
+        let page = Screen::Playlist("p.one".into());
+        assert_eq!(playlist_share_id(&page, Some(&saved)), None);
+        saved.share_id = Some("pl.u-mix_1".into());
+        assert_eq!(playlist_share_id(&page, Some(&saved)), Some("pl.u-mix_1"));
+        for other in [
+            "p.two",
+            "db:8",
+            "smart:3",
+            "pl.",
+            "pl.a/track",
+            "pl.a?other",
+        ] {
+            let page = Screen::Playlist(other.into());
+            assert_eq!(playlist_share_id(&page, Some(&saved)), None);
+        }
+        saved.share_id = Some("p.private".into());
+        assert_eq!(playlist_share_id(&page, Some(&saved)), None);
+        assert_eq!(
+            playlist_share_id(&Screen::Playlist("pl.public".into()), None),
+            Some("pl.public")
+        );
+    }
+
+    #[tokio::test]
+    async fn only_the_matching_library_album_offers_the_complete_edition() {
+        let services = crate::glass::preview_tests::services().await;
+        let app = crate::glass::preview_tests::preview_app(services.clone());
+        {
+            let mut state = app.app.lock();
+            let mut album = state.library.albums[0].clone();
+            album.id = am_core::Id::new("l.saved");
+            album.about.url = Some("https://music.apple.com/gb/album/42".to_owned());
+            state.detail_album = Some(album);
+            for (screen, expected) in [
+                (Screen::Album("l.saved".into()), Some("42")),
+                (Screen::Album("l.different".into()), None),
+                (Screen::Album("42".into()), None),
+                (Screen::Playlist("p.saved".into()), None),
+            ] {
+                state.screen = screen;
+                assert_eq!(complete_album(&state).as_deref(), expected);
+            }
+            state.screen = Screen::Album("l.saved".into());
+            for url in [None, Some("https://music.apple.com/gb/song/42")] {
+                state.detail_album.as_mut().unwrap().about.url = url.map(str::to_owned);
+                assert!(complete_album(&state).is_none());
+            }
+        }
+        services.engine.shutdown();
     }
 }
