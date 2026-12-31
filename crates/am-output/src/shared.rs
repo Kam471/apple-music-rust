@@ -72,6 +72,8 @@ struct Feed {
     frames: Arc<AtomicU64>,
     underruns: Arc<AtomicU64>,
     running: Arc<AtomicBool>,
+    alive: Arc<AtomicBool>,
+    error: Arc<Mutex<Option<String>>>,
     volume: Arc<std::sync::atomic::AtomicU32>,
     packer: SharedPacker,
 }
@@ -143,6 +145,8 @@ where
     let mut scratch = Vec::<u8>::new();
     let mut raised = false;
 
+    let alive_err = feed.alive.clone();
+    let error_slot = feed.error.clone();
     let stream = device
         .build_output_stream::<T, _, _>(
             config,
@@ -179,7 +183,14 @@ where
                 }
                 f_cb.fetch_add(got as u64, Ordering::Relaxed);
             },
-            err_cb,
+            move |err| {
+                err_cb(err);
+                alive_err.store(false, Ordering::Release);
+                let mut slot = error_slot.lock().unwrap_or_else(PoisonError::into_inner);
+                if slot.is_none() {
+                    *slot = Some("audio stream disconnected".to_string());
+                }
+            },
             None,
         )
         .map_err(|e| e.to_string())?;
@@ -271,6 +282,8 @@ pub fn open(
         frames: Arc::new(AtomicU64::new(0)),
         underruns: Arc::new(AtomicU64::new(0)),
         running: Arc::new(AtomicBool::new(true)),
+        alive: Arc::new(AtomicBool::new(true)),
+        error: Arc::new(Mutex::new(None)),
         volume: request.volume.clone(),
         packer: Arc::new(Mutex::new(packer)),
     };
@@ -316,6 +329,8 @@ pub fn open(
         frames: feed.frames,
         underruns: feed.underruns,
         running: feed.running,
+        alive: feed.alive,
+        error: feed.error,
     }))
 }
 
@@ -434,6 +449,10 @@ pub fn find(wanted: Option<&str>) -> Result<Option<DeviceInfo>, OutputError> {
     Ok(at.map(|at| described(devices.swap_remove(at))))
 }
 
+pub fn clear_device_cache() {
+    taken().clear();
+}
+
 pub struct CpalSink {
     pub(crate) device_format: DeviceFormat,
     pub(crate) buffer_frames: u32,
@@ -441,6 +460,8 @@ pub struct CpalSink {
     pub(crate) frames: Arc<AtomicU64>,
     pub(crate) underruns: Arc<AtomicU64>,
     pub(crate) running: Arc<AtomicBool>,
+    pub(crate) alive: Arc<AtomicBool>,
+    pub(crate) error: Arc<Mutex<Option<String>>>,
 }
 
 // SAFETY: `cpal::Stream` is a handle to a thread plus raw pointers; it is created,
@@ -481,7 +502,14 @@ impl AudioSink for CpalSink {
     }
 
     fn is_running(&self) -> bool {
-        self.running.load(Ordering::Relaxed)
+        self.running.load(Ordering::Relaxed) && self.alive.load(Ordering::Acquire)
+    }
+
+    fn last_error(&self) -> Option<String> {
+        self.error
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
     }
 
     fn start(&mut self) -> Result<(), OutputError> {

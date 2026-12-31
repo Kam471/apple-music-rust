@@ -51,11 +51,36 @@ fn known_first<K: Ord>(tracks: &mut [Track], descending: bool, key: impl Fn(&Tra
 fn order(tracks: &mut [Track], sort: SongSort) {
     match sort.key {
         SongKey::Library => {}
-        SongKey::Added => known_first(tracks, sort.descending, |t| {
-            t.info
-                .added_at
-                .map(|time| (time, am_catalog::local_row(t.id.as_str())))
-        }),
+        SongKey::Added => {
+            // Cloud songs have a server-provided relative order, local files
+            // have actual timestamps. Keep each source ordered without
+            // pretending a relative position is a date.
+            tracks.sort_by_cached_key(|t| {
+                if let Some(rank) = t.info.library_added_order {
+                    (
+                        0,
+                        if sort.descending {
+                            i64::from(rank)
+                        } else {
+                            -i64::from(rank)
+                        },
+                        0,
+                    )
+                } else if let Some(time) = t.info.added_at {
+                    (
+                        1,
+                        if sort.descending {
+                            -time.get()
+                        } else {
+                            time.get()
+                        },
+                        am_catalog::local_row(t.id.as_str()).unwrap_or_default(),
+                    )
+                } else {
+                    (2, 0, 0)
+                }
+            });
+        }
         SongKey::Title => known_first(tracks, sort.descending, |t| Some(t.title.to_lowercase())),
         SongKey::Artist => known_first(tracks, sort.descending, |t| Some(t.artist.to_lowercase())),
         SongKey::Album => {
@@ -137,11 +162,7 @@ impl GlassApp {
                 .min_width(menu)
                 .menu_width(menu_width)
                 .show(ui, |ui| {
-                    let available = app.library.tracks.iter().any(|t| t.info.added_at.is_some());
                     for key in KEYS {
-                        if key == SongKey::Added && !available && sort.key != key {
-                            continue;
-                        }
                         let (item, _) = ui.scope_id(ui.make_id(key as u8), |ui| {
                             ui.add(MenuItem::new(label(key)).checked(sort.key == key))
                         });
@@ -217,6 +238,37 @@ mod tests {
             t
         })
         .collect()
+    }
+
+    #[test]
+    fn server_added_order_reverses_without_timestamps() {
+        let mut tracks = rows();
+        for (index, track) in tracks.iter_mut().enumerate() {
+            track.info.added_at = None;
+            track.info.library_added_order = Some(index as u32);
+        }
+        order(
+            &mut tracks,
+            SongSort {
+                key: SongKey::Added,
+                descending: false,
+            },
+        );
+        assert_eq!(
+            tracks.iter().map(|t| t.title.as_str()).collect::<Vec<_>>(),
+            ["Echo", "Aria", "Zephyr"]
+        );
+        order(
+            &mut tracks,
+            SongSort {
+                key: SongKey::Added,
+                descending: true,
+            },
+        );
+        assert_eq!(
+            tracks.iter().map(|t| t.title.as_str()).collect::<Vec<_>>(),
+            ["Zephyr", "Aria", "Echo"]
+        );
     }
 
     #[test]

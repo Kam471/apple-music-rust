@@ -432,6 +432,7 @@ impl SongResource {
         };
         let has = |name: &str| traits.iter().any(|t| t == name);
         TrackInfo {
+            library_added_order: None,
             added_at: own
                 .date_added
                 .as_deref()
