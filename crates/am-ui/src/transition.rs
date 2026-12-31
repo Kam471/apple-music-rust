@@ -59,6 +59,8 @@ pub(crate) struct Upcoming {
     leaves: Option<f64>,
     /// A mix failed, and another one is on its way.
     again: bool,
+    /// Dropping the upcoming song cancels its in-flight preparation.
+    request: Option<tokio::sync::watch::Sender<()>>,
 }
 
 /// What has been done for it so far.
@@ -445,11 +447,16 @@ impl App {
                     }
                 }
             };
+            let mut request = None;
             let task = match (&stage, passage) {
                 (Stage::Listening, Passage::AutoMix(length)) => {
-                    self.choose_mix(&next, left, length)
+                    let wanted = self.loading.wanted().for_request(&mut request);
+                    self.choose_mix(&next, left, length, wanted)
                 }
-                (Stage::Preparing, _) => self.open_song(&next),
+                (Stage::Preparing, _) => {
+                    let wanted = self.loading.wanted().for_request(&mut request);
+                    self.open_song(&next, wanted)
+                }
                 _ => Task::none(),
             };
             self.upcoming_song = Some(Upcoming {
@@ -457,6 +464,7 @@ impl App {
                 passage,
                 stage,
                 leaves: None,
+                request,
                 again: false,
             });
             return task;
@@ -464,8 +472,14 @@ impl App {
         let begins = song.leaves.map(|leaves| (leaves * 1000.0) as u64);
         let soon = begins.is_some_and(|begins| begins <= position + MIX_LEAD_MS);
         match std::mem::replace(&mut song.stage, Stage::Preparing) {
-            Stage::Chosen(chosen) if soon => self.make_mix(&next, *chosen),
-            Stage::Plain if nears(PLAIN) => self.open_song(&next),
+            Stage::Chosen(chosen) if soon => {
+                let wanted = self.loading.wanted().for_request(&mut song.request);
+                self.make_mix(&next, *chosen, wanted)
+            }
+            Stage::Plain if nears(PLAIN) => {
+                let wanted = self.loading.wanted().for_request(&mut song.request);
+                self.open_song(&next, wanted)
+            }
             stage => {
                 song.stage = stage;
                 Task::none()
@@ -535,7 +549,7 @@ impl App {
     }
 
     /// Opens `track` without playing it.
-    fn open_song(&self, track: &Track) -> Task<Message> {
+    fn open_song(&self, track: &Track, request: Wanted) -> Task<Message> {
         let id = track.id.0.clone();
         let opener = self.opener();
         let downloaded = self.is_downloaded(&id);
@@ -543,12 +557,13 @@ impl App {
         let source = slot.clone();
         let song = id.clone();
         let rules = self.engine_rules(&id);
-        self.loading.wanted().perform(
+        request.clone().perform(
             async move {
                 source.put(opener.open_with(&song, downloaded, rules).await?);
                 Ok(())
             },
             move |result| Message::NextSongOpened {
+                request,
                 id,
                 result,
                 source: slot,
@@ -558,7 +573,13 @@ impl App {
 
     /// Listens to the current song and to `next`, if that was not done yet,
     /// and chooses how to pass from the one to the other.
-    fn choose_mix(&self, next: &Track, left: u64, length: MixLength) -> Task<Message> {
+    fn choose_mix(
+        &self,
+        next: &Track,
+        left: u64,
+        length: MixLength,
+        request: Wanted,
+    ) -> Task<Message> {
         let Some(now) = self.now.as_ref() else {
             return Task::none();
         };
@@ -572,9 +593,8 @@ impl App {
         let earliest = self.position_ms + (left / 4).clamp(MARGIN_MS, 12_000);
         let (asked, choice) = (Instant::now(), ChoiceSlot::default());
         let (slot, from, to) = (choice.clone(), current.clone(), id.clone());
-        let wanted = self.loading.wanted();
-        let listening = wanted.clone();
-        wanted.perform(
+        let listening = request.clone();
+        request.clone().perform(
             async move {
                 let [old, new] = known;
                 let study = async |id: &str, downloaded: bool, known: Option<Known>| match known {
@@ -609,6 +629,7 @@ impl App {
                 Ok(())
             },
             move |result| Message::MixChosen {
+                request,
                 from: current,
                 id,
                 result,
@@ -650,6 +671,7 @@ impl App {
             self.forget_transition();
             return Task::none();
         }
+        song.request = None;
         song.leaves = Some(mix.leaves);
         song.stage = Stage::Chosen(Box::new(Chosen {
             mix,
@@ -668,13 +690,15 @@ impl App {
         let Some(song) = self.upcoming_song.as_mut() else {
             return Task::none();
         };
+        song.request = None;
         song.leaves = None;
         if let (Some(next), Passage::AutoMix(length)) = (next, song.passage) {
             if !song.again && left > AGAIN_MS {
                 tracing::info!(?result, "no mix yet, another one is chosen");
                 song.again = true;
                 song.stage = Stage::Listening;
-                return self.choose_mix(&next, left, length);
+                let wanted = self.loading.wanted().for_request(&mut song.request);
+                return self.choose_mix(&next, left, length, wanted);
             }
         }
         tracing::warn!(?result, "no mix for this song, a fade takes its place");
@@ -683,7 +707,7 @@ impl App {
     }
 
     /// Mixes the end of the current song with the beginning of `next`.
-    fn make_mix(&self, next: &Track, chosen: Chosen) -> Task<Message> {
+    fn make_mix(&self, next: &Track, chosen: Chosen, request: Wanted) -> Task<Message> {
         let Some(now) = self.now.as_ref() else {
             return Task::none();
         };
@@ -691,9 +715,10 @@ impl App {
         let opener = self.opener();
         let downloaded = (self.is_downloaded(&current), self.is_downloaded(&id));
         let made = MixSlot::default();
+        let rendering = request.clone();
         let rules = self.engine_rules(&id);
         let (slot, from, to) = (made.clone(), current.clone(), id.clone());
-        self.loading.wanted().perform(
+        request.clone().perform(
             async move {
                 let (old, new) = tokio::join!(
                     opener.open(&from, downloaded.0),
@@ -701,7 +726,9 @@ impl App {
                 );
                 let Chosen { mix, score, shapes } = chosen;
                 let request = am_audio::BlendRequest {
-                    current: old?,
+                    // The old source is read only while rendering. The new
+                    // one continues playing after this request has ended.
+                    current: rendering.guard(old?),
                     next: new?,
                     shapes,
                     mix,
@@ -713,6 +740,7 @@ impl App {
                 Ok(())
             },
             move |result| Message::MixMade {
+                request,
                 from: current,
                 id,
                 result,
@@ -738,7 +766,12 @@ impl App {
         let Some(blend) = mix.0.lock().take().filter(in_time) else {
             return self.no_mix(&result);
         };
+        // The rendered sources can have a different encoder delay from
+        // the copies used for planning. Seek handling and the marker must
+        // use the same cue the engine receives.
+        song.leaves = Some(blend.mix.leaves);
         song.stage = Stage::Ready;
+        song.request = None;
         self.mix = Some(blend.mix);
         self.services.engine.queue_blend(id, blend);
         Task::none()
@@ -752,9 +785,12 @@ impl App {
     ) {
         let direct = self.is_direct();
         let sink_format = self.path.sink_format;
-        let Some(song) = self.upcoming_song.as_mut().filter(|song| song.id == id) else {
+        let Some(song) = self.upcoming_song.as_mut().filter(|song| {
+            song.id == id && song.leaves.is_none() && matches!(song.stage, Stage::Preparing)
+        }) else {
             return;
         };
+        song.request = None;
         match (result, source.take()) {
             (Ok(()), Some(source)) => {
                 if direct && song.passage == Passage::Gapless {
@@ -816,6 +852,7 @@ impl App {
             stage: Stage::Ready,
             leaves: Some(leaves),
             again: false,
+            request: None,
         });
     }
 }
@@ -885,6 +922,7 @@ mod tests {
             stage: Stage::Preparing,
             leaves: Some(160.0),
             again: false,
+            request: None,
         });
         app
     }
@@ -908,6 +946,42 @@ mod tests {
         app.position_ms = 185_000;
         let _ = app.mix_made("a", "b".into(), offline, &MixSlot::default());
         assert!(matches!(stage(&app), Stage::Plain));
+        app.services.engine.shutdown();
+    }
+
+    #[tokio::test]
+    async fn an_old_answer_for_the_same_pair_cannot_replace_the_new_plan() {
+        let mut app = mixing().await;
+        let song = app.upcoming_song.as_mut().unwrap();
+        let request = app.loading.wanted().for_request(&mut song.request);
+        let fresh = app.loading.wanted().for_request(&mut song.request);
+        let late = Message::MixMade {
+            request: request.clone(),
+            from: "a".into(),
+            id: "b".into(),
+            result: Err("late".into()),
+            mix: MixSlot::default(),
+        };
+        drop(app.dispatch(late));
+        assert!(matches!(stage(&app), Stage::Preparing));
+        assert_eq!(app.mix_begins(), Some(160_000));
+        assert!(!fresh.is_over());
+        drop(app.dispatch(Message::MixMade {
+            request: fresh,
+            from: "a".into(),
+            id: "b".into(),
+            result: Err("retry".into()),
+            mix: MixSlot::default(),
+        }));
+        assert!(matches!(stage(&app), Stage::Listening));
+        drop(app.dispatch(Message::MixChosen {
+            request,
+            from: "a".into(),
+            id: "b".into(),
+            result: Err("late".into()),
+            choice: ChoiceSlot::default(),
+        }));
+        assert!(matches!(stage(&app), Stage::Listening));
         app.services.engine.shutdown();
     }
 
