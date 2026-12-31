@@ -1,5 +1,7 @@
 //! Adding and removing the tracks of a playlist from the menu of a track.
 
+use std::sync::Arc;
+
 use crate::lang::{fill, tr};
 use am_core::Track;
 use rust_glass::icon::Icon;
@@ -191,8 +193,9 @@ impl App {
                     && to < self.detail_tracks.len()
                     && from != to
                 {
-                    let track = self.detail_tracks.remove(from);
-                    self.detail_tracks.insert(to, track);
+                    let rows = Arc::make_mut(&mut self.detail_tracks);
+                    let track = rows.remove(from);
+                    rows.insert(to, track);
                 }
                 if let Some(row) = local {
                     let db = self.services.catalog.db().clone();
@@ -270,7 +273,7 @@ impl App {
                 self.notify(Icon::Check, status);
                 // Apple takes a while to show the change: update the page here.
                 if matches!(&self.screen, Screen::Playlist(id) if *id == playlist) {
-                    self.detail_tracks.retain(|t| t.id.0 != track_id);
+                    Arc::make_mut(&mut self.detail_tracks).retain(|t| t.id.0 != track_id);
                     self.detail_total = u32::try_from(self.detail_tracks.len()).ok();
                 }
                 if let Some(row) = local_playlist_row(&playlist) {
@@ -375,6 +378,7 @@ impl App {
                         .retain(|p| p.apple_id.as_deref() != Some(playlist.as_str()));
                     self.playlist_links.remove(&playlist);
                     self.cover_uploads.remove(&playlist);
+                    self.set_playlist_shuffle(&playlist, false);
                     // If either view was open, go back to the playlists.
                     if open {
                         return Task::done(Message::Navigate(Screen::Playlists));
@@ -393,11 +397,13 @@ impl App {
                     // linked to it.
                     self.local_playlists
                         .retain(|p| local_playlist_id(p.id) != playlist);
+                    self.set_playlist_shuffle(&playlist, false);
                     let removed_from_account = matches!(cloud_result, Some(Ok(())));
                     if let Some(id) = &cloud_id {
                         self.playlist_links.remove(id);
                         if removed_from_account {
                             self.cover_uploads.remove(id);
+                            self.set_playlist_shuffle(id, false);
                             self.playlists.retain(|p| p.id.0 != *id);
                         }
                     }

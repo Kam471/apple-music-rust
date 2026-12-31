@@ -19,7 +19,7 @@ async fn square_covers_keep_the_actions_and_track_list_separate() {
             let mut state = app.app.lock();
             state.dark = w != 920;
             state.history.push(Screen::Home);
-            state.detail_tracks = state.library.tracks.clone();
+            state.detail_tracks = state.library.tracks.clone().into();
             if playlist {
                 state.screen = Screen::Playlist("p.example".into());
                 state.detail_title = "A long name for a collection of songs from the coast".into();

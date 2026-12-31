@@ -29,6 +29,7 @@ impl App {
             audio,
             apple_music,
             ui,
+            library,
             ..
         } = Config::default();
         let before = self.config();
@@ -146,6 +147,7 @@ impl App {
             Page::Shortcuts => Task::batch([
                 self.update(Message::SetMouseButtons(ui.mouse_buttons)),
                 self.update(Message::SetWheelSpeed(ui.wheel_speed)),
+                self.update(Message::SetDoubleClickSongs(ui.double_click_songs)),
             ]),
             Page::Immersive => Task::batch([
                 self.update(Message::SetImmersive(ui.immersive)),
@@ -156,7 +158,10 @@ impl App {
             ]),
             Page::Library => {
                 let only_here = SessionState::default().add_only_here;
-                self.update(Message::Editor(EditorMessage::OnlyHere(only_here)))
+                Task::batch([
+                    self.update(Message::Editor(EditorMessage::OnlyHere(only_here))),
+                    self.update(Message::SetSyncMinutes(library.sync_minutes)),
+                ])
             }
             _ => Task::none(),
         }
@@ -316,6 +321,7 @@ mod tests {
             config.ui.immersive.fullscreen = true;
             config.ui.mouse_buttons = am_config::MouseButtons::Song;
             config.ui.wheel_speed = am_config::WheelSpeed::Double;
+            config.ui.double_click_songs = true;
             config.ui.font = Some("Example".into());
             config.ui.scale = 1.25;
             config.ui.design = DesignStyle::Solid;
@@ -338,6 +344,7 @@ mod tests {
         let _ = app.reset_settings(Page::Immersive);
         assert_eq!(app.config().ui.mouse_buttons, am_config::MouseButtons::Song);
         assert_eq!(app.config().ui.wheel_speed, am_config::WheelSpeed::Double);
+        assert!(app.config().ui.double_click_songs);
         let _ = app.reset_settings(Page::Shortcuts);
         let mut expected = Config::default();
         expected
@@ -346,6 +353,7 @@ mod tests {
             .insert("one".into(), "title:asc".into());
         assert_eq!(app.config(), expected);
         assert!(app.add_only_here);
+        let _ = app.update(Message::SetSyncMinutes(60));
         let _ = app.reset_settings(Page::Library);
         assert!(!app.add_only_here);
         assert_eq!(app.library.local_folders, ["Music"]);

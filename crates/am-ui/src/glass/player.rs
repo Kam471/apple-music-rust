@@ -397,8 +397,11 @@ impl GlassApp {
             tr("Add to Favourites")
         };
         controls::accessible(ui, &response, label, track.is_some());
+        if track.is_some() {
+            controls::hint(ui, &response, label);
+        }
         let color = if favourite {
-            crate::song_tone::accent(colors::CONTENT_PINK)
+            colors::FAVOURITE
         } else if response.hovered && track.is_some() {
             crate::song_tone::text(ui.surface.text_color())
         } else {
