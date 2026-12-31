@@ -276,9 +276,9 @@ struct Graphics {
 
 impl Graphics {
     fn new(window: &Arc<Window>, o: &Options) -> Result<Self, String> {
-        let instance = Gpu::instance();
-        let surface = instance.create_surface(window.clone()).map_err(|e| e.to_string())?;
-        let gpu = Gpu::new(instance, Some(&surface), o.low_power)?;
+        let cards = Gpu::cards();
+        let surface = cards.instance.create_surface(window.clone()).map_err(|e| e.to_string())?;
+        let gpu = Gpu::new(cards, Some(&surface), o.low_power)?;
         let caps = surface.get_capabilities(&gpu.adapter);
         let format = caps
             .formats
