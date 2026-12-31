@@ -737,6 +737,10 @@ impl App {
         let Some(blend) = mix.0.lock().take().filter(in_time) else {
             return self.no_mix(&result);
         };
+        // The rendered sources can have a different encoder delay from
+        // the copies used for planning. Seek handling and the marker must
+        // use the same cue the engine receives.
+        song.leaves = Some(blend.mix.leaves);
         song.stage = Stage::Ready;
         self.mix = Some(blend.mix);
         self.services.engine.queue_blend(id, blend);
