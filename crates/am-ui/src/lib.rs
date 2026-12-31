@@ -5705,6 +5705,7 @@ mod account_sync_tests {
             curator: None,
             modified: None,
             copyright: None,
+            share_id: None,
             editable: true,
         }
     }
