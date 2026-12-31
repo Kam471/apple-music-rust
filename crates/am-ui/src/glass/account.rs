@@ -9,6 +9,8 @@ use super::{Confirm, GlassApp};
 use crate::theme::{colors, spacing};
 use crate::{widgets, App, Message};
 
+mod week;
+
 const PICTURE: f32 = 112.0;
 const SUBSCRIPTION: &str = "https://apps.apple.com/account/subscriptions";
 const APPLE_ACCOUNT: &str = "https://account.apple.com";
@@ -106,6 +108,9 @@ impl GlassApp {
                 ],
             );
             ui.space(spacing::XL);
+            if let Some(week) = app.listening_week.as_deref() {
+                self.listening_week(ui, app, week);
+            }
             self.most_played(ui, app);
             group(ui, tr("Library"), |ui| {
                 let text = match app.last_account_sync {
@@ -206,7 +211,21 @@ impl GlassApp {
             let key = Id::new("account-listening-period");
             let selected = ui.ctx.get::<usize>(key);
             let view = &views[selected];
-            let counts = format!("{} · {}", play_count(view.plays), track_count(view.songs));
+            let mut counts = format!("{} · {}", play_count(view.plays), track_count(view.songs));
+            let seconds = view.listened_ms / 1000;
+            if seconds > 0 {
+                let time = format!(
+                    "{}:{:02}:{:02}",
+                    seconds / 3600,
+                    seconds / 60 % 60,
+                    seconds % 60
+                );
+                counts.push('\n');
+                counts.push_str(&fill(
+                    "Listening time {0} · Finished {1}",
+                    &[&time, &view.finished],
+                ));
+            }
             let labels = [tr("All Time"), tr("This Year"), tr("This Month")];
             if let Some(index) =
                 choice(ui, tr("Most Played on This PC"), &counts, selected, &labels)
@@ -214,7 +233,19 @@ impl GlassApp {
                 ui.ctx.set(key, index);
                 ui.ctx.request_repaint();
             }
-            for (track, plays) in &view.most_played {
+            self.played_songs(ui, app, &view.most_played);
+            ui.space(6.0);
+        });
+    }
+
+    fn played_songs<'a>(
+        &mut self,
+        ui: &mut Ui,
+        app: &App,
+        tracks: impl IntoIterator<Item = &'a (am_core::Track, i64)>,
+    ) {
+        for (track, plays) in tracks {
+            ui.add_enabled(!track.info.unavailable, |ui| {
                 let text = play_count(*plays);
                 let response = self.song_line(ui, track, |ui, area| {
                     let soft = ui.surface.secondary_color();
@@ -226,10 +257,12 @@ impl GlassApp {
                 if super::song_click::play(ui, app, &response, track, false) {
                     self.send(Message::PlayTrack(Box::new(track.clone())));
                 }
+                if ui.ctx.shows_focus(response.id) {
+                    ui.ctx.input.take_key(rust_glass::input::Key::Space);
+                }
                 self.track_menu(ui, &response, track, app);
-            }
-            ui.space(6.0);
-        });
+            });
+        }
     }
 
     /// A short row for a song: cover, title, artist, and what `end` draws in
