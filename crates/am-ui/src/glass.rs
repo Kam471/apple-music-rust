@@ -132,6 +132,7 @@ mod queue;
 mod queue_button;
 #[cfg(test)]
 mod readme;
+mod requests;
 mod search;
 mod settings;
 mod shell;
@@ -180,7 +181,13 @@ fn decode_artwork(url: String, bytes: &[u8]) -> Option<DecodedArtwork> {
 }
 
 /// Decodes away from the interface thread, then asks for a frame.
-fn spawn_decode(url: &str, bytes: &mut Vec<u8>, pending: &PendingArtwork, waker: &SharedWaker) {
+fn spawn_decode(
+    url: &str,
+    bytes: &mut Vec<u8>,
+    pending: &PendingArtwork,
+    waker: &SharedWaker,
+    input: &UnboundedSender<Message>,
+) {
     if bytes.is_empty() {
         return;
     }
@@ -191,12 +198,15 @@ fn spawn_decode(url: &str, bytes: &mut Vec<u8>, pending: &PendingArtwork, waker:
         return;
     }
     let (url, bytes) = (url.to_owned(), bytes.to_vec());
-    let (pending, waker) = (pending.clone(), waker.clone());
+    let (pending, waker, input) = (pending.clone(), waker.clone(), input.clone());
     tokio::task::spawn_blocking(move || {
         if pending.lock().defer(&url) {
             return;
         }
-        let Some(artwork) = decode_artwork(url, &bytes) else {
+        let Some(artwork) = decode_artwork(url.clone(), &bytes) else {
+            // A download with invalid pixels was marked loaded but will
+            // never produce a texture eviction. Keep the UI retry delay.
+            let _ = input.send(Message::ArtworksEvicted(vec![url]));
             return;
         };
         if !pending.lock().push(artwork) {
@@ -252,11 +262,11 @@ fn dispatch_message(
 ) {
     match &mut message {
         Message::ArtworkLoaded { url, bytes } => {
-            spawn_decode(url, bytes, pending_artwork, waker);
+            spawn_decode(url, bytes, pending_artwork, waker, input);
         }
         Message::ArtworksLoaded(artworks) => {
             for (url, bytes) in artworks {
-                spawn_decode(url, bytes, pending_artwork, waker);
+                spawn_decode(url, bytes, pending_artwork, waker, input);
             }
         }
         _ => {}
@@ -442,7 +452,7 @@ struct GlassApp {
     glow: glow::Glow,
     covers: artwork::ArtworkCache,
     /// Thumbnails already asked for, so a frame does not ask twice.
-    artwork_requested: RefCell<HashSet<String>>,
+    artwork_requested: RefCell<requests::Requests>,
     window: Option<WindowHandle>,
     window_maximized: bool,
     /// The window buttons on screen.
@@ -459,8 +469,8 @@ struct GlassApp {
     library_tab: usize,
     text_editing: bool,
     lastfm_form: Option<crate::lastfm::Keys>,
-    /// Track whose artist and album ids were last asked for.
-    links_requested: std::collections::HashMap<String, std::time::Instant>,
+    /// Recent requests for song artist and album IDs.
+    links_requested: requests::Requests,
     playlist_view: crate::playlist_view::PlaylistView,
     library_tools: library_tools::LibraryTools,
     smart_page: Option<Box<smart_playlists::Page>>,
@@ -585,7 +595,7 @@ impl GlassApp {
         } else {
             artwork_cache_key(&sized)
         };
-        if self.artwork_requested.borrow_mut().insert(key) {
+        if self.artwork_requested.borrow_mut().artwork(key) {
             self.send(Message::PrefetchArtworks(vec![artwork.clone()]));
         }
         None
@@ -607,7 +617,7 @@ impl GlassApp {
         } else {
             url
         };
-        if self.artwork_requested.borrow_mut().insert(request) {
+        if self.artwork_requested.borrow_mut().artwork(request) {
             self.send(Message::LoadArtwork(artwork.clone()));
         }
         self.covers

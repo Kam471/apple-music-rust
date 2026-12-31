@@ -249,6 +249,7 @@ fn is_final(error: &am_applemusic::AppleError) -> bool {
 
 /// Songs whose artists and album are remembered before starting over.
 const LINKS_KEPT: usize = 500;
+const TALL_COVERS_KEPT: usize = 200;
 
 /// Live numbers shown by the debug panel.
 #[derive(Debug, Clone)]
@@ -1222,6 +1223,9 @@ pub struct App {
     artists: artist::Artists,
     /// The upright covers known so far; `None` while one is on its way.
     tall_covers: HashMap<String, Option<am_applemusic::motion::TallCover>>,
+    /// Only completed lookups can be displaced. A pending one prevents a
+    /// second request for the same album, even during rapid skips.
+    tall_cover_order: std::collections::VecDeque<String>,
     services: Arc<Services>,
     downloads: am_catalog::DownloadManager,
     /// The registry is the single source of truth for persistent download state.
@@ -1396,6 +1400,8 @@ pub struct App {
     debug: bool,
     stats: Option<LiveStats>,
     shuffle: bool,
+    /// Stable while a transition and its preload are being prepared.
+    shuffle_draw: usize,
     /// The queue in its own order, while shuffle is on.
     unshuffled: Option<Vec<Track>>,
     repeat: Repeat,
@@ -1563,6 +1569,7 @@ impl App {
             station_delete_pending: HashSet::new(),
             artists: Default::default(),
             tall_covers: HashMap::new(),
+            tall_cover_order: Default::default(),
             services,
             downloads,
             download_records: Vec::new(),
@@ -1693,6 +1700,7 @@ impl App {
             debug: config.ui.debug,
             stats: None,
             shuffle: if resume { session.shuffle } else { false },
+            shuffle_draw: rand::random(),
             unshuffled: if resume {
                 session.unshuffled.clone()
             } else {
@@ -4083,6 +4091,12 @@ impl App {
                 if self.tall_covers.contains_key(&key) {
                     return Task::none();
                 }
+                if self.tall_covers.len() >= TALL_COVERS_KEPT {
+                    let Some(oldest) = self.tall_cover_order.pop_front() else {
+                        return Task::none();
+                    };
+                    self.tall_covers.remove(&oldest);
+                }
                 self.tall_covers.insert(key.clone(), None);
                 let apple = self.services.apple.clone();
                 let dir = self.services.paths.artwork_cache.clone();
@@ -4118,10 +4132,15 @@ impl App {
                 });
             }
             Message::TallCoverLoaded(key, Some(cover)) => {
-                self.tall_covers.insert(key, Some(cover));
+                if let Some(slot @ None) = self.tall_covers.get_mut(&key) {
+                    *slot = Some(cover);
+                    self.tall_cover_order.push_back(key);
+                }
             }
             Message::TallCoverLoaded(key, None) => {
-                self.tall_covers.remove(&key);
+                if matches!(self.tall_covers.get(&key), Some(None)) {
+                    self.tall_covers.remove(&key);
+                }
             }
             Message::LoadCardMotion(key, width, slot) => {
                 let apple = self.services.apple.clone();
@@ -4912,6 +4931,10 @@ impl App {
             },
             Message::QualitiesLoaded,
         )
+    }
+
+    fn room_for_tall_cover(&self) -> bool {
+        self.tall_covers.len() < TALL_COVERS_KEPT || !self.tall_cover_order.is_empty()
     }
 
     /// Starts loading artwork in the background; already-cached urls are skipped.

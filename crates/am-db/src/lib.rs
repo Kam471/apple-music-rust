@@ -175,6 +175,11 @@ impl Db {
     pub async fn open_memory() -> Result<Self, DbError> {
         let pool = SqlitePoolOptions::new()
             .max_connections(1)
+            // The only connection owns the database. Retiring it or dropping it
+            // during a cancelled pre-acquire ping would erase the schema and data.
+            .idle_timeout(None)
+            .max_lifetime(None)
+            .test_before_acquire(false)
             .connect("sqlite::memory:")
             .await?;
         let db = Self { pool };
@@ -1202,6 +1207,31 @@ mod tests {
         assert_eq!(rows.len(), 1);
         assert_eq!(rows[0].0.title, "Edited");
         assert_eq!(rows[0].1, Some(1_577_836_800_000));
+    }
+
+    #[tokio::test]
+    async fn cancelling_an_acquire_keeps_the_in_memory_library() {
+        let db = Db::open_memory().await.unwrap();
+        db.upsert_local_track(&sample_track("/music/a.flac"))
+            .await
+            .unwrap();
+
+        // Poll once, like a request cancelled while SQLx checks out the only connection.
+        for _ in 0..8 {
+            tokio::time::timeout(std::time::Duration::from_secs(5), async {
+                while db.pool.num_idle() == 0 {
+                    tokio::task::yield_now().await;
+                }
+            })
+            .await
+            .expect("connection was not returned");
+            tokio::select! {
+                biased;
+                acquired = db.pool.acquire() => drop(acquired.unwrap()),
+                () = std::future::ready(()) => {}
+            }
+            assert_eq!(db.local_track_count().await.unwrap(), 1);
+        }
     }
 
     #[tokio::test]
