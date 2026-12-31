@@ -180,37 +180,67 @@ fn passes(kind: SampleKind, rate: u32) {
         .expect("the cable is not among the devices");
 
     let song = noise(kind);
-    let (mut left, width) = (song.clone().into_iter(), kind.bytes());
-    let packer = move |out: &mut [u8], _frames: usize| {
-        let mut count = 0;
-        for slot in out.chunks_exact_mut(width) {
-            let Some(sample) = left.next() else { break };
-            slot.copy_from_slice(&sample.to_le_bytes()[4 - width..]);
-            count += 1;
-        }
-        count / 2
-    };
-    let mut request = OpenRequest::new(format, OpenMode::Exclusive, 2048);
-    request.device = Some(cable.key.clone());
-    let mut sink = am_output::open(&request, Box::new(packer)).expect("exclusive device");
-    println!("{}, {:?}", sink.describe(), sink.caps());
-    assert!(sink.caps().bit_perfect());
+    let open = || {
+        let (mut left, width) = (song.clone().into_iter(), kind.bytes());
+        let packer = move |out: &mut [u8], _frames: usize| {
+            let mut count = 0;
+            for slot in out.chunks_exact_mut(width) {
+                let Some(sample) = left.next() else { break };
+                slot.copy_from_slice(&sample.to_le_bytes()[4 - width..]);
+                count += 1;
+            }
+            count / 2
+        };
+        let mut request = OpenRequest::new(format, OpenMode::Exclusive, 2048);
+        request.device = Some(cable.key.clone());
+        let sink = am_output::open(&request, Box::new(packer)).expect("exclusive device");
+        println!("{}, {:?}", sink.describe(), sink.caps());
+        assert!(sink.caps().bit_perfect());
 
-    let tape = Tape::default();
-    let recorder = record(&input, format, tape.clone());
-    let until = |done: &dyn Fn(&[i32]) -> bool| {
-        let limit = Instant::now() + Duration::from_secs(5);
+        let tape = Tape::default();
+        let recorder = record(&input, format, tape.clone());
+        (recorder, sink, tape)
+    };
+    let until = |tape: &Tape, limit, done: &dyn Fn(&[i32]) -> bool| {
         while !done(&tape.lock().expect("tape")) && Instant::now() < limit {
             std::thread::sleep(Duration::from_millis(50));
         }
     };
-    // The recorder takes a while to begin.
-    until(&|tape| tape.len() > 2 * FRAMES / 10);
+    let (recorder, sink, tape) = open();
+    let opened_at = Instant::now();
+    let wait = Duration::from_secs(5);
+    // After a rate change BlackHole can accept both streams yet deliver no
+    // input at all. Opening the recorder again alone leaves the cable stalled.
+    // Reopen the pair once, before playback, within the original setup budget.
+    #[cfg(target_os = "macos")]
+    let (recorder, sink, tape) = {
+        until(&tape, opened_at + Duration::from_secs(2), &|data| {
+            !data.is_empty()
+        });
+        if tape.lock().expect("tape").is_empty() {
+            assert_eq!(sink.last_error(), None);
+            assert_eq!(sink.frames_written(), 0);
+            println!("no input callbacks at {rate} Hz, reopening the virtual cable");
+            drop(recorder);
+            drop(sink);
+            open()
+        } else {
+            (recorder, sink, tape)
+        }
+    };
+    let pre_roll = 2 * FRAMES / 10;
+    until(&tape, opened_at + wait, &|data| data.len() > pre_roll);
     let silence = tape.lock().expect("tape").len();
+    #[cfg(target_os = "macos")]
+    assert!(
+        silence > pre_roll,
+        "recorder not ready at {rate} Hz: {silence} samples before playback"
+    );
+    let mut sink = sink;
     sink.start().expect("start");
-    until(&|tape| {
-        let begin = tape.iter().position(|sample| *sample != 0);
-        begin.is_some_and(|begin| tape.len() >= begin + song.len())
+    until(&tape, Instant::now() + wait, &|data| {
+        let begin = data.iter().position(|sample| *sample != 0);
+        begin.is_some_and(|begin| data.len() >= begin + song.len())
     });
     let begin = tape.lock().expect("tape").iter().position(|x| *x != 0);
     println!("the noise begins at {begin:?}");

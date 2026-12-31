@@ -437,6 +437,7 @@ impl App {
                         curator: None,
                         modified: None,
                         copyright: None,
+                        share_id: None,
                         editable: true,
                     },
                     tracks,

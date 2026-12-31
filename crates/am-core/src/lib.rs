@@ -365,6 +365,9 @@ pub struct Playlist {
     /// Last change (or creation), as the ISO date Apple sends.
     pub modified: Option<String>,
     pub copyright: Option<String>,
+    /// Catalog counterpart of a public library playlist, if supplied by Apple.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub share_id: Option<String>,
     /// A playlist of the account whose tracks can be changed.
     #[serde(default)]
     pub editable: bool,

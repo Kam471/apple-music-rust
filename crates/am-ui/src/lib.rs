@@ -4196,14 +4196,14 @@ impl App {
             }
             Message::ConnectAccount => {
                 let web_only = std::mem::take(&mut self.web_connect);
+                let pending_store = self.pending_store.take();
+                let pending_store_windows = self.pending_store_windows.take();
                 let cookie = self.cookie_input.trim().to_string();
                 if cookie.is_empty() {
                     self.account_busy = false;
                     self.error = Some("paste the value of the media-user-token cookie".into());
                     return Task::none();
                 }
-                let pending_store = self.pending_store.clone();
-                let pending_store_windows = self.pending_store_windows.clone();
                 let config = self.config();
                 let storefront = self.services.storefront.lock().clone();
                 let store = self.services.session.clone();
@@ -4367,6 +4367,8 @@ impl App {
                 self.reset_library_link();
                 // Drop every trace, otherwise the field would offer the old token back.
                 self.cookie_input.clear();
+                self.pending_store = None;
+                self.pending_store_windows = None;
                 self.account_note = Some(tr("signed out: no saved session").into());
                 self.status = Some(tr("Signed out").into());
             }
@@ -5713,6 +5715,7 @@ mod account_sync_tests {
             curator: None,
             modified: None,
             copyright: None,
+            share_id: None,
             editable: true,
         }
     }
@@ -6005,6 +6008,59 @@ mod account_sync_tests {
         drop(app.update(Message::DisconnectAccount));
         assert!(!app.web_only());
         assert_eq!(app.library_link, LibraryLink::Checking);
+        services.engine.shutdown();
+    }
+
+    fn sample_store_session(windows: bool) -> am_auth::store::StoreSession {
+        am_auth::store::StoreSession {
+            guid: "test-guid".into(),
+            dsid: "test-dsid".into(),
+            password_token: "test-token".into(),
+            storefront: "143441-1,29".into(),
+            cookie: None,
+            windows,
+            pet: None,
+            apple_id: None,
+        }
+    }
+
+    #[tokio::test]
+    async fn connect_account_consumes_pending_store_credentials() {
+        let services = crate::glass::preview_tests::services().await;
+        let (mut app, _) = App::new(services.clone());
+
+        app.cookie_input = "account-a-cookie".into();
+        app.pending_store = Some(sample_store_session(false));
+        app.pending_store_windows = Some(sample_store_session(true));
+        drop(app.update(Message::ConnectAccount));
+        assert!(app.pending_store.is_none());
+        assert!(app.pending_store_windows.is_none());
+
+        // Even an aborted connect (empty cookie) must not keep stale credentials.
+        app.cookie_input.clear();
+        app.pending_store = Some(sample_store_session(false));
+        app.pending_store_windows = Some(sample_store_session(true));
+        drop(app.update(Message::ConnectAccount));
+        assert!(app.pending_store.is_none());
+        assert!(app.pending_store_windows.is_none());
+
+        services.engine.shutdown();
+    }
+
+    #[tokio::test]
+    async fn disconnect_account_clears_pending_store_credentials() {
+        let folder = tempfile::tempdir().expect("folder");
+        let store = am_applemusic::SessionStore::new(folder.path().join("session.json"));
+        let mut services = crate::glass::preview_tests::services().await;
+        Arc::get_mut(&mut services).expect("one owner").session = store;
+        let (mut app, _) = App::new(services.clone());
+
+        app.pending_store = Some(sample_store_session(false));
+        app.pending_store_windows = Some(sample_store_session(true));
+        drop(app.update(Message::DisconnectAccount));
+        assert!(app.pending_store.is_none());
+        assert!(app.pending_store_windows.is_none());
+
         services.engine.shutdown();
     }
 
