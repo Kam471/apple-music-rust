@@ -148,13 +148,8 @@ impl GlassApp {
         let open = setting.is_some() && player.open && player.risen;
         let screen = &mut player.immersive.screen;
         let wanted = screen.wanted(open, setting.unwrap_or_default());
-        if player.fullscreen != wanted {
-            player.fullscreen = wanted;
-            if let Some(window) = self.window {
-                window.set_fullscreen(wanted);
-            }
-            ctx.fullscreen_window(wanted);
-        }
+        player.fullscreen = wanted;
+        self.tell_full_screen(ctx, wanted);
         // Seen from further away than a window: a large monitor shows about
         // as many points as a large window.
         let mut zoom = self.chosen_zoom;

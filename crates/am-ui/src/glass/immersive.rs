@@ -419,15 +419,19 @@ impl GlassApp {
                 }));
             }
         }
-        let name = if self.big_player.fullscreen {
+        let full = self.fills_screen();
+        let name = if full {
             tr("Exit Full Screen")
         } else {
             tr("Full Screen")
         };
         if round_button(ui, buttons - vec2(40.0, 0.0), Icon::ChevronsUpDown, name) {
-            let full = !self.big_player.fullscreen;
-            self.big_player.immersive.screen.set(full);
-            ui.ctx.request_repaint();
+            if full {
+                self.leave_full_screen(ui.ctx);
+            } else {
+                self.big_player.immersive.screen.set(true);
+                ui.ctx.request_repaint();
+            }
         }
         let options = buttons - vec2(if queue_button { 120.0 } else { 80.0 }, 0.0);
         if round_button(ui, options, Icon::Sliders, tr("Customize the Player")) {

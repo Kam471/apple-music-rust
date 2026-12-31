@@ -293,6 +293,9 @@ fn keyboard_shortcuts(ui: &mut Ui) {
         shortcut(ui, tr("Show Current Song"), &format!("{command} + L"));
         shortcut(ui, tr("Search"), &format!("{command} + F"));
         shortcut(ui, tr("Open Settings"), &format!("{command} + ,"));
+        if cfg!(target_os = "macos") {
+            shortcut(ui, tr("Full Screen"), "⌃ + ⌘ + F");
+        }
         shortcut(ui, tr("Back"), "Esc");
     });
 }

@@ -785,6 +785,10 @@ impl GlassApp {
         if pointer.y >= TITLE_BAR || self.window_buttons == WindowButtons::System {
             return;
         }
+        // A window that fills the screen of the Mac stays where it is.
+        if cfg!(target_os = "macos") && self.fills_screen() {
+            return;
+        }
         let (left, right) = title_insets(self.window_buttons);
         let left = left.max(taken);
         let drag = rect(left, 0.0, (width - left - right).max(0.0), TITLE_BAR);
@@ -837,7 +841,10 @@ impl GlassApp {
             WindowButtons::System => WindowButtons::Windows,
             style => style,
         };
-        let maximized = self.window_maximized;
+        // The Mac fills the screen, and only makes the window larger with Option.
+        let fills = cfg!(target_os = "macos") && !ctx.input.modifiers.alt;
+        let filled = cfg!(target_os = "macos") && self.fills_screen();
+        let maximized = filled || self.window_maximized && !fills;
         // Above the immersive player, the welcome and the videos, which cover
         // the whole window.
         let covered = self.big_player.risen || self.welcome.shown || self.video.on_screen();
@@ -854,7 +861,11 @@ impl GlassApp {
         };
         let mut ui = Ui::new(ctx, layer, Id::new("window-buttons"), place);
         let mut chosen = None;
-        let restore = if maximized {
+        let restore = if filled {
+            tr("Exit Full Screen")
+        } else if fills {
+            tr("Full Screen")
+        } else if maximized {
             tr("Restore")
         } else {
             tr("Maximise")
@@ -874,7 +885,11 @@ impl GlassApp {
         });
         match chosen {
             Some(Pressed::Close) => ui.ctx.close_window(),
+            // The system has no place for it.
+            Some(Pressed::Minimise) if filled => {}
             Some(Pressed::Minimise) => ui.ctx.minimize_window(),
+            Some(Pressed::Maximise) if filled => self.leave_full_screen(ui.ctx),
+            Some(Pressed::Maximise) if fills => self.enter_full_screen(ui.ctx),
             Some(Pressed::Maximise) if self.big_player.fullscreen => {
                 self.big_player.immersive.screen.set(false);
                 ui.ctx.request_repaint();
