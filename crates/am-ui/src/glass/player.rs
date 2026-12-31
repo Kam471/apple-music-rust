@@ -112,7 +112,7 @@ impl GlassApp {
 
     fn player_wide(&mut self, ui: &mut Ui, app: &App, inner: Rect) {
         let roomy = inner.width() >= 860.0;
-        let show = app.services.config.lock().ui.player_buttons;
+        let show = super::connect::buttons(app);
         let left = controls::transport_width(show, true);
         let right = controls::trailing_width(show, roomy);
         let middle = inner.center().y - CONTROL * 0.5;
@@ -214,7 +214,7 @@ impl GlassApp {
         let turn = self.follow_turn(ui.ctx, app);
         self.player_art(ui, app, art, turn);
         let phone = inner.width() < 430.0;
-        let chosen = app.services.config.lock().ui.player_buttons;
+        let chosen = super::connect::buttons(app);
         let (show, controls) = controls::narrow(chosen, inner.width());
         let text_width = (inner.width() - controls - 62.0).max(40.0);
         let titles = vec2(art.max.x + 8.0, art.min.y + 2.0);

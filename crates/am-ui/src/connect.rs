@@ -1,180 +1,175 @@
-//! Spotify Connect-style multi-device remote control and playback handoff for `am-ui`.
+//! Control of the playback of another device, and handoff between devices.
+//!
+//! While another device is controlled, the player shows its queue and its song.
+//! What was here is put aside in [`Aside`] and comes back afterwards.
 
 use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use am_audio::Transport;
-use am_connect::identity::now_unix_ms;
+use am_audio::{PathReport, Transport};
+use am_connect::protocol::{is_elsewhere, window, DeviceStatus, MOST_TRACKS, SHOWN_TRACKS};
 use am_connect::{
-    ConnectConfig, ConnectEvent, ConnectHandle, ConnectManager, DevicePlatform, DeviceSummary,
-    PlaybackSnapshot, RelayStatus, RemoteCommand, RepeatMode, TrackSummary, TransportState,
+    ConnectConfig, ConnectEvent, ConnectHandle, ConnectManager, DeviceSummary, Failure,
+    PlaybackProgress, PlaybackSnapshot, RemoteCommand, RepeatMode, TrackSummary, TransportState,
     TrustedPeer,
 };
+use am_core::Track;
 use rust_glass::icon::Icon;
 use tokio::sync::mpsc;
 
 use crate::lang::{fill, tr};
-use crate::{App, Message, Repeat, Task};
+use crate::session::SessionTransport;
+use crate::{f32_to_ms, App, Message, PendingRestore, Repeat, StationPlayback, Task};
+
+/// The position is sent again after this time even if nothing changed.
+const PROGRESS_EVERY: Duration = Duration::from_secs(10);
+/// A difference from the expected position that is a jump, not a delay.
+const JUMP_MS: u64 = 1_500;
+/// The volume just chosen here is not moved back by an older one on its way.
+const VOLUME_SETTLES: Duration = Duration::from_millis(1_500);
+
+type Events = mpsc::Receiver<ConnectEvent>;
 
 #[derive(Debug, Clone)]
 pub enum ConnectAction {
-    /// Clicked a peer device in the Connect drawer.
-    /// If idle, transfers playback there (and enters Remote Controller Mode).
-    /// If already playing, attaches as Remote Controller.
-    SelectDevice(String),
-    /// Explicitly transfers current playback to `device_id`.
-    TransferTo(String),
-    /// Explicitly attaches as Remote Controller without moving audio.
-    ControlDevice(String),
-    /// Pulls playback from the active remote device back onto this device.
-    PullPlaybackHere,
-    /// Leaves Remote Controller Mode without stopping playback on the remote device.
-    DisconnectRemote,
-    /// Submits the 6-digit pairing PIN typed by the user.
+    /// A device chosen in the list: hands it the playback, or controls it when it
+    /// already plays. Pairs first if needed.
+    Select(String),
+    /// Brings the playback of the controlled device here.
+    PlayHere,
+    /// Goes back to what was here. The other device goes on.
+    StopControl,
+    PairDevice,
+    ClosePairing,
+    PinChanged(String),
     SubmitPin,
-    PinInputChanged(String),
-    CancelPairing,
-    DismissPinDisplay,
     Unpair(String),
     SetEnabled(bool),
     SetDeviceName(String),
-    SetLanDiscovery(bool),
-    SetRelayUrl(String),
-    /// Internal task message carrying the spawned Connect manager.
     Started {
         handle: ConnectHandle,
-        events: Arc<parking_lot::Mutex<Option<mpsc::UnboundedReceiver<ConnectEvent>>>>,
+        events: Arc<parking_lot::Mutex<Option<Events>>>,
     },
     StartFailed(String),
 }
 
+/// What the pairing window shows.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) enum Pairing {
+    /// This device waits for another one to ask.
+    Open,
+    /// The code to type on the other device.
+    Code { name: String, pin: String },
+    /// The other device shows the code.
+    Asks {
+        name: String,
+        input: String,
+        error: Option<String>,
+        /// Typed, and not answered yet.
+        sent: bool,
+    },
+}
+
+/// What was playing here, while another device is controlled.
 #[derive(Debug, Clone)]
-pub struct PinDisplay {
-    pub name: String,
-    pub pin: String,
+pub(crate) struct Aside {
+    pub queue: Vec<Track>,
+    pub queue_index: usize,
+    pub unshuffled: Option<Vec<Track>>,
+    pub shuffle: bool,
+    pub repeat: Repeat,
+    pub station: Option<StationPlayback>,
+    pub queue_source: Option<String>,
+    pub now: Option<Track>,
+    pub position_ms: u64,
+    volume: f32,
 }
 
-#[derive(Debug, Clone)]
-pub struct PinPrompt {
-    pub device_id: String,
-    pub name: String,
+/// The device under control.
+struct Remote {
+    device_id: String,
+    aside: Box<Aside>,
+    /// Songs of its queue before the first one shown here.
+    offset: usize,
+    /// Position, when it was told and how fast it goes.
+    clock: (u64, Instant, f32),
+    volume_chosen: Option<Instant>,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum PendingPeerAction {
-    Transfer,
-    Control,
+/// What the devices that follow this one know.
+struct Told {
+    ids: Vec<am_core::Id>,
+    offset: usize,
+    /// The length of the whole queue.
+    of: usize,
+    source: Option<String>,
+    progress: PlaybackProgress,
+    at: Instant,
 }
 
+#[derive(Default)]
 pub(crate) struct ConnectState {
-    pub starting: bool,
-    pub start_error: Option<String>,
-    pub handle: Option<ConnectHandle>,
-    pub events: Option<mpsc::UnboundedReceiver<ConnectEvent>>,
-    pub devices: Vec<DeviceSummary>,
-    pub relay_status: RelayStatus,
-    pub active_remote: Option<String>,
-    pub remote_snapshot: Option<PlaybackSnapshot>,
-    pub pin_display: Option<PinDisplay>,
-    pub pin_prompt: Option<PinPrompt>,
-    pub pin_input: String,
-    pub pin_error: Option<String>,
-    pub pending_actions: HashMap<String, PendingPeerAction>,
-    pub pending_transfer_to: Option<String>,
-    pub pending_handoff_from: Option<String>,
-    pub local_revision: u64,
-    pub transfer_epoch: u64,
-    pub next_request_id: u64,
-    pub last_broadcast: Option<Instant>,
-    pub last_summary_key: Option<(String, bool, String, u32)>,
-    pub last_account_secret: Option<String>,
-    pub last_synced_remote_track: Option<String>,
     pub waker: Option<Arc<dyn Fn() + Send + Sync>>,
-}
-
-impl Default for ConnectState {
-    fn default() -> Self {
-        Self {
-            starting: false,
-            start_error: None,
-            handle: None,
-            events: None,
-            devices: Vec::new(),
-            relay_status: RelayStatus::Disabled,
-            active_remote: None,
-            remote_snapshot: None,
-            pin_display: None,
-            pin_prompt: None,
-            pin_input: String::new(),
-            pin_error: None,
-            pending_actions: HashMap::new(),
-            pending_transfer_to: None,
-            pending_handoff_from: None,
-            local_revision: 1,
-            transfer_epoch: 1,
-            next_request_id: 1,
-            last_broadcast: None,
-            last_summary_key: None,
-            last_account_secret: None,
-            last_synced_remote_track: None,
-            waker: None,
-        }
-    }
+    pub handle: Option<ConnectHandle>,
+    events: Option<Events>,
+    starting: bool,
+    pub start_error: Option<String>,
+    pub devices: Vec<DeviceSummary>,
+    pub trusted: Vec<TrustedPeer>,
+    pub pairing: Option<Pairing>,
+    /// The device chosen in the list, until it is connected.
+    pub wanted: Option<String>,
+    remote: Option<Remote>,
+    transfer_to: Option<String>,
+    taking: bool,
+    told_status: Option<DeviceStatus>,
+    told: Option<Told>,
+    /// Counts what the window may have to show.
+    changes: u64,
 }
 
 impl ConnectState {
-    pub fn local_device_name(&self, cfg: &am_config::ConnectConfig) -> String {
+    pub fn device_name(cfg: &am_config::ConnectConfig) -> String {
         cfg.device_name
-            .as_deref()
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
-            .map(str::to_string)
+            .clone()
+            .filter(|name| !name.trim().is_empty())
             .unwrap_or_else(am_connect::default_device_name)
     }
 
-    pub fn trusted_peers(&self) -> Vec<TrustedPeer> {
-        self.handle
-            .as_ref()
-            .map(ConnectHandle::trusted_peers)
-            .unwrap_or_default()
+    pub fn device(&self, device_id: &str) -> Option<&DeviceSummary> {
+        self.devices.iter().find(|d| d.device_id == device_id)
     }
 
-    pub fn active_remote_device(&self) -> Option<&DeviceSummary> {
-        let id = self.active_remote.as_deref()?;
-        self.devices.iter().find(|d| d.device_id == id)
+    /// The device under control.
+    pub fn remote_id(&self) -> Option<&str> {
+        self.remote.as_ref().map(|remote| remote.device_id.as_str())
     }
 
-    pub(crate) fn ui_fingerprint(
-        &self,
-    ) -> (usize, Option<String>, bool, bool, Option<String>, bool) {
-        (
-            self.devices.len(),
-            self.active_remote.clone(),
-            self.pin_display.is_some(),
-            self.pin_prompt.is_some(),
-            self.pin_error.clone(),
-            matches!(self.relay_status, RelayStatus::Connected),
-        )
+    pub fn aside(&self) -> Option<&Aside> {
+        self.remote.as_ref().map(|remote| &*remote.aside)
+    }
+
+    fn name_of(&self, device_id: &str) -> String {
+        self.device(device_id)
+            .map_or_else(|| tr("Remote device").into(), |device| device.name.clone())
+    }
+
+    pub fn fingerprint(&self) -> u64 {
+        self.changes
     }
 }
 
-pub(crate) fn account_secret_from_session(
-    session: Option<&am_applemusic::Session>,
-) -> Option<String> {
-    let session = session?;
-    if let Some(store) = &session.store {
-        if !store.dsid.trim().is_empty() {
-            return Some(format!("dsid:{}", store.dsid.trim()));
-        }
+fn to_transport(state: TransportState) -> Transport {
+    match state {
+        TransportState::Idle => Transport::Idle,
+        TransportState::Playing => Transport::Playing,
+        TransportState::Paused => Transport::Paused,
+        TransportState::Ended => Transport::Ended,
     }
-    if !session.user_token.trim().is_empty() {
-        return Some(format!("mut:{}", session.user_token.trim()));
-    }
-    None
 }
 
-fn to_transport_state(transport: Transport) -> TransportState {
+fn transport_state(transport: Transport) -> TransportState {
     match transport {
         Transport::Idle => TransportState::Idle,
         Transport::Playing => TransportState::Playing,
@@ -183,16 +178,15 @@ fn to_transport_state(transport: Transport) -> TransportState {
     }
 }
 
-fn from_transport_state(transport: TransportState) -> Transport {
-    match transport {
-        TransportState::Idle => Transport::Idle,
-        TransportState::Playing => Transport::Playing,
-        TransportState::Paused => Transport::Paused,
-        TransportState::Ended => Transport::Ended,
+fn to_repeat(mode: RepeatMode) -> Repeat {
+    match mode {
+        RepeatMode::Off => Repeat::Off,
+        RepeatMode::All => Repeat::All,
+        RepeatMode::One => Repeat::One,
     }
 }
 
-fn to_repeat_mode(repeat: Repeat) -> RepeatMode {
+fn repeat_mode(repeat: Repeat) -> RepeatMode {
     match repeat {
         Repeat::Off => RepeatMode::Off,
         Repeat::All => RepeatMode::All,
@@ -200,594 +194,613 @@ fn to_repeat_mode(repeat: Repeat) -> RepeatMode {
     }
 }
 
-fn from_repeat_mode(repeat: RepeatMode) -> Repeat {
-    match repeat {
-        RepeatMode::Off => Repeat::Off,
-        RepeatMode::All => Repeat::All,
-        RepeatMode::One => Repeat::One,
+/// Where a song is `since` after it was at `position_ms`.
+fn moved_on(position_ms: u64, since: Duration, speed: f32) -> u64 {
+    position_ms.saturating_add((since.as_secs_f64() * 1_000.0 * f64::from(speed)) as u64)
+}
+
+/// Whether the other devices have to be told, given what they know.
+fn is_news(told: &PlaybackProgress, since: Duration, now: &PlaybackProgress) -> bool {
+    if since >= PROGRESS_EVERY {
+        return now.transport == TransportState::Playing;
     }
+    let expected = if told.transport == TransportState::Playing {
+        moved_on(told.position_ms, since, told.speed)
+    } else {
+        told.position_ms
+    };
+    let same = PlaybackProgress {
+        position_ms: now.position_ms,
+        ..told.clone()
+    };
+    same != *now || expected.abs_diff(now.position_ms) > JUMP_MS
 }
 
 impl App {
     pub(crate) fn is_remote_controlling(&self) -> bool {
-        self.connect.active_remote.is_some()
+        self.connect.remote.is_some()
     }
 
-    pub(crate) fn ensure_connect_started(&mut self) -> Task<Message> {
-        if self.connect.handle.is_some() || self.connect.starting {
-            return Task::none();
-        }
-        let cfg = self.services.config.lock().connect.clone();
-        if !cfg.enabled {
-            return Task::none();
-        }
-        self.connect.starting = true;
-        let data_dir = self.services.paths.data_dir.clone();
-        let device_name = self.connect.local_device_name(&cfg);
-        let account_secret = account_secret_from_session(self.services.session.load().as_ref());
-        self.connect.last_account_secret = account_secret.clone();
-        let waker = self.connect.waker.clone();
+    // ---- On, off, and what arrives ----
 
-        let connect_cfg = ConnectConfig {
-            data_dir,
-            enabled: cfg.enabled,
-            device_name,
-            lan_discovery: cfg.lan_discovery,
-            listen_port: cfg.port,
-            relay_url: cfg.relay_url,
-            account_secret,
-        };
-
-        Task::perform(
-            async move {
-                ConnectManager::spawn(connect_cfg, waker)
-                    .await
-                    .map_err(|e| e.to_string())
-            },
-            |result| match result {
-                Ok((handle, rx, _port)) => Message::Connect(ConnectAction::Started {
-                    handle,
-                    events: Arc::new(parking_lot::Mutex::new(Some(rx))),
-                }),
-                Err(err) => Message::Connect(ConnectAction::StartFailed(err)),
-            },
-        )
-    }
-
-    pub(crate) fn sync_connect_account(&mut self) {
-        let secret = account_secret_from_session(self.services.session.load().as_ref());
-        if secret == self.connect.last_account_secret {
-            return;
-        }
-        self.connect.last_account_secret = secret.clone();
-        if let Some(handle) = &self.connect.handle {
-            handle.update_account(secret);
-        }
-    }
-
-    pub(crate) fn sync_connect_config(&mut self) {
-        let cfg = self.services.config.lock().connect.clone();
-        let name = self.connect.local_device_name(&cfg);
-        if let Some(handle) = &self.connect.handle {
-            handle.update_config(cfg.enabled, name, cfg.lan_discovery, cfg.relay_url);
-        }
-    }
-
-    pub(crate) fn local_output_summary(&self) -> (String, bool) {
-        let bp = self.path.is_bit_perfect();
-        let summary = if let Some(sink) = &self.path.sink {
-            sink.clone()
-        } else if let Some(fmt) = &self.path.sink_format {
-            if bp {
-                format!("Bit-perfect · {} kHz", fmt.sample_rate as f32 / 1000.0)
-            } else {
-                format!("{} kHz", fmt.sample_rate as f32 / 1000.0)
-            }
-        } else if self.services.config.lock().audio.output_mode == am_config::OutputMode::Exclusive
-        {
-            "Bit-perfect".into()
-        } else {
-            "Shared".into()
-        };
-        (summary, bp)
-    }
-
-    pub(crate) fn build_connect_summary(&self) -> DeviceSummary {
-        let cfg = self.services.config.lock().connect.clone();
-        let (output_summary, bit_perfect) = self.local_output_summary();
-        let device_id = self
-            .connect
-            .handle
-            .as_ref()
-            .map(|h| h.device_id().to_string())
-            .unwrap_or_default();
-        let is_playing = !self.is_remote_controlling() && self.transport == Transport::Playing;
-        let current_track = if self.is_remote_controlling() {
-            None
-        } else {
-            self.now.as_ref().map(TrackSummary::from_track)
-        };
-        DeviceSummary {
-            device_id,
-            name: self.connect.local_device_name(&cfg),
-            platform: DevicePlatform::current(),
-            output_summary,
-            is_playing,
-            current_track,
-            volume: self.volume,
-            bit_perfect,
-            via_lan: true,
-            via_relay: false,
-            paired: true,
-            same_account: true,
-        }
-    }
-
-    pub(crate) fn build_connect_snapshot(&mut self) -> PlaybackSnapshot {
-        self.connect.local_revision = self.connect.local_revision.saturating_add(1);
-        let (output_summary, bit_perfect) = self.local_output_summary();
-        let active_device_id = self
-            .connect
-            .handle
-            .as_ref()
-            .map(|h| h.device_id().to_string())
-            .unwrap_or_default();
-        PlaybackSnapshot {
-            revision: self.connect.local_revision,
-            transfer_epoch: self.connect.transfer_epoch,
-            active_device_id,
-            transport: to_transport_state(self.transport),
-            queue: self.queue.clone(),
-            queue_index: self.queue_index,
-            unshuffled: self.unshuffled.clone(),
-            shuffle: self.shuffle,
-            repeat: to_repeat_mode(self.repeat),
-            queue_source: self.queue_source.clone(),
-            position_ms: self.position_ms(),
-            captured_at_unix_ms: now_unix_ms(),
-            speed: self.effect().speed,
-            volume: self.volume,
-            active_quality: self.path.source,
-            bit_perfect,
-            output_summary,
-        }
-    }
-
-    pub(crate) fn broadcast_connect_state_if_due(&mut self, force: bool) {
-        if self.connect.handle.is_none() {
-            return;
-        }
-        let now_id = if self.is_remote_controlling() {
-            String::new()
-        } else {
-            self.now
-                .as_ref()
-                .map(|t| t.id.0.clone())
-                .unwrap_or_default()
-        };
-        let is_playing = !self.is_remote_controlling() && self.transport == Transport::Playing;
-        let vol_bucket = (self.volume * 100.0).round() as u32;
-        let (out_sum, _) = self.local_output_summary();
-        let key = (now_id, is_playing, out_sum, vol_bucket);
-
-        let key_changed = self.connect.last_summary_key.as_ref() != Some(&key);
-        let periodic_due = !self.is_remote_controlling()
-            && self.transport == Transport::Playing
-            && self
-                .connect
-                .last_broadcast
-                .is_none_or(|t| t.elapsed() >= Duration::from_secs(2));
-
-        if !force && !key_changed && !periodic_due {
-            return;
-        }
-        self.connect.last_summary_key = Some(key);
-        self.connect.last_broadcast = Some(Instant::now());
-
-        let summary = self.build_connect_summary();
-        let snapshot = if self.is_remote_controlling() {
-            None
-        } else {
-            Some(self.build_connect_snapshot())
-        };
-        if let Some(handle) = &self.connect.handle {
-            handle.update_local_state(summary, snapshot);
-        }
-    }
-
-    pub(crate) fn send_remote_command(&mut self, command: RemoteCommand) -> bool {
-        let Some(target) = self.connect.active_remote.clone() else {
-            return false;
-        };
-        let Some(handle) = self.connect.handle.clone() else {
-            return false;
-        };
-        let req_id = self.connect.next_request_id;
-        self.connect.next_request_id = self.connect.next_request_id.saturating_add(1);
-        handle.send_command(target, req_id, command);
-        true
-    }
-
+    /// Follows the setting, then handles what arrived. Runs on every tick.
     pub(crate) fn poll_connect(&mut self) -> Task<Message> {
+        let enabled = self.services.config.lock().connect.enabled;
+        if !enabled {
+            if self.connect.handle.is_some() {
+                return self.stop_connect();
+            }
+            return Task::none();
+        }
+        if self.connect.handle.is_none() {
+            return self.start_connect();
+        }
         let mut tasks = Vec::new();
-        if self.connect.handle.is_none() && !self.connect.starting {
-            let start = self.ensure_connect_started();
-            tasks.push(start);
+        for _ in 0..64 {
+            let Some(Ok(event)) = self.connect.events.as_mut().map(|rx| rx.try_recv()) else {
+                break;
+            };
+            self.connect.changes += 1;
+            tasks.push(self.connect_event(event));
         }
-        self.sync_connect_account();
-
-        // Smooth playhead interpolation while controlling a playing remote device.
-        if self.connect.active_remote.is_some() && self.scrubbing.is_none() {
-            if let Some(snap) = &self.connect.remote_snapshot {
-                self.position_ms = snap.interpolated_position_ms(now_unix_ms());
-            }
-        }
-
-        let drained: Vec<ConnectEvent> = match &mut self.connect.events {
-            Some(rx) => {
-                let mut out = Vec::new();
-                while let Ok(ev) = rx.try_recv() {
-                    out.push(ev);
-                    if out.len() >= 64 {
-                        break;
-                    }
-                }
-                out
-            }
-            None => Vec::new(),
-        };
-
-        for ev in drained {
-            tasks.push(self.handle_connect_event(ev));
-        }
-
-        self.broadcast_connect_state_if_due(false);
+        self.follow_remote_clock();
+        self.tell_devices(false);
         Task::batch(tasks)
     }
 
-    fn handle_connect_event(&mut self, ev: ConnectEvent) -> Task<Message> {
-        match ev {
-            ConnectEvent::DevicesUpdated(devices) => {
-                self.connect.devices = devices;
-                if let Some(active) = self.connect.active_remote.clone() {
-                    if !self.connect.devices.iter().any(|d| d.device_id == active) {
-                        self.detach_remote();
-                        self.notify(Icon::Info, tr("Remote device disconnected"));
-                    }
-                }
-            }
-            ConnectEvent::RelayStatus(status) => {
-                self.connect.relay_status = status;
-            }
-            ConnectEvent::PairingPinDisplay { name, pin, .. } => {
-                self.connect.pin_display = Some(PinDisplay { name, pin });
-            }
-            ConnectEvent::PairingPinPrompt {
-                device_id, name, ..
-            } => {
-                self.connect.pin_input.clear();
-                self.connect.pin_error = None;
-                self.connect.pin_prompt = Some(PinPrompt { device_id, name });
-            }
-            ConnectEvent::PairingCompleted { device_id, name } => {
-                self.connect.pin_display = None;
-                self.connect.pin_prompt = None;
-                self.connect.pin_input.clear();
-                self.connect.pin_error = None;
-                self.notify(Icon::Check, fill("Paired with {0}", &[&name]));
-                if let Some(action) = self.connect.pending_actions.remove(&device_id) {
-                    return match action {
-                        PendingPeerAction::Transfer => {
-                            self.update_connect(ConnectAction::TransferTo(device_id))
-                        }
-                        PendingPeerAction::Control => {
-                            self.update_connect(ConnectAction::ControlDevice(device_id))
-                        }
-                    };
-                }
-            }
-            ConnectEvent::PairingFailed { device_id, reason } => {
-                if self
-                    .connect
-                    .pin_prompt
-                    .as_ref()
-                    .is_some_and(|p| p.device_id == device_id)
-                {
-                    self.connect.pin_error = Some(reason.clone());
-                } else {
-                    self.connect.pin_display = None;
-                    self.connect.pending_actions.remove(&device_id);
-                    self.error = Some(reason);
-                }
-            }
-            ConnectEvent::RemoteSnapshot {
-                from_device_id,
-                snapshot,
-            } => {
-                if self.connect.active_remote.as_deref() == Some(&from_device_id) {
-                    return self.apply_remote_snapshot(*snapshot);
-                }
-            }
-            ConnectEvent::IncomingCommand {
-                from_device_id: _,
-                request_id: _,
-                command,
-            } => {
-                let task = self.execute_incoming_command(command);
-                self.broadcast_connect_state_if_due(true);
-                return task;
-            }
-            ConnectEvent::IncomingTransfer {
-                from_device_id,
-                snapshot,
-            } => {
-                let task = self.apply_incoming_transfer(*snapshot);
-                if let Some(handle) = &self.connect.handle {
-                    handle.send_transfer_ack(
-                        from_device_id,
-                        self.connect.transfer_epoch,
-                        true,
-                        None,
-                    );
-                }
-                self.broadcast_connect_state_if_due(true);
-                return task;
-            }
-            ConnectEvent::TransferConfirmed {
-                to_device_id,
-                transfer_epoch: _,
-                ok,
-                error,
-            } => {
-                if self.connect.pending_transfer_to.as_deref() == Some(&to_device_id) {
-                    self.connect.pending_transfer_to = None;
-                    if ok {
-                        self.stop_local_for_handoff();
-                        self.connect.active_remote = Some(to_device_id.clone());
-                        if let Some(handle) = &self.connect.handle {
-                            handle.send_command(to_device_id, 0, RemoteCommand::SubscribeState);
-                        }
-                        let name = self
-                            .connect
-                            .active_remote_device()
-                            .map(|d| d.name.clone())
-                            .unwrap_or_else(|| tr("Remote device").into());
-                        self.notify(Icon::Check, fill("Playing on {0}", &[&name]));
-                    } else if let Some(err) = error {
-                        self.error = Some(err);
-                    }
-                }
-            }
-            ConnectEvent::IncomingHandoffRequest { from_device_id } => {
-                let snapshot = self.build_connect_snapshot();
-                if let Some(handle) = &self.connect.handle {
-                    handle.send_handoff_snapshot(from_device_id, snapshot);
-                }
-            }
-            ConnectEvent::HandoffSnapshot {
-                from_device_id,
-                snapshot,
-            } => {
-                if self.connect.pending_handoff_from.as_deref() == Some(&from_device_id) {
-                    self.connect.pending_handoff_from = None;
-                    let epoch = snapshot.transfer_epoch;
-                    self.connect.active_remote = None;
-                    self.connect.remote_snapshot = None;
-                    let task = self.apply_incoming_transfer(*snapshot);
-                    if let Some(handle) = &self.connect.handle {
-                        handle.send_handoff_complete(from_device_id, epoch);
-                    }
-                    self.broadcast_connect_state_if_due(true);
-                    return task;
-                }
-            }
-            ConnectEvent::HostYieldPlayback { transfer_epoch: _ } => {
-                self.stop_local_for_handoff();
-                self.broadcast_connect_state_if_due(true);
-            }
+    fn start_connect(&mut self) -> Task<Message> {
+        if self.connect.starting || self.connect.start_error.is_some() {
+            return Task::none();
         }
-        Task::none()
+        self.connect.starting = true;
+        let cfg = self.services.config.lock().connect.clone();
+        let config = ConnectConfig {
+            data_dir: self.services.paths.data_dir.clone(),
+            device_name: ConnectState::device_name(&cfg),
+            port: cfg.port,
+            // The tests introduce the devices to each other.
+            discovery: !cfg!(test),
+        };
+        let waker = self.connect.waker.clone();
+        Task::perform(ConnectManager::spawn(config, waker), |started| {
+            Message::Connect(match started {
+                Ok((handle, events)) => ConnectAction::Started {
+                    handle,
+                    events: Arc::new(parking_lot::Mutex::new(Some(events))),
+                },
+                Err(error) => ConnectAction::StartFailed(error.to_string()),
+            })
+        })
+    }
+
+    /// Closes the port and every connection.
+    fn stop_connect(&mut self) -> Task<Message> {
+        let task = self.leave_remote();
+        if let Some(handle) = self.connect.handle.take() {
+            handle.shutdown();
+        }
+        self.connect = ConnectState {
+            waker: self.connect.waker.take(),
+            changes: self.connect.changes + 1,
+            ..Default::default()
+        };
+        task
     }
 
     pub(crate) fn update_connect(&mut self, action: ConnectAction) -> Task<Message> {
+        self.connect.changes += 1;
         match action {
             ConnectAction::Started { handle, events } => {
                 self.connect.starting = false;
-                self.connect.start_error = None;
-                self.connect.handle = Some(handle);
+                // Switched off while it was starting.
+                if !self.services.config.lock().connect.enabled {
+                    handle.shutdown();
+                    return Task::none();
+                }
                 self.connect.events = events.lock().take();
-                self.broadcast_connect_state_if_due(true);
+                self.connect.handle = Some(handle);
             }
-            ConnectAction::StartFailed(err) => {
+            ConnectAction::StartFailed(error) => {
                 self.connect.starting = false;
-                self.connect.start_error = Some(err);
-            }
-            ConnectAction::SelectDevice(device_id) => {
-                let Some(device) = self
-                    .connect
-                    .devices
-                    .iter()
-                    .find(|d| d.device_id == device_id)
-                    .cloned()
-                else {
-                    return Task::none();
-                };
-                if device.is_playing {
-                    return self.update_connect(ConnectAction::ControlDevice(device_id));
-                }
-                return self.update_connect(ConnectAction::TransferTo(device_id));
-            }
-            ConnectAction::TransferTo(device_id) => {
-                let Some(device) = self
-                    .connect
-                    .devices
-                    .iter()
-                    .find(|d| d.device_id == device_id)
-                    .cloned()
-                else {
-                    return Task::none();
-                };
-                let Some(handle) = self.connect.handle.clone() else {
-                    return Task::none();
-                };
-                if !device.paired {
-                    self.connect
-                        .pending_actions
-                        .insert(device_id.clone(), PendingPeerAction::Transfer);
-                    handle.connect_peer(device_id);
-                    return Task::none();
-                }
-                self.connect.transfer_epoch = self.connect.transfer_epoch.saturating_add(1);
-                let mut snapshot = self.build_connect_snapshot();
-                snapshot.active_device_id = device_id.clone();
-                self.connect.pending_transfer_to = Some(device_id.clone());
-                handle.send_transfer(device_id, snapshot);
-            }
-            ConnectAction::ControlDevice(device_id) => {
-                let Some(device) = self
-                    .connect
-                    .devices
-                    .iter()
-                    .find(|d| d.device_id == device_id)
-                    .cloned()
-                else {
-                    return Task::none();
-                };
-                let Some(handle) = self.connect.handle.clone() else {
-                    return Task::none();
-                };
-                if !device.paired {
-                    self.connect
-                        .pending_actions
-                        .insert(device_id.clone(), PendingPeerAction::Control);
-                    handle.connect_peer(device_id);
-                    return Task::none();
-                }
-                self.stop_local_for_handoff();
-                self.connect.active_remote = Some(device_id.clone());
-                self.connect.remote_snapshot = None;
-                self.connect.last_synced_remote_track = None;
-                handle.send_command(device_id, 0, RemoteCommand::SubscribeState);
-            }
-            ConnectAction::PullPlaybackHere => {
-                let Some(remote_id) = self.connect.active_remote.clone() else {
-                    return Task::none();
-                };
-                let Some(handle) = self.connect.handle.clone() else {
-                    return Task::none();
-                };
-                self.connect.pending_handoff_from = Some(remote_id.clone());
-                handle.request_handoff(remote_id);
-            }
-            ConnectAction::DisconnectRemote => {
-                self.detach_remote();
-            }
-            ConnectAction::PinInputChanged(val) => {
-                let digits: String = val.chars().filter(|c| c.is_ascii_digit()).take(6).collect();
-                self.connect.pin_input = digits;
-                self.connect.pin_error = None;
-            }
-            ConnectAction::SubmitPin => {
-                let Some(prompt) = &self.connect.pin_prompt else {
-                    return Task::none();
-                };
-                if self.connect.pin_input.len() != 6 {
-                    self.connect.pin_error = Some(tr("Enter the 6-digit code").into());
-                    return Task::none();
-                }
-                if let Some(handle) = &self.connect.handle {
-                    handle.submit_pin(prompt.device_id.clone(), self.connect.pin_input.clone());
-                }
-            }
-            ConnectAction::CancelPairing => {
-                if let Some(prompt) = self.connect.pin_prompt.take() {
-                    self.connect.pending_actions.remove(&prompt.device_id);
-                    if let Some(handle) = &self.connect.handle {
-                        handle.cancel_pairing(prompt.device_id);
-                    }
-                }
-                self.connect.pin_input.clear();
-                self.connect.pin_error = None;
-            }
-            ConnectAction::DismissPinDisplay => {
-                self.connect.pin_display = None;
-            }
-            ConnectAction::Unpair(device_id) => {
-                if self.connect.active_remote.as_deref() == Some(&device_id) {
-                    self.detach_remote();
-                }
-                if let Some(handle) = &self.connect.handle {
-                    handle.unpair_peer(device_id);
-                }
+                self.error = Some(fill(
+                    "Control between devices did not start: {0}",
+                    &[&error],
+                ));
+                self.connect.start_error = Some(error);
             }
             ConnectAction::SetEnabled(enabled) => {
                 self.services.config.lock().connect.enabled = enabled;
-                self.sync_connect_config();
-                if enabled && self.connect.handle.is_none() {
-                    return self.ensure_connect_started();
-                }
+                self.connect.start_error = None;
+                return self.poll_connect();
             }
             ConnectAction::SetDeviceName(name) => {
-                let trimmed = name.trim().to_string();
-                self.services.config.lock().connect.device_name =
-                    (!trimmed.is_empty()).then_some(trimmed);
-                self.sync_connect_config();
+                let name = name.trim().to_string();
+                let name = {
+                    let mut config = self.services.config.lock();
+                    config.connect.device_name = (!name.is_empty()).then_some(name);
+                    ConnectState::device_name(&config.connect)
+                };
+                if let Some(handle) = &self.connect.handle {
+                    handle.rename(&name);
+                }
             }
-            ConnectAction::SetLanDiscovery(on) => {
-                self.services.config.lock().connect.lan_discovery = on;
-                self.sync_connect_config();
+            ConnectAction::Select(device_id) => return self.select_device(device_id),
+            ConnectAction::PlayHere => {
+                if let (Some(handle), Some(id)) = (&self.connect.handle, self.connect.remote_id()) {
+                    handle.take(id);
+                    self.connect.taking = true;
+                }
             }
-            ConnectAction::SetRelayUrl(url) => {
-                let trimmed = url.trim().to_string();
-                self.services.config.lock().connect.relay_url =
-                    (!trimmed.is_empty()).then_some(trimmed);
-                self.sync_connect_config();
+            ConnectAction::StopControl => return self.leave_remote(),
+            ConnectAction::PairDevice => {
+                if let Some(handle) = &self.connect.handle {
+                    handle.open_pairing();
+                    self.connect.pairing = Some(Pairing::Open);
+                }
+            }
+            ConnectAction::ClosePairing => {
+                let pairing = self.connect.pairing.take();
+                if let (Some(handle), Some(pairing)) = (&self.connect.handle, pairing) {
+                    if matches!(pairing, Pairing::Asks { .. }) {
+                        handle.stop_asking();
+                        self.connect.wanted = None;
+                    } else {
+                        handle.close_pairing();
+                    }
+                }
+            }
+            ConnectAction::PinChanged(typed) => {
+                if let Some(Pairing::Asks { input, error, .. }) = &mut self.connect.pairing {
+                    *input = typed.chars().filter(char::is_ascii_digit).take(6).collect();
+                    *error = None;
+                }
+            }
+            ConnectAction::SubmitPin => {
+                let handle = self.connect.handle.as_ref();
+                if let (Some(handle), Some(Pairing::Asks { input, sent, .. })) =
+                    (handle, &mut self.connect.pairing)
+                {
+                    if input.len() == 6 && !*sent {
+                        handle.type_pin(input);
+                        *sent = true;
+                    }
+                }
+            }
+            ConnectAction::Unpair(device_id) => {
+                if let Some(handle) = &self.connect.handle {
+                    handle.unpair(&device_id);
+                }
             }
         }
         Task::none()
     }
 
-    fn stop_local_for_handoff(&mut self) {
-        self.cancel_restore();
-        self.loading.leave();
-        self.services.engine.pause();
-        self.services.engine.silence();
-        self.transport = Transport::Paused;
-    }
-
-    fn detach_remote(&mut self) {
-        self.connect.active_remote = None;
-        self.connect.remote_snapshot = None;
-        self.connect.last_synced_remote_track = None;
-        self.transport = Transport::Idle;
-        self.now = None;
-        self.queue.clear();
-        self.queue_index = 0;
-        self.position_ms = 0;
-        self.duration_ms = None;
-        self.lyrics.clear();
-        self.path = am_audio::PathReport::empty();
-    }
-
-    fn apply_remote_snapshot(&mut self, snapshot: PlaybackSnapshot) -> Task<Message> {
-        if let Some(prev) = &self.connect.remote_snapshot {
-            if snapshot.revision < prev.revision && snapshot.transfer_epoch == prev.transfer_epoch {
-                return Task::none();
+    fn connect_event(&mut self, event: ConnectEvent) -> Task<Message> {
+        match event {
+            ConnectEvent::Devices(devices) => {
+                self.connect.devices = devices;
+                return self.devices_changed();
+            }
+            ConnectEvent::Trusted(trusted) => self.connect.trusted = trusted,
+            ConnectEvent::NotSaved(error) => {
+                self.error = Some(fill("Paired devices not saved: {0}", &[&error]));
+            }
+            // Only while the window is open: it may have just been closed.
+            ConnectEvent::PairingOpen => {
+                if let Some(Pairing::Code { .. }) = self.connect.pairing {
+                    self.connect.pairing = Some(Pairing::Open);
+                }
+            }
+            ConnectEvent::PairingCode { name, pin } => {
+                if let Some(Pairing::Open | Pairing::Code { .. }) = self.connect.pairing {
+                    self.connect.pairing = Some(Pairing::Code { name, pin });
+                }
+            }
+            ConnectEvent::PairingClosed => {
+                if let Some(Pairing::Open | Pairing::Code { .. }) = self.connect.pairing {
+                    self.connect.pairing = None;
+                    self.notify(Icon::Info, tr("Pairing is closed again"));
+                }
+            }
+            ConnectEvent::PairingAsks { device_id, name } => {
+                if self.connect.wanted.as_deref() != Some(&device_id) {
+                    return Task::none();
+                }
+                // The reason for a second code stays in sight.
+                let error = match self.connect.pairing.take() {
+                    Some(Pairing::Asks { error, .. }) => error,
+                    _ => None,
+                };
+                self.connect.pairing = Some(Pairing::Asks {
+                    name,
+                    input: String::new(),
+                    error,
+                    sent: false,
+                });
+            }
+            ConnectEvent::Paired { name, .. } => {
+                self.connect.pairing = None;
+                self.notify(Icon::Check, fill("Paired with “{0}”", &[&name]));
+            }
+            ConnectEvent::Failed {
+                device_id,
+                name,
+                failure,
+            } => {
+                if self.connect.wanted.as_deref() == Some(&device_id) {
+                    self.reaching_failed(&name, failure);
+                }
+            }
+            ConnectEvent::StateWanted => self.tell_devices(true),
+            ConnectEvent::State { from, snapshot } => {
+                if self.connect.remote_id() == Some(&from) {
+                    return self.show_remote_state(*snapshot);
+                }
+            }
+            ConnectEvent::Progress { from, progress } => {
+                if self.connect.remote_id() == Some(&from) {
+                    return self.show_remote_progress(progress);
+                }
+            }
+            ConnectEvent::Command(command) => {
+                let left = self.leave_remote();
+                let done = self.obey_command(command);
+                self.tell_devices(false);
+                return Task::batch([left, done]);
+            }
+            ConnectEvent::Transfer { from, snapshot } => {
+                let begun = self.continue_playback(*snapshot);
+                if let Some(handle) = &self.connect.handle {
+                    handle.answer_transfer(&from, begun.is_some());
+                }
+                return begun.unwrap_or_else(Task::none);
+            }
+            ConnectEvent::TransferAnswer { from, ok } => {
+                if self.connect.transfer_to.as_deref() != Some(&from) {
+                    return Task::none();
+                }
+                self.connect.transfer_to = None;
+                let name = self.connect.name_of(&from);
+                if ok {
+                    self.notify(Icon::Check, fill("Playing on “{0}”", &[&name]));
+                    return self.control(from);
+                }
+                self.error = Some(fill("“{0}” can’t play these songs", &[&name]));
+            }
+            ConnectEvent::TakeRequest { from } => {
+                // What plays on a third device is not here to be given.
+                if !self.is_remote_controlling() {
+                    let snapshot = self.playback_snapshot(MOST_TRACKS);
+                    if let Some(handle) = &self.connect.handle {
+                        handle.hand_over(&from, snapshot);
+                    }
+                }
+            }
+            ConnectEvent::Handoff { from, snapshot } => {
+                if self.connect.remote_id() != Some(&from) || !self.connect.taking {
+                    return Task::none();
+                }
+                self.connect.taking = false;
+                let Some(begun) = self.continue_playback(*snapshot) else {
+                    self.error = Some(tr("There are no songs to play.").into());
+                    return Task::none();
+                };
+                if let Some(handle) = &self.connect.handle {
+                    handle.handoff_done(&from);
+                }
+                return begun;
+            }
+            ConnectEvent::HandoffDone => {
+                if !self.is_remote_controlling() {
+                    return self.update(Message::Pause);
+                }
             }
         }
-        self.queue = snapshot.queue.clone();
-        self.queue_index = snapshot.queue_index;
-        self.unshuffled = snapshot.unshuffled.clone();
-        self.shuffle = snapshot.shuffle;
-        self.repeat = from_repeat_mode(snapshot.repeat);
-        self.queue_source = snapshot.queue_source.clone();
-        self.transport = from_transport_state(snapshot.transport);
-        self.volume = snapshot.volume;
-        self.position_ms = snapshot.interpolated_position_ms(now_unix_ms());
-        self.path = am_audio::PathReport::empty();
-        self.path.source = snapshot.active_quality;
-        self.path.sink = Some(snapshot.output_summary.clone());
-        if snapshot.bit_perfect {
+        Task::none()
+    }
+
+    fn reaching_failed(&mut self, name: &str, failure: Failure) {
+        if failure == Failure::WrongCode {
+            // Another code is on its way.
+            if let Some(Pairing::Asks { error, .. }) = &mut self.connect.pairing {
+                let text = tr("Wrong code. The other device now shows a new one.");
+                *error = Some(text.into());
+            }
+            return;
+        }
+        self.connect.wanted = None;
+        if let Some(Pairing::Asks { .. }) = self.connect.pairing {
+            self.connect.pairing = None;
+        }
+        let text = match failure {
+            Failure::Closed => {
+                "On “{0}”, open Settings > Integrations > Other Devices and choose Pair a Device. Then try again."
+            }
+            Failure::Busy => "“{0}” is pairing with another device",
+            Failure::Cancelled => "Pairing cancelled on “{0}”",
+            Failure::NotGenuine => "“{0}” did not prove that it showed the code. It was not paired.",
+            Failure::Unreachable | Failure::WrongCode => "“{0}” can’t be reached",
+        };
+        self.error = Some(fill(text, &[&name]));
+    }
+
+    // ---- Choosing a device ----
+
+    fn select_device(&mut self, device_id: String) -> Task<Message> {
+        // What it is doing decides what the choice means.
+        let told = |device: &DeviceSummary| device.connected && device.status.is_some();
+        if self.connect.device(&device_id).is_some_and(told) {
+            self.connect.wanted = None;
+            return self.use_device(device_id);
+        }
+        if let Some(handle) = &self.connect.handle {
+            handle.reach(&device_id);
+            self.connect.wanted = Some(device_id);
+        }
+        Task::none()
+    }
+
+    fn devices_changed(&mut self) -> Task<Message> {
+        let connected = |connect: &ConnectState, id: Option<&str>| {
+            let device = id.and_then(|id| connect.device(id));
+            device.is_some_and(|device| device.connected)
+        };
+        if !connected(&self.connect, self.connect.transfer_to.as_deref()) {
+            self.connect.transfer_to = None;
+        }
+        let mut tasks = Vec::new();
+        if self.is_remote_controlling() && !connected(&self.connect, self.connect.remote_id()) {
+            tasks.push(self.leave_remote());
+            self.notify(Icon::Info, tr("Remote device disconnected"));
+        }
+        if let Some(id) = self.connect.wanted.clone() {
+            if connected(&self.connect, Some(&id)) {
+                tasks.push(self.select_device(id));
+            }
+        }
+        Task::batch(tasks)
+    }
+
+    /// Hands the playback to a connected device, or controls the one there.
+    fn use_device(&mut self, device_id: String) -> Task<Message> {
+        let device = self.connect.device(&device_id);
+        let plays = device
+            .and_then(|device| device.status.as_ref())
+            .is_some_and(|status| status.is_playing);
+        // From a controlled device there is nothing here to hand over.
+        if plays || self.now.is_none() || self.is_remote_controlling() {
+            return self.control(device_id);
+        }
+        let snapshot = self.playback_snapshot(MOST_TRACKS);
+        if let Some(handle) = &self.connect.handle {
+            handle.transfer(&device_id, snapshot);
+            self.connect.transfer_to = Some(device_id);
+        }
+        Task::none()
+    }
+
+    /// Puts aside what is here and shows the playback of a device.
+    fn control(&mut self, device_id: String) -> Task<Message> {
+        let Some(handle) = self.connect.handle.clone() else {
+            return Task::none();
+        };
+        let aside = match self.connect.remote.take() {
+            Some(remote) => {
+                if remote.device_id != device_id {
+                    handle.watch(&remote.device_id, false);
+                }
+                remote.aside
+            }
+            None => {
+                self.cancel_restore();
+                self.scrubbing = None;
+                let aside = Aside {
+                    queue: std::mem::take(&mut self.queue),
+                    queue_index: self.queue_index,
+                    unshuffled: self.unshuffled.take(),
+                    shuffle: self.shuffle,
+                    repeat: self.repeat,
+                    station: self.station.take(),
+                    queue_source: self.queue_source.take(),
+                    now: self.now.take(),
+                    position_ms: self.position_ms,
+                    volume: self.volume,
+                };
+                // A page of a station still on its way is not for this queue.
+                self.station_generation += 1;
+                self.stop_playback();
+                self.preloader.clear();
+                Box::new(aside)
+            }
+        };
+        self.connect.remote = Some(Remote {
+            device_id: device_id.clone(),
+            aside,
+            offset: 0,
+            clock: (0, Instant::now(), 0.0),
+            volume_chosen: None,
+        });
+        self.clear_shown();
+        self.save_session_state();
+        handle.watch(&device_id, true);
+        self.tell_devices(true);
+        Task::none()
+    }
+
+    fn clear_shown(&mut self) {
+        self.queue.clear();
+        self.queue_index = 0;
+        self.unshuffled = None;
+        self.queue_source = None;
+        self.station = None;
+        self.now = None;
+        self.position_ms = 0;
+        self.duration_ms = None;
+        self.scrubbing = None;
+        self.transport = Transport::Idle;
+        self.path = PathReport::empty();
+        self.lyrics.clear();
+    }
+
+    /// Stops controlling and brings back what was here, paused where it was.
+    fn leave_remote(&mut self) -> Task<Message> {
+        let Some(remote) = self.connect.remote.take() else {
+            return Task::none();
+        };
+        self.connect.taking = false;
+        if let Some(handle) = &self.connect.handle {
+            handle.watch(&remote.device_id, false);
+        }
+        self.clear_shown();
+        let aside = *remote.aside;
+        self.queue = aside.queue;
+        self.queue_index = aside.queue_index;
+        self.unshuffled = aside.unshuffled;
+        self.shuffle = aside.shuffle;
+        self.repeat = aside.repeat;
+        self.queue_source = aside.queue_source;
+        self.volume = aside.volume;
+        self.station = aside.station.map(|mut station| {
+            // A page that was on its way has been dropped.
+            station.loading = false;
+            station.play_when_loaded = false;
+            station
+        });
+        match aside.now {
+            Some(track) => self.resume_at(track, aside.position_ms, SessionTransport::Paused),
+            None => Task::none(),
+        }
+    }
+
+    /// Loads a song at a position, playing or not.
+    fn resume_at(
+        &mut self,
+        track: Track,
+        position_ms: u64,
+        transport: SessionTransport,
+    ) -> Task<Message> {
+        self.pending_restore = Some(PendingRestore {
+            track_id: track.id.0.clone(),
+            position_ms,
+            transport,
+            started: true,
+        });
+        let task = self.play_inner(track);
+        self.position_ms = position_ms;
+        self.transport = transport.into();
+        task
+    }
+
+    // ---- Controlling another device ----
+
+    /// Sends a command to the device under control. False when there is none.
+    pub(crate) fn command_remote(&self, command: RemoteCommand) -> bool {
+        let (Some(handle), Some(id)) = (&self.connect.handle, self.connect.remote_id()) else {
+            return self.is_remote_controlling();
+        };
+        handle.command(id, command);
+        true
+    }
+
+    /// Whether `message` was for the device under control. The changes to the
+    /// queue are caught where they are made, in `queue.rs`.
+    pub(crate) fn goes_to_remote(&mut self, message: &Message) -> bool {
+        if !self.is_remote_controlling() {
+            return false;
+        }
+        let command = match message {
+            // The keys that stop the music stop the video in front of it.
+            Message::TogglePlay if self.video.open.is_some() => return false,
+            Message::TogglePlay => RemoteCommand::TogglePlay,
+            Message::Pause => RemoteCommand::Pause,
+            Message::Next => RemoteCommand::Next,
+            Message::Previous => RemoteCommand::Previous,
+            Message::Seek(ms) => self.seek_remote(f32_to_ms(*ms)),
+            Message::SeekReleased => match self.scrubbing {
+                Some(ms) => self.seek_remote(f32_to_ms(ms)),
+                None => return true,
+            },
+            Message::SetVolume(volume) => {
+                self.volume = *volume;
+                if let Some(remote) = &mut self.connect.remote {
+                    remote.volume_chosen = Some(Instant::now());
+                }
+                RemoteCommand::SetVolume { volume: *volume }
+            }
+            Message::CycleRepeat => RemoteCommand::SetRepeat {
+                mode: match self.repeat {
+                    Repeat::Off => RepeatMode::All,
+                    Repeat::All => RepeatMode::One,
+                    Repeat::One => RepeatMode::Off,
+                },
+            },
+            Message::PlayQueued(index) => {
+                let Some(track) = self.queue.get(*index) else {
+                    return true;
+                };
+                let offset = self.connect.remote.as_ref().map_or(0, |r| r.offset);
+                RemoteCommand::JumpTo {
+                    index: offset + index,
+                    id: track.id.0.clone(),
+                }
+            }
+            _ => return false,
+        };
+        self.command_remote(command)
+    }
+
+    fn seek_remote(&mut self, position_ms: u64) -> RemoteCommand {
+        self.scrubbing = None;
+        self.position_ms = position_ms;
+        if let Some(remote) = &mut self.connect.remote {
+            remote.clock = (position_ms, Instant::now(), remote.clock.2);
+        }
+        RemoteCommand::Seek { position_ms }
+    }
+
+    fn show_remote_state(&mut self, snapshot: PlaybackSnapshot) -> Task<Message> {
+        if let Some(remote) = &mut self.connect.remote {
+            remote.offset = snapshot.queue_offset;
+        }
+        self.queue = snapshot.queue;
+        self.queue_source = snapshot.queue_source;
+        self.unshuffled = None;
+        self.show_remote_progress(snapshot.progress)
+    }
+
+    fn show_remote_progress(&mut self, progress: PlaybackProgress) -> Task<Message> {
+        let Some(remote) = &mut self.connect.remote else {
+            return Task::none();
+        };
+        let playing = progress.transport == TransportState::Playing;
+        let speed = if playing { progress.speed } else { 0.0 };
+        remote.clock = (progress.position_ms, Instant::now(), speed);
+        let volume_settled = remote
+            .volume_chosen
+            .is_none_or(|chosen| chosen.elapsed() > VOLUME_SETTLES);
+        if volume_settled {
+            self.volume = progress.volume;
+        }
+        let index = progress.queue_index.saturating_sub(remote.offset);
+        self.queue_index = index.min(self.queue.len().saturating_sub(1));
+        self.shuffle = progress.shuffle;
+        self.repeat = to_repeat(progress.repeat);
+        let current = self.queue.get(self.queue_index).cloned();
+        let task = match current {
+            Some(track) if self.now.as_ref().is_some_and(|now| now.id == track.id) => Task::none(),
+            Some(track) => self.show_song(&track),
+            None => {
+                self.now = None;
+                self.duration_ms = None;
+                Task::none()
+            }
+        };
+        self.transport = to_transport(progress.transport);
+        self.position_ms = progress.position_ms;
+        self.path = PathReport::empty();
+        self.path.source = progress.quality;
+        self.path.sink = Some(progress.output);
+        if progress.bit_perfect {
             self.path.caps = Some(am_output::SinkCaps {
                 format_matches_source: true,
                 path_untouched: true,
@@ -795,167 +808,263 @@ impl App {
                 open_mode: am_output::OpenMode::Exclusive,
             });
         }
-
-        let current = self.queue.get(self.queue_index).cloned();
-        let track_changed = current.as_ref().map(|t| t.id.0.as_str())
-            != self.connect.last_synced_remote_track.as_deref();
-        self.connect.remote_snapshot = Some(snapshot);
-
-        if let Some(track) = current {
-            self.duration_ms = track.duration_ms;
-            if track_changed {
-                self.connect.last_synced_remote_track = Some(track.id.0.clone());
-                return self.show_song(&track);
-            }
-            self.now = Some(track);
-        } else {
-            self.connect.last_synced_remote_track = None;
-            self.now = None;
-            self.duration_ms = None;
-        }
-        Task::none()
+        task
     }
 
-    fn execute_incoming_command(&mut self, command: RemoteCommand) -> Task<Message> {
-        if self.is_remote_controlling() {
-            // Host commands supersede remote-controller mode on this machine.
-            self.connect.active_remote = None;
-            self.connect.remote_snapshot = None;
+    /// Moves the playhead of the controlled device between two messages.
+    fn follow_remote_clock(&mut self) {
+        let Some(remote) = &self.connect.remote else {
+            return;
+        };
+        let (position, at, speed) = remote.clock;
+        let position = moved_on(position, at.elapsed(), speed);
+        self.position_ms = self.duration_ms.map_or(position, |end| position.min(end));
+    }
+
+    // ---- Being controlled ----
+
+    /// Where the sound comes out.
+    pub(crate) fn output_label(&self) -> String {
+        self.path
+            .sink
+            .clone()
+            .unwrap_or_else(|| tr("System default").into())
+    }
+
+    fn playback_progress(&self) -> PlaybackProgress {
+        PlaybackProgress {
+            transport: transport_state(self.transport),
+            queue_index: self.queue_index,
+            position_ms: self.position_ms,
+            speed: self.effect().speed,
+            volume: self.volume,
+            shuffle: self.shuffle,
+            repeat: repeat_mode(self.repeat),
+            quality: self.path.source,
+            bit_perfect: self.path.is_bit_perfect(),
+            output: self.output_label(),
         }
-        match command {
-            RemoteCommand::Play => {
-                if self.transport == Transport::Paused {
-                    self.services.engine.play();
-                    Task::none()
-                } else {
-                    self.update(Message::TogglePlay)
+    }
+
+    /// The song that plays may not be in the queue: it is then the only one.
+    fn plays_from_queue(&self) -> bool {
+        let queued = self.queue.get(self.queue_index).map(|track| &track.id);
+        self.now.is_none() || queued == self.now.as_ref().map(|track| &track.id)
+    }
+
+    fn playback_snapshot(&self, most: usize) -> PlaybackSnapshot {
+        let mut progress = self.playback_progress();
+        if let (false, Some(now)) = (self.plays_from_queue(), &self.now) {
+            progress.queue_index = 0;
+            return PlaybackSnapshot {
+                progress,
+                queue: vec![now.clone()],
+                queue_offset: 0,
+                queue_source: None,
+            };
+        }
+        let shown = window(self.queue.len(), self.queue_index, most);
+        PlaybackSnapshot {
+            progress,
+            queue_offset: shown.start,
+            queue: self.queue[shown].to_vec(),
+            queue_source: self.queue_source.clone(),
+        }
+    }
+
+    /// Tells the connected devices what changed here, or everything. Does nothing
+    /// while there are none.
+    fn tell_devices(&mut self, everything: bool) {
+        let Some(handle) = self.connect.handle.clone().filter(|h| h.peers() > 0) else {
+            self.connect.told_status = None;
+            self.connect.told = None;
+            return;
+        };
+        // A device that controls another one plays nothing itself.
+        let elsewhere = self.is_remote_controlling();
+        let current = self.now.as_ref().filter(|_| !elsewhere);
+        let status = DeviceStatus {
+            output: self.output_label(),
+            is_playing: !elsewhere && self.transport == Transport::Playing,
+            current: current.map(|track| TrackSummary {
+                title: track.title.clone(),
+                artist: track.artist.clone(),
+            }),
+        };
+        if everything || self.connect.told_status.as_ref() != Some(&status) {
+            handle.publish_status(status.clone());
+            self.connect.told_status = Some(status);
+        }
+        if handle.watchers() == 0 || elsewhere {
+            self.connect.told = None;
+            return;
+        }
+        let now = Instant::now();
+        let mut progress = self.playback_progress();
+        let from_queue = self.plays_from_queue();
+        let told = self.connect.told.as_mut().filter(|_| !everything);
+        if let Some(told) = told {
+            let shown = told.offset..told.offset + told.ids.len();
+            let same_queue = if from_queue {
+                let songs = self.queue.get(shown.clone()).unwrap_or_default();
+                songs.iter().map(|song| &song.id).eq(&told.ids)
+                    && told.of == self.queue.len()
+                    && (shown.contains(&self.queue_index) || self.queue.is_empty())
+                    && told.source == self.queue_source
+            } else {
+                progress.queue_index = 0;
+                told.ids.len() == 1 && self.now.as_ref().map(|t| &t.id) == told.ids.first()
+            };
+            if same_queue {
+                if is_news(&told.progress, now - told.at, &progress) {
+                    handle.publish_progress(progress.clone());
+                    told.progress = progress;
+                    told.at = now;
                 }
+                return;
             }
-            RemoteCommand::Pause => self.update(Message::Pause),
-            RemoteCommand::TogglePlay => self.update(Message::TogglePlay),
-            RemoteCommand::Next => self.update(Message::Next),
-            RemoteCommand::Previous => self.update(Message::Previous),
-            RemoteCommand::Seek { position_ms } => self.update(Message::Seek(position_ms as f32)),
-            RemoteCommand::SetVolume { volume } => self.update(Message::SetVolume(volume)),
+        }
+        let snapshot = self.playback_snapshot(SHOWN_TRACKS);
+        self.connect.told = Some(Told {
+            ids: snapshot.queue.iter().map(|song| song.id.clone()).collect(),
+            offset: snapshot.queue_offset,
+            of: self.queue.len(),
+            source: snapshot.queue_source.clone(),
+            progress: snapshot.progress.clone(),
+            at: now,
+        });
+        handle.publish_state(snapshot);
+    }
+
+    fn obey_command(&mut self, command: RemoteCommand) -> Task<Message> {
+        match command {
+            RemoteCommand::Pause => return self.update(Message::Pause),
+            RemoteCommand::TogglePlay => return self.update(Message::TogglePlay),
+            RemoteCommand::Next => return self.update(Message::Next),
+            RemoteCommand::Previous => return self.update(Message::Previous),
+            RemoteCommand::Seek { position_ms } => {
+                return self.update(Message::Seek(position_ms as f32));
+            }
+            RemoteCommand::SetVolume { volume } => return self.update(Message::SetVolume(volume)),
             RemoteCommand::SetShuffle { enabled } => {
                 if self.shuffle != enabled {
                     self.toggle_shuffle();
                 }
-                Task::none()
             }
             RemoteCommand::SetRepeat { mode } => {
-                self.repeat = from_repeat_mode(mode);
+                self.repeat = to_repeat(mode);
                 self.sync_preloader();
-                Task::none()
             }
             RemoteCommand::PlayTracks {
-                tracks,
+                mut tracks,
                 start,
                 queue_source,
             } => {
+                self.find_here(&mut tracks);
+                let playable = tracks.get(start).is_some_and(crate::queue::playable);
                 let task = self.play_tracks(tracks, start);
-                self.queue_source = queue_source;
-                task
+                if playable {
+                    self.queue_source = queue_source;
+                }
+                return task;
             }
-            RemoteCommand::Enqueue { tracks } => {
+            RemoteCommand::Enqueue { mut tracks } => {
+                self.find_here(&mut tracks);
                 self.enqueue(tracks);
-                Task::none()
             }
-            RemoteCommand::PlayNext { tracks } => {
-                for track in tracks.into_iter().rev() {
-                    self.enqueue_first(track);
+            RemoteCommand::PlayNext { track } => {
+                let mut tracks = vec![*track];
+                self.find_here(&mut tracks);
+                tracks
+                    .into_iter()
+                    .for_each(|track| self.enqueue_first(track));
+            }
+            RemoteCommand::JumpTo { index, id } => {
+                if self.queue.get(index).is_some_and(|track| track.id.0 == id) {
+                    return self.update(Message::PlayQueued(index));
                 }
-                Task::none()
             }
-            RemoteCommand::JumpTo { index } => self.update(Message::PlayQueued(index)),
-            RemoteCommand::RemoveQueueItem { index } => {
-                if let Some(track) = self.queue.get(index) {
-                    let id = track.id.0.clone();
-                    return self.update(Message::QueueRemove(id));
+            RemoteCommand::Remove { id } => {
+                self.remove_upcoming(&id);
+            }
+            RemoteCommand::ClearUpcoming => {
+                self.clear_upcoming();
+            }
+            RemoteCommand::Move { from, to, id } => {
+                if self.upcoming().get(from).is_some_and(|t| t.id.0 == id) {
+                    self.move_upcoming(from, to);
                 }
-                Task::none()
             }
-            RemoteCommand::MoveQueueItem { from, to } => {
-                self.update(Message::MoveQueued { from, to })
+        }
+        Task::none()
+    }
+
+    /// Looks for the files of another device among the ones here. The songs that
+    /// are not here can't be played.
+    fn find_here(&mut self, tracks: &mut [Track]) {
+        if !tracks.iter().any(|track| is_elsewhere(&track.id.0)) {
+            return;
+        }
+        let title = |track: &Track| track.title.to_lowercase();
+        let mut by_title: HashMap<String, Vec<&Track>> = HashMap::new();
+        for local in &self.library.local_tracks {
+            by_title.entry(title(local)).or_default().push(local);
+        }
+        let mut missing = false;
+        for track in tracks.iter_mut().filter(|t| is_elsewhere(&t.id.0)) {
+            let mut same = by_title.get(&title(track)).into_iter().flatten();
+            match same.find(|local| Self::same_song(local, track)) {
+                Some(found) => *track = (*found).clone(),
+                None => {
+                    track.info.unavailable = true;
+                    missing = true;
+                }
             }
-            RemoteCommand::SubscribeState => Task::none(),
+        }
+        if missing {
+            let text = tr("Some local files of the other device aren’t on this one");
+            self.notify(Icon::Info, text);
         }
     }
 
-    fn apply_incoming_transfer(&mut self, mut snapshot: PlaybackSnapshot) -> Task<Message> {
-        self.connect.active_remote = None;
-        self.connect.remote_snapshot = None;
-        self.connect.transfer_epoch = self
-            .connect
-            .transfer_epoch
-            .max(snapshot.transfer_epoch)
-            .saturating_add(1);
+    /// Goes on with the playback of another device. `None`, and nothing changes,
+    /// when no song of it can be played here.
+    fn continue_playback(&mut self, mut snapshot: PlaybackSnapshot) -> Option<Task<Message>> {
+        self.find_here(&mut snapshot.queue);
+        let progress = snapshot.progress;
+        let wanted = progress.queue_index.saturating_sub(snapshot.queue_offset);
+        let queue = snapshot.queue;
+        let index = (wanted..queue.len()).find(|&i| crate::queue::playable(&queue[i]))?;
+        let track = queue[index].clone();
 
-        // Remap or mark unavailable any local-only tracks from another machine.
-        let mut skipped_local = 0usize;
-        for track in &mut snapshot.queue {
-            if am_catalog::is_local(&track.id.0) {
-                if let Some(matched) = self
-                    .library
-                    .local_tracks
-                    .iter()
-                    .find(|local| Self::same_song(local, track))
-                {
-                    track.id = matched.id.clone();
-                } else {
-                    track.info.unavailable = true;
-                    skipped_local += 1;
-                }
-            }
+        // What was put aside here is replaced, as with any other choice.
+        if let (Some(handle), Some(remote)) = (&self.connect.handle, self.connect.remote.take()) {
+            handle.watch(&remote.device_id, false);
+            self.volume = remote.aside.volume;
         }
-        if skipped_local > 0 {
-            self.notify(
-                Icon::Info,
-                tr("Some local files from the other device aren’t on this computer"),
-            );
-        }
-
-        self.queue = snapshot.queue.clone();
-        self.unshuffled = snapshot.unshuffled.clone();
-        self.shuffle = snapshot.shuffle;
-        self.repeat = from_repeat_mode(snapshot.repeat);
-        self.queue_source = snapshot.queue_source.clone();
-        self.queue_index = snapshot.queue_index.min(self.queue.len().saturating_sub(1));
-
-        let target_pos = snapshot.interpolated_position_ms(now_unix_ms());
-        let wanted_transport = match snapshot.transport {
-            TransportState::Playing => crate::session::SessionTransport::Playing,
-            TransportState::Paused | TransportState::Idle | TransportState::Ended => {
-                crate::session::SessionTransport::Paused
-            }
+        self.station = None;
+        self.station_generation += 1;
+        self.skipped = 0;
+        self.scrubbing = None;
+        self.unshuffled = progress.shuffle.then(|| queue.clone());
+        self.queue = queue;
+        self.queue_index = index;
+        self.shuffle = progress.shuffle;
+        self.repeat = to_repeat(progress.repeat);
+        self.queue_source = snapshot.queue_source;
+        let position = if index == wanted {
+            progress.position_ms
+        } else {
+            0
         };
-
-        let Some(mut track) = self.queue.get(self.queue_index).cloned() else {
-            return Task::none();
+        let transport = if progress.transport == TransportState::Playing {
+            SessionTransport::Playing
+        } else {
+            SessionTransport::Paused
         };
-        if track.info.unavailable {
-            if let Some((idx, playable)) = self
-                .queue
-                .iter()
-                .enumerate()
-                .skip(self.queue_index)
-                .find(|(_, t)| !t.info.unavailable)
-            {
-                self.queue_index = idx;
-                track = playable.clone();
-            } else {
-                return Task::none();
-            }
-        }
-
-        self.pending_restore = Some(crate::PendingRestore {
-            track_id: track.id.0.clone(),
-            position_ms: target_pos,
-            transport: wanted_transport,
-            started: true,
-        });
-        self.position_ms = target_pos;
-        self.transport = wanted_transport.into();
-        self.play_inner(track)
+        Some(self.resume_at(track, position, transport))
     }
 }
+
+#[cfg(test)]
+mod tests;

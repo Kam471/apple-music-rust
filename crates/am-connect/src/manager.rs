@@ -1,1886 +1,1199 @@
-//! Unified Connect session manager coordinating LAN direct sockets, Relay client,
-//! Ed25519/X25519 handshakes, 6-digit PIN pairing, state sync, and playback handoff.
+//! Keeps the connections with the other devices and decides whom to trust.
 
-use std::collections::HashMap;
-use std::net::SocketAddr;
+use std::collections::{HashMap, HashSet};
+use std::future::pending;
+use std::net::{Ipv4Addr, SocketAddr};
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::Arc;
+use std::time::Duration;
 
-use futures_util::{SinkExt, StreamExt};
-use hmac::{Hmac, Mac};
-use sha2::Sha256;
+use tokio::net::TcpListener;
 use tokio::sync::mpsc;
-use tokio_tungstenite::tungstenite::Message;
+use tokio::task::JoinSet;
+use tokio::time::Instant;
 
-use crate::crypto::{EphemeralKeypair, HandshakeHello, PeerCipher};
-use crate::error::{ConnectError, Result};
-use crate::identity::{
-    compute_account_tag, compute_room_tag, default_device_name, generate_random_pin, now_unix_ms,
-    short_room_tag, DeviceIdentity, TrustedPeer, TrustedStore,
-};
-use crate::lan::{LanEvent, LanService};
+use crate::crypto::{new_pin, show_pin, type_pin, Binding, PinShown, PinTyped};
+use crate::error::Result;
+use crate::identity::{clean_name, now_unix_ms, DeviceIdentity, TrustedPeer, TrustedStore};
+use crate::lan::{is_nearby, Discovery, Found, LanEvent};
+use crate::link::{Link, LinkEvent, Opened, HELLO_TIME};
 use crate::protocol::{
-    DevicePlatform, DeviceSummary, PairingMode, PeerFrame, PlaybackSnapshot, RemoteCommand,
-    TransportState, WireMessage,
+    Cleaner, DevicePlatform, DeviceStatus, DeviceSummary, PlaybackProgress, PlaybackSnapshot,
+    Refusal, RemoteCommand, Wire,
 };
-use crate::relay_client::{spawn_relay_client, RelayEvent, RelayOutbound, RelayStatus};
 
-#[derive(Debug, Clone)]
+const KEY_FILE: &str = "connect-key.dat";
+const PEERS_FILE: &str = "connect-peers.dat";
+
+/// How long the pairing stays open while nobody asks.
+const PAIRING_TIME: Duration = Duration::from_secs(120);
+/// How long a code can be typed.
+const CODE_TIME: Duration = Duration::from_secs(120);
+/// Wrong codes before the pairing closes by itself.
+const MOST_WRONG_CODES: u32 = 5;
+const MOST_INBOUND: usize = 16;
+const MOST_FOUND: usize = 64;
+const FIRST_RETRY: Duration = Duration::from_secs(2);
+const LAST_RETRY: Duration = Duration::from_secs(60);
+
 pub struct ConnectConfig {
     pub data_dir: PathBuf,
-    pub enabled: bool,
     pub device_name: String,
-    pub lan_discovery: bool,
-    pub listen_port: u16,
-    pub relay_url: Option<String>,
-    pub account_secret: Option<String>,
+    /// 0 for any free one.
+    pub port: u16,
+    /// Look for the other devices of the network, and be found.
+    pub discovery: bool,
 }
 
-impl ConnectConfig {
-    pub fn for_dir(data_dir: PathBuf) -> Self {
-        Self {
-            data_dir,
-            enabled: true,
-            device_name: default_device_name(),
-            lan_discovery: true,
-            listen_port: 0,
-            relay_url: None,
-            account_secret: None,
-        }
-    }
+/// Why a device could not be reached or paired.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Failure {
+    Unreachable,
+    /// The pairing is not open on the other device.
+    Closed,
+    Busy,
+    /// Another code is about to be shown.
+    WrongCode,
+    Cancelled,
+    /// The other device could not prove that it showed the code.
+    NotGenuine,
 }
 
 #[derive(Debug, Clone)]
 pub enum ConnectEvent {
-    DevicesUpdated(Vec<DeviceSummary>),
-    RelayStatus(RelayStatus),
-    /// Shown on the target device when a new peer requests pairing: user reads this PIN.
-    PairingPinDisplay {
-        device_id: String,
+    Devices(Vec<DeviceSummary>),
+    Trusted(Vec<TrustedPeer>),
+    /// The list of trusted devices could not be saved.
+    NotSaved(String),
+
+    /// This device accepts another one, that has not asked yet.
+    PairingOpen,
+    /// The code to type on the other device.
+    PairingCode {
         name: String,
-        platform: DevicePlatform,
         pin: String,
     },
-    /// Shown on the initiating controller: user enters the 6-digit PIN from the target.
-    PairingPinPrompt {
-        device_id: String,
-        name: String,
-        platform: DevicePlatform,
-    },
-    PairingCompleted {
+    PairingClosed,
+    /// The other device shows a code to type here.
+    PairingAsks {
         device_id: String,
         name: String,
     },
-    PairingFailed {
+    Paired {
         device_id: String,
-        reason: String,
+        name: String,
     },
-    RemoteSnapshot {
-        from_device_id: String,
+    Failed {
+        device_id: String,
+        name: String,
+        failure: Failure,
+    },
+
+    /// A device joined, or started to follow this one: send it the state again.
+    StateWanted,
+    State {
+        from: String,
         snapshot: Box<PlaybackSnapshot>,
     },
-    IncomingCommand {
-        from_device_id: String,
-        request_id: u64,
-        command: RemoteCommand,
+    Progress {
+        from: String,
+        progress: PlaybackProgress,
     },
-    IncomingTransfer {
-        from_device_id: String,
+    Command(RemoteCommand),
+    /// Another device hands its playback to this one.
+    Transfer {
+        from: String,
         snapshot: Box<PlaybackSnapshot>,
     },
-    TransferConfirmed {
-        to_device_id: String,
-        transfer_epoch: u64,
+    TransferAnswer {
+        from: String,
         ok: bool,
-        error: Option<String>,
     },
-    IncomingHandoffRequest {
-        from_device_id: String,
+    /// Another device wants the playback of this one.
+    TakeRequest {
+        from: String,
     },
-    HandoffSnapshot {
-        from_device_id: String,
+    Handoff {
+        from: String,
         snapshot: Box<PlaybackSnapshot>,
     },
-    HostYieldPlayback {
-        transfer_epoch: u64,
-    },
+    /// The other device plays now.
+    HandoffDone,
 }
 
-enum ControlMsg {
-    UpdateAccount(Option<String>),
-    UpdateConfig {
-        enabled: bool,
-        device_name: String,
-        lan_discovery: bool,
-        relay_url: Option<String>,
-    },
-    UpdateLocalState {
-        summary: Box<DeviceSummary>,
-        snapshot: Option<Box<PlaybackSnapshot>>,
-    },
-    ConnectPeer {
-        device_id: String,
-    },
-    ConnectDirectAddr {
-        addr: SocketAddr,
-    },
-    SubmitPin {
-        device_id: String,
-        pin: String,
-    },
-    CancelPairing {
-        device_id: String,
-    },
-    UnpairPeer {
-        device_id: String,
-    },
-    SendCommand {
-        to_device_id: String,
-        request_id: u64,
-        command: RemoteCommand,
-    },
-    SendTransfer {
-        to_device_id: String,
-        snapshot: Box<PlaybackSnapshot>,
-    },
-    SendTransferAck {
-        to_device_id: String,
-        transfer_epoch: u64,
-        ok: bool,
-        error: Option<String>,
-    },
-    RequestHandoff {
-        from_device_id: String,
-    },
-    SendHandoffSnapshot {
-        to_device_id: String,
-        snapshot: Box<PlaybackSnapshot>,
-    },
-    SendHandoffComplete {
-        to_device_id: String,
-        transfer_epoch: u64,
-    },
+enum Order {
+    Rename(String),
+    Reach(String),
+    TypePin(String),
+    StopAsking,
+    OpenPairing,
+    ClosePairing,
+    Unpair(String),
+    Send(String, Wire),
+    Status(DeviceStatus),
+    State(PlaybackSnapshot),
+    Progress(PlaybackProgress),
+    Found(Found),
     Shutdown,
 }
 
+#[derive(Default)]
+struct Counts {
+    peers: AtomicUsize,
+    watchers: AtomicUsize,
+}
+
+/// What the app holds. When the last one goes, everything closes.
 #[derive(Clone)]
 pub struct ConnectHandle {
-    device_id: String,
-    tx: mpsc::UnboundedSender<ControlMsg>,
-    trusted_path: PathBuf,
+    device_id: Arc<str>,
+    port: u16,
+    orders: mpsc::UnboundedSender<Order>,
+    counts: Arc<Counts>,
 }
 
 impl std::fmt::Debug for ConnectHandle {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("ConnectHandle")
-            .field("device_id", &self.device_id)
-            .finish_non_exhaustive()
+        f.debug_struct("ConnectHandle").finish_non_exhaustive()
     }
 }
 
 impl ConnectHandle {
+    fn order(&self, order: Order) {
+        let _ = self.orders.send(order);
+    }
+
     pub fn device_id(&self) -> &str {
         &self.device_id
     }
 
-    pub fn update_account(&self, account_secret: Option<String>) {
-        let _ = self.tx.send(ControlMsg::UpdateAccount(account_secret));
+    pub fn port(&self) -> u16 {
+        self.port
     }
 
-    pub fn update_config(
-        &self,
-        enabled: bool,
-        device_name: String,
-        lan_discovery: bool,
-        relay_url: Option<String>,
-    ) {
-        let _ = self.tx.send(ControlMsg::UpdateConfig {
-            enabled,
-            device_name,
-            lan_discovery,
-            relay_url,
-        });
+    /// Paired devices connected now.
+    pub fn peers(&self) -> usize {
+        self.counts.peers.load(Ordering::Relaxed)
     }
 
-    pub fn update_local_state(&self, summary: DeviceSummary, snapshot: Option<PlaybackSnapshot>) {
-        let _ = self.tx.send(ControlMsg::UpdateLocalState {
-            summary: Box::new(summary),
-            snapshot: snapshot.map(Box::new),
-        });
+    /// Devices that follow the playback of this one.
+    pub fn watchers(&self) -> usize {
+        self.counts.watchers.load(Ordering::Relaxed)
     }
 
-    pub fn connect_peer(&self, device_id: impl Into<String>) {
-        let _ = self.tx.send(ControlMsg::ConnectPeer {
+    pub fn rename(&self, name: &str) {
+        self.order(Order::Rename(name.into()));
+    }
+
+    /// Connects to a device, pairing with it first if needed.
+    pub fn reach(&self, device_id: &str) {
+        self.order(Order::Reach(device_id.into()));
+    }
+
+    /// Answers `PairingAsks`.
+    pub fn type_pin(&self, pin: &str) {
+        self.order(Order::TypePin(pin.into()));
+    }
+
+    /// Gives up on the device being reached or paired from here.
+    pub fn stop_asking(&self) {
+        self.order(Order::StopAsking);
+    }
+
+    /// Lets another device pair with this one, for a short time.
+    pub fn open_pairing(&self) {
+        self.order(Order::OpenPairing);
+    }
+
+    pub fn close_pairing(&self) {
+        self.order(Order::ClosePairing);
+    }
+
+    pub fn unpair(&self, device_id: &str) {
+        self.order(Order::Unpair(device_id.into()));
+    }
+
+    /// Starts or stops following the playback of a device.
+    pub fn watch(&self, device_id: &str, on: bool) {
+        self.order(Order::Send(device_id.into(), Wire::Watch { on }));
+    }
+
+    pub fn command(&self, device_id: &str, command: RemoteCommand) {
+        self.order(Order::Send(device_id.into(), Wire::Command(command)));
+    }
+
+    pub fn transfer(&self, device_id: &str, snapshot: PlaybackSnapshot) {
+        let message = Wire::Transfer(Box::new(snapshot));
+        self.order(Order::Send(device_id.into(), message));
+    }
+
+    pub fn answer_transfer(&self, device_id: &str, ok: bool) {
+        self.order(Order::Send(device_id.into(), Wire::TransferAnswer { ok }));
+    }
+
+    pub fn take(&self, device_id: &str) {
+        self.order(Order::Send(device_id.into(), Wire::Take));
+    }
+
+    pub fn hand_over(&self, device_id: &str, snapshot: PlaybackSnapshot) {
+        let message = Wire::Handoff(Box::new(snapshot));
+        self.order(Order::Send(device_id.into(), message));
+    }
+
+    pub fn handoff_done(&self, device_id: &str) {
+        self.order(Order::Send(device_id.into(), Wire::HandoffDone));
+    }
+
+    pub fn publish_status(&self, status: DeviceStatus) {
+        self.order(Order::Status(status));
+    }
+
+    pub fn publish_state(&self, snapshot: PlaybackSnapshot) {
+        self.order(Order::State(snapshot));
+    }
+
+    pub fn publish_progress(&self, progress: PlaybackProgress) {
+        self.order(Order::Progress(progress));
+    }
+
+    /// For the tests, that don't look for devices on the network: there is one at
+    /// `port` of this computer.
+    #[doc(hidden)]
+    pub fn found(&self, device_id: &str, port: u16) {
+        self.order(Order::Found(Found {
             device_id: device_id.into(),
-        });
-    }
-
-    pub fn connect_direct(&self, addr: SocketAddr) {
-        let _ = self.tx.send(ControlMsg::ConnectDirectAddr { addr });
-    }
-
-    pub fn submit_pin(&self, device_id: impl Into<String>, pin: impl Into<String>) {
-        let _ = self.tx.send(ControlMsg::SubmitPin {
-            device_id: device_id.into(),
-            pin: pin.into(),
-        });
-    }
-
-    pub fn cancel_pairing(&self, device_id: impl Into<String>) {
-        let _ = self.tx.send(ControlMsg::CancelPairing {
-            device_id: device_id.into(),
-        });
-    }
-
-    pub fn unpair_peer(&self, device_id: impl Into<String>) {
-        let _ = self.tx.send(ControlMsg::UnpairPeer {
-            device_id: device_id.into(),
-        });
-    }
-
-    pub fn send_command(
-        &self,
-        to_device_id: impl Into<String>,
-        request_id: u64,
-        command: RemoteCommand,
-    ) {
-        let _ = self.tx.send(ControlMsg::SendCommand {
-            to_device_id: to_device_id.into(),
-            request_id,
-            command,
-        });
-    }
-
-    pub fn send_transfer(&self, to_device_id: impl Into<String>, snapshot: PlaybackSnapshot) {
-        let _ = self.tx.send(ControlMsg::SendTransfer {
-            to_device_id: to_device_id.into(),
-            snapshot: Box::new(snapshot),
-        });
-    }
-
-    pub fn send_transfer_ack(
-        &self,
-        to_device_id: impl Into<String>,
-        transfer_epoch: u64,
-        ok: bool,
-        error: Option<String>,
-    ) {
-        let _ = self.tx.send(ControlMsg::SendTransferAck {
-            to_device_id: to_device_id.into(),
-            transfer_epoch,
-            ok,
-            error,
-        });
-    }
-
-    pub fn request_handoff(&self, from_device_id: impl Into<String>) {
-        let _ = self.tx.send(ControlMsg::RequestHandoff {
-            from_device_id: from_device_id.into(),
-        });
-    }
-
-    pub fn send_handoff_snapshot(
-        &self,
-        to_device_id: impl Into<String>,
-        snapshot: PlaybackSnapshot,
-    ) {
-        let _ = self.tx.send(ControlMsg::SendHandoffSnapshot {
-            to_device_id: to_device_id.into(),
-            snapshot: Box::new(snapshot),
-        });
-    }
-
-    pub fn send_handoff_complete(&self, to_device_id: impl Into<String>, transfer_epoch: u64) {
-        let _ = self.tx.send(ControlMsg::SendHandoffComplete {
-            to_device_id: to_device_id.into(),
-            transfer_epoch,
-        });
-    }
-
-    pub fn trusted_peers(&self) -> Vec<TrustedPeer> {
-        TrustedStore::load(self.trusted_path.clone()).list()
+            name: "Found".into(),
+            platform: DevicePlatform::Linux,
+            addrs: vec![SocketAddr::from((Ipv4Addr::LOCALHOST, port))],
+        }));
     }
 
     pub fn shutdown(&self) {
-        let _ = self.tx.send(ControlMsg::Shutdown);
+        self.order(Order::Shutdown);
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum LinkKind {
-    Lan(u64),
-    Relay,
-}
-
-enum InternalEvent {
-    Lan(LanEvent),
-    Relay(RelayEvent),
-    LanSocketFrame {
-        conn_id: u64,
-        frame: PeerFrame,
-    },
-    LanSocketClosed {
-        conn_id: u64,
-    },
-    LanDialed {
-        device_id: Option<String>,
-        conn_id: u64,
-        tx: mpsc::UnboundedSender<PeerFrame>,
-    },
-    LanDialFailed {
-        device_id: Option<String>,
-        reason: String,
-    },
-}
-
-struct PeerRecord {
-    summary: DeviceSummary,
-    lan_addr: Option<SocketAddr>,
-    public_key: Option<[u8; 32]>,
-}
-
-enum SessionPhase {
-    OutboundWaitingHello {
-        eph: EphemeralKeypair,
-        queued: Vec<WireMessage>,
-    },
-    OutboundWaitingPin {
-        remote_name: String,
-        remote_platform: DevicePlatform,
-        remote_pubkey: [u8; 32],
-        shared_secret: [u8; 32],
-        init_nonce: [u8; 16],
-        resp_nonce: [u8; 16],
-        queued: Vec<WireMessage>,
-    },
-    OutboundWaitingAccept {
-        remote_name: String,
-        remote_platform: DevicePlatform,
-        remote_pubkey: [u8; 32],
-        shared_secret: [u8; 32],
-        init_nonce: [u8; 16],
-        resp_nonce: [u8; 16],
-        queued: Vec<WireMessage>,
-    },
-    InboundWaitingPin {
-        remote_name: String,
-        remote_platform: DevicePlatform,
-        remote_pubkey: [u8; 32],
-        shared_secret: [u8; 32],
-        init_nonce: [u8; 16],
-        resp_nonce: [u8; 16],
-        expected_pin: String,
-        attempts: u8,
-    },
-    Active {
-        cipher: PeerCipher,
-    },
-}
-
-struct PeerSession {
-    link: LinkKind,
-    phase: SessionPhase,
-}
+type Waker = Arc<dyn Fn() + Send + Sync>;
 
 pub struct ConnectManager;
 
 impl ConnectManager {
-    /// Spawns the Connect background tasks on the current Tokio runtime and returns
-    /// `(handle, events_rx, local_port)`.
+    /// Opens the port and starts looking for the other devices. `waker` is called
+    /// after each event.
     pub async fn spawn(
         config: ConnectConfig,
-        wake: Option<Arc<dyn Fn() + Send + Sync>>,
-    ) -> Result<(ConnectHandle, mpsc::UnboundedReceiver<ConnectEvent>, u16)> {
-        std::fs::create_dir_all(&config.data_dir)?;
-        let identity =
-            DeviceIdentity::load_or_create(&config.data_dir.join("connect_identity.dat"))?;
-        let trusted_path = config.data_dir.join("connect_peers.dat");
-        let trusted = TrustedStore::load(trusted_path.clone());
+        waker: Option<Waker>,
+    ) -> Result<(ConnectHandle, mpsc::Receiver<ConnectEvent>)> {
+        let dir = config.data_dir;
+        let (identity, trusted) = tokio::task::spawn_blocking(move || {
+            let identity = DeviceIdentity::load_or_create(&dir.join(KEY_FILE))?;
+            let trusted = TrustedStore::load(dir.join(PEERS_FILE))?;
+            Result::Ok((identity, trusted))
+        })
+        .await
+        .map_err(std::io::Error::other)??;
+        let listener = TcpListener::bind((Ipv4Addr::UNSPECIFIED, config.port)).await?;
+        let port = listener.local_addr()?.port();
+        let name = clean_name(&config.device_name);
+        let device_id = identity.device_id();
 
-        let (ctrl_tx, ctrl_rx) = mpsc::unbounded_channel();
-        let (ev_tx, ev_rx) = mpsc::unbounded_channel();
-        let (int_tx, int_rx) = mpsc::unbounded_channel();
-
-        let account_tag = config
-            .account_secret
-            .as_deref()
-            .filter(|s| !s.is_empty())
-            .map(compute_account_tag);
-        let room_tag = account_tag
-            .as_ref()
-            .map(compute_room_tag)
-            .unwrap_or_else(|| "unauthenticated".to_string());
-
-        let (lan_tx, mut lan_rx) = mpsc::unbounded_channel();
-        let lan_service = if config.enabled && config.lan_discovery {
-            Some(
-                LanService::start(
-                    config.listen_port,
-                    identity.device_id.clone(),
-                    config.device_name.clone(),
-                    DevicePlatform::current(),
-                    short_room_tag(&room_tag).to_string(),
-                    lan_tx,
-                )
-                .await?,
-            )
-        } else {
-            None
-        };
-        let local_port = lan_service.as_ref().map_or(0, |s| s.local_port);
-
-        let forward_lan = int_tx.clone();
-        tokio::spawn(async move {
-            while let Some(ev) = lan_rx.recv().await {
-                if forward_lan.send(InternalEvent::Lan(ev)).is_err() {
-                    break;
-                }
-            }
-        });
-
-        let (relay_ev_tx, mut relay_ev_rx) = mpsc::unbounded_channel();
-        let relay_out = spawn_relay_client(
-            if config.enabled {
-                config.relay_url.clone()
-            } else {
-                None
-            },
-            room_tag.clone(),
-            identity.device_id.clone(),
-            config.device_name.clone(),
-            DevicePlatform::current(),
-            identity.public_key,
-            relay_ev_tx,
-        );
-
-        let forward_relay = int_tx.clone();
-        tokio::spawn(async move {
-            while let Some(ev) = relay_ev_rx.recv().await {
-                if forward_relay.send(InternalEvent::Relay(ev)).is_err() {
-                    break;
-                }
-            }
-        });
-
+        let (orders, orders_rx) = mpsc::unbounded_channel();
+        let (events, events_rx) = mpsc::channel(256);
+        let (link_tx, link_rx) = mpsc::channel(64);
+        let (lan_tx, lan_rx) = mpsc::channel(64);
+        let discovery = config
+            .discovery
+            .then(|| Discovery::start(&device_id, &name, port, lan_tx.clone()))
+            .and_then(|started| {
+                started
+                    .inspect_err(|error| tracing::warn!(%error, "mDNS is not available"))
+                    .ok()
+            });
+        let counts = Arc::new(Counts::default());
         let handle = ConnectHandle {
-            device_id: identity.device_id.clone(),
-            tx: ctrl_tx,
-            trusted_path,
+            device_id: device_id.as_str().into(),
+            port,
+            orders,
+            counts: counts.clone(),
         };
-
         let actor = Actor {
-            config,
-            identity,
+            identity: Arc::new(identity),
+            device_id,
+            name,
             trusted,
-            account_tag,
-            room_tag,
-            local_summary: DeviceSummary {
-                device_id: String::new(),
-                name: String::new(),
-                platform: DevicePlatform::current(),
-                output_summary: "Shared".into(),
-                is_playing: false,
-                current_track: None,
-                volume: 1.0,
-                bit_perfect: false,
-                via_lan: true,
-                via_relay: false,
-                paired: true,
-                same_account: true,
-            },
-            local_snapshot: None,
-            lan_service,
-            relay_out,
-            next_conn_id: 1,
-            lan_writers: HashMap::new(),
-            lan_peer_by_conn: HashMap::new(),
-            peers: HashMap::new(),
-            sessions_by_peer: HashMap::new(),
-            ev_tx,
-            int_tx,
-            wake,
+            discovery,
+            events,
+            waker,
+            counts,
+            link_tx,
+            tasks: JoinSet::new(),
+            links: HashMap::new(),
+            next_link: 0,
+            found: HashMap::new(),
+            retries: HashMap::new(),
+            forgotten: HashSet::new(),
+            statuses: HashMap::new(),
+            watchers: HashSet::new(),
+            asking: None,
+            open: None,
+            shown: Vec::new(),
         };
-
-        tokio::spawn(actor.run(ctrl_rx, int_rx));
-        Ok((handle, ev_rx, local_port))
+        // `lan_tx` stays alive with the loop, also when there is no discovery.
+        tokio::spawn(actor.run(listener, orders_rx, link_rx, (lan_tx, lan_rx)));
+        Ok((handle, events_rx))
     }
+}
+
+/// A connection, from when it starts.
+struct Peer {
+    out: mpsc::Sender<Wire>,
+    called: Option<String>,
+    paired: Arc<AtomicBool>,
+    /// After the hello.
+    known: Option<Known>,
+    /// Whether the other device trusts this one, once it said so. It could only
+    /// say it with the key of its hello.
+    trusts_us: Option<bool>,
+    /// When to give up on a device that is not paired.
+    deadline: Option<Instant>,
+    /// Closing: nothing it says counts any more.
+    dropped: bool,
+}
+
+struct Known {
+    device_id: String,
+    name: String,
+    platform: DevicePlatform,
+    public_key: [u8; 32],
+    binding: Binding,
+}
+
+impl Peer {
+    fn device(&self) -> Option<&str> {
+        self.known.as_ref().map(|known| known.device_id.as_str())
+    }
+}
+
+/// The device this one wants to reach.
+struct Asking {
+    device_id: String,
+    stage: Stage,
+}
+
+enum Stage {
+    Reaching,
+    Requested,
+    /// The other device shows a code: its message, until the code is typed.
+    Typing(Vec<u8>),
+    Proved(PinTyped),
+}
+
+/// The pairing is open on this device.
+struct Open {
+    until: Instant,
+    wrong: u32,
+    /// The connection the code on the screen is for. A code is used once.
+    showing: Option<(u64, PinShown)>,
 }
 
 struct Actor {
-    config: ConnectConfig,
-    identity: DeviceIdentity,
+    identity: Arc<DeviceIdentity>,
+    device_id: String,
+    name: String,
     trusted: TrustedStore,
-    account_tag: Option<[u8; 32]>,
-    room_tag: String,
-    local_summary: DeviceSummary,
-    local_snapshot: Option<PlaybackSnapshot>,
-    lan_service: Option<LanService>,
-    relay_out: mpsc::UnboundedSender<RelayOutbound>,
-    next_conn_id: u64,
-    lan_writers: HashMap<u64, mpsc::UnboundedSender<PeerFrame>>,
-    lan_peer_by_conn: HashMap<u64, String>,
-    peers: HashMap<String, PeerRecord>,
-    sessions_by_peer: HashMap<String, PeerSession>,
-    ev_tx: mpsc::UnboundedSender<ConnectEvent>,
-    int_tx: mpsc::UnboundedSender<InternalEvent>,
-    wake: Option<Arc<dyn Fn() + Send + Sync>>,
+    discovery: Option<Discovery>,
+    events: mpsc::Sender<ConnectEvent>,
+    waker: Option<Waker>,
+    counts: Arc<Counts>,
+    link_tx: mpsc::Sender<(u64, LinkEvent)>,
+    tasks: JoinSet<()>,
+    links: HashMap<u64, Peer>,
+    next_link: u64,
+    found: HashMap<String, Found>,
+    retries: HashMap<String, (Instant, Duration)>,
+    /// Trusted here, but they removed this device.
+    forgotten: HashSet<String>,
+    statuses: HashMap<String, DeviceStatus>,
+    watchers: HashSet<String>,
+    asking: Option<Asking>,
+    open: Option<Open>,
+    shown: Vec<DeviceSummary>,
 }
 
 impl Actor {
-    fn emit(&self, ev: ConnectEvent) {
-        let _ = self.ev_tx.send(ev);
-        if let Some(wake) = &self.wake {
-            wake();
-        }
-    }
-
-    fn emit_devices(&self) {
-        let mut list: Vec<DeviceSummary> = self
-            .peers
-            .values()
-            .map(|p| {
-                let mut s = p.summary.clone();
-                s.paired = p
-                    .public_key
-                    .is_some_and(|pk| self.trusted.is_trusted(&s.device_id, &pk))
-                    || self.trusted.get(&s.device_id).is_some();
-                s
-            })
-            .collect();
-        list.sort_by(|a, b| a.name.cmp(&b.name).then(a.device_id.cmp(&b.device_id)));
-        self.emit(ConnectEvent::DevicesUpdated(list));
-    }
-
     async fn run(
         mut self,
-        mut ctrl_rx: mpsc::UnboundedReceiver<ControlMsg>,
-        mut int_rx: mpsc::UnboundedReceiver<InternalEvent>,
+        listener: TcpListener,
+        mut orders: mpsc::UnboundedReceiver<Order>,
+        mut link_rx: mpsc::Receiver<(u64, LinkEvent)>,
+        (_lan_tx, mut lan_rx): (mpsc::Sender<LanEvent>, mpsc::Receiver<LanEvent>),
     ) {
-        self.local_summary.device_id = self.identity.device_id.clone();
-        self.local_summary.name = self.config.device_name.clone();
-
+        self.tell_trusted().await;
         loop {
+            let wake = self.next_time();
             tokio::select! {
-                ctrl = ctrl_rx.recv() => {
-                    let Some(msg) = ctrl else { break };
-                    if !self.handle_control(msg) {
-                        break;
+                order = orders.recv() => match order {
+                    None | Some(Order::Shutdown) => break,
+                    Some(order) => self.obey(order).await,
+                },
+                Some((id, event)) = link_rx.recv() => self.link_event(id, event).await,
+                Some(event) = lan_rx.recv() => self.lan_event(event),
+                accepted = listener.accept() => match accepted {
+                    Ok((tcp, from)) => {
+                        let inbound = self.links.values().filter(|l| l.called.is_none());
+                        if is_nearby(from.ip()) && inbound.count() < MOST_INBOUND {
+                            let link = self.new_link(None);
+                            self.tasks.spawn(link.answer(tcp));
+                        }
                     }
-                }
-                ev = int_rx.recv() => {
-                    let Some(ev) = ev else { break };
-                    self.handle_internal(ev);
-                }
+                    Err(error) => {
+                        tracing::debug!(%error, "accepting a connection failed");
+                        tokio::time::sleep(Duration::from_millis(200)).await;
+                    }
+                },
+                Some(_) = self.tasks.join_next(), if !self.tasks.is_empty() => {}
+                () = async {
+                    match wake {
+                        Some(at) => tokio::time::sleep_until(at).await,
+                        None => pending().await,
+                    }
+                } => {}
+            }
+            self.on_time().await;
+            self.call_trusted();
+            self.refresh().await;
+            if self.events.is_closed() {
+                break;
             }
         }
-        if let Some(mut lan) = self.lan_service.take() {
-            lan.shutdown();
+        // The port, the announcement and every connection go with `self`.
+        self.counts.peers.store(0, Ordering::Relaxed);
+        self.counts.watchers.store(0, Ordering::Relaxed);
+    }
+
+    async fn emit(&self, event: ConnectEvent) {
+        if self.events.send(event).await.is_ok() {
+            if let Some(waker) = &self.waker {
+                waker();
+            }
         }
     }
 
-    fn handle_control(&mut self, msg: ControlMsg) -> bool {
-        match msg {
-            ControlMsg::Shutdown => return false,
-            ControlMsg::UpdateAccount(secret) => {
-                self.account_tag = secret
-                    .as_deref()
-                    .filter(|s| !s.is_empty())
-                    .map(compute_account_tag);
-                self.room_tag = self
-                    .account_tag
-                    .as_ref()
-                    .map(compute_room_tag)
-                    .unwrap_or_else(|| "unauthenticated".to_string());
-                self.sync_transports();
-            }
-            ControlMsg::UpdateConfig {
-                enabled,
-                device_name,
-                lan_discovery,
-                relay_url,
-            } => {
-                self.config.enabled = enabled;
-                self.config.device_name = device_name.clone();
-                self.config.lan_discovery = lan_discovery;
-                self.config.relay_url = relay_url;
-                self.local_summary.name = device_name;
-                self.sync_transports();
-                self.broadcast_summary();
-            }
-            ControlMsg::UpdateLocalState { summary, snapshot } => {
-                let mut summary = *summary;
-                summary.device_id = self.identity.device_id.clone();
-                summary.name = self.config.device_name.clone();
-                summary.platform = DevicePlatform::current();
-                let changed = self.local_summary != summary;
-                self.local_summary = summary;
-                self.local_snapshot = snapshot.map(|s| *s);
-                if changed {
-                    self.broadcast_summary();
-                }
-                if let Some(snap) = self.local_snapshot.clone() {
-                    self.broadcast_wire(WireMessage::Snapshot {
-                        snapshot: Box::new(snap),
-                    });
-                }
-            }
-            ControlMsg::ConnectPeer { device_id } => {
-                self.ensure_session(&device_id, Vec::new());
-            }
-            ControlMsg::ConnectDirectAddr { addr } => {
-                self.dial_lan(None, addr);
-            }
-            ControlMsg::SubmitPin { device_id, pin } => {
-                self.handle_submit_pin(&device_id, &pin);
-            }
-            ControlMsg::CancelPairing { device_id } => {
-                self.sessions_by_peer.remove(&device_id);
-            }
-            ControlMsg::UnpairPeer { device_id } => {
-                let _ = self.trusted.remove(&device_id);
-                self.sessions_by_peer.remove(&device_id);
-                self.emit_devices();
-            }
-            ControlMsg::SendCommand {
-                to_device_id,
-                request_id,
-                command,
-            } => {
-                self.send_wire(
-                    &to_device_id,
-                    WireMessage::Command {
-                        request_id,
-                        command,
-                    },
-                );
-            }
-            ControlMsg::SendTransfer {
-                to_device_id,
-                snapshot,
-            } => {
-                self.send_wire(&to_device_id, WireMessage::TransferHere { snapshot });
-            }
-            ControlMsg::SendTransferAck {
-                to_device_id,
-                transfer_epoch,
-                ok,
-                error,
-            } => {
-                self.send_wire(
-                    &to_device_id,
-                    WireMessage::TransferAck {
-                        transfer_epoch,
-                        ok,
-                        error,
-                    },
-                );
-            }
-            ControlMsg::RequestHandoff { from_device_id } => {
-                self.send_wire(&from_device_id, WireMessage::RequestHandoff);
-            }
-            ControlMsg::SendHandoffSnapshot {
-                to_device_id,
-                snapshot,
-            } => {
-                self.send_wire(&to_device_id, WireMessage::HandoffResponse { snapshot });
-            }
-            ControlMsg::SendHandoffComplete {
-                to_device_id,
-                transfer_epoch,
-            } => {
-                self.send_wire(
-                    &to_device_id,
-                    WireMessage::HandoffComplete { transfer_epoch },
-                );
-            }
+    async fn tell_trusted(&self) {
+        let list = self.trusted.list().to_vec();
+        self.emit(ConnectEvent::Trusted(list)).await;
+    }
+
+    fn new_link(&mut self, called: Option<String>) -> Link {
+        let id = self.next_link;
+        self.next_link += 1;
+        let (out, outgoing) = mpsc::channel(64);
+        let paired = Arc::new(AtomicBool::new(false));
+        let peer = Peer {
+            out,
+            called: called.clone(),
+            paired: paired.clone(),
+            known: None,
+            trusts_us: None,
+            deadline: None,
+            dropped: false,
+        };
+        self.links.insert(id, peer);
+        Link {
+            id,
+            identity: self.identity.clone(),
+            name: self.name.clone(),
+            called,
+            paired,
+            outgoing,
+            events: self.link_tx.clone(),
         }
+    }
+
+    /// Calls a device that was found. False if it wasn't.
+    fn call(&mut self, device_id: &str) -> bool {
+        let Some(found) = self.found.get(device_id) else {
+            return false;
+        };
+        let addrs = found.addrs.clone();
+        let link = self.new_link(Some(device_id.to_string()));
+        self.tasks.spawn(link.call(addrs));
         true
     }
 
-    fn sync_transports(&mut self) {
-        if let Some(lan) = &mut self.lan_service {
-            lan.update_registration(
-                &self.identity.device_id,
-                &self.config.device_name,
-                DevicePlatform::current(),
-                short_room_tag(&self.room_tag),
-            );
+    fn trusts(&self, known: &Known) -> bool {
+        self.trusted
+            .get(&known.device_id)
+            .is_some_and(|peer| peer.public_key == known.public_key)
+    }
+
+    /// Whether commands can go through this connection: each device trusts the
+    /// other one, and the other one proved who it is.
+    fn active(&self, peer: &Peer) -> bool {
+        peer.trusts_us == Some(true) && peer.known.as_ref().is_some_and(|k| self.trusts(k))
+    }
+
+    /// The last active connection with a device.
+    fn active_link(&self, device_id: &str) -> Option<u64> {
+        self.links
+            .iter()
+            .filter(|(_, peer)| peer.device() == Some(device_id) && self.active(peer))
+            .map(|(id, _)| *id)
+            .max()
+    }
+
+    /// Any connection with a device, also one that is starting.
+    fn any_link(&self, device_id: &str) -> Option<u64> {
+        self.links
+            .iter()
+            .filter(|(_, p)| p.device().or(p.called.as_deref()) == Some(device_id))
+            .map(|(id, _)| *id)
+            .max()
+    }
+
+    fn name_of(&self, device_id: &str) -> String {
+        self.links
+            .values()
+            .filter_map(|peer| peer.known.as_ref())
+            .find(|known| known.device_id == device_id)
+            .map(|known| known.name.clone())
+            .or_else(|| self.found.get(device_id).map(|found| found.name.clone()))
+            .or_else(|| self.trusted.get(device_id).map(|peer| peer.name.clone()))
+            .unwrap_or_default()
+    }
+
+    /// Sends on a connection. One that can't keep up is closed.
+    fn send(&mut self, link: u64, message: Wire) {
+        if let Some(peer) = self.links.get(&link) {
+            if peer.out.try_send(message).is_err() {
+                self.drop_link(link);
+            }
         }
-        let url = if self.config.enabled {
-            self.config.relay_url.clone()
-        } else {
-            None
+    }
+
+    /// Lets what is waiting go out, then closes. `Closed` still arrives.
+    fn drop_link(&mut self, link: u64) {
+        if let Some(peer) = self.links.get_mut(&link) {
+            peer.out = mpsc::channel(1).0;
+            peer.dropped = true;
+            peer.trusts_us = None;
+            peer.deadline = None;
+        }
+    }
+
+    async fn obey(&mut self, order: Order) {
+        match order {
+            Order::Rename(name) => {
+                self.name = clean_name(&name);
+                if let Some(discovery) = &mut self.discovery {
+                    discovery.announce(&self.name);
+                }
+            }
+            Order::Reach(device_id) => self.reach(device_id).await,
+            Order::TypePin(pin) => self.type_pin(&pin),
+            Order::StopAsking => self.stop_asking(),
+            Order::OpenPairing => {
+                self.close_pairing();
+                self.open = Some(Open {
+                    until: Instant::now() + PAIRING_TIME,
+                    wrong: 0,
+                    showing: None,
+                });
+                self.emit(ConnectEvent::PairingOpen).await;
+            }
+            Order::ClosePairing => self.close_pairing(),
+            Order::Unpair(device_id) => {
+                let saved = self.trusted.remove(&device_id);
+                self.forgotten.remove(&device_id);
+                self.statuses.remove(&device_id);
+                self.retries.remove(&device_id);
+                let links: Vec<u64> = self
+                    .links
+                    .iter()
+                    .filter(|(_, peer)| peer.device() == Some(&device_id))
+                    .map(|(id, _)| *id)
+                    .collect();
+                for link in links {
+                    self.send(link, Wire::Unknown);
+                    self.drop_link(link);
+                }
+                if let Err(error) = saved {
+                    self.emit(ConnectEvent::NotSaved(error.to_string())).await;
+                }
+                self.tell_trusted().await;
+            }
+            Order::Send(device_id, message) => {
+                if let Some(link) = self.active_link(&device_id) {
+                    self.send(link, message);
+                }
+            }
+            Order::Status(status) => {
+                for device in self.active_devices() {
+                    if let Some(link) = self.active_link(&device) {
+                        self.send(link, Wire::Status(status.clone()));
+                    }
+                }
+            }
+            Order::State(snapshot) => self.tell_watchers(&Wire::State(Box::new(snapshot))),
+            Order::Progress(progress) => self.tell_watchers(&Wire::Progress(progress)),
+            Order::Found(found) => self.lan_event(LanEvent::Up(found)),
+            Order::Shutdown => {}
+        }
+    }
+
+    fn tell_watchers(&mut self, message: &Wire) {
+        for device in self.watchers.clone() {
+            if let Some(link) = self.active_link(&device) {
+                self.send(link, message.clone());
+            }
+        }
+    }
+
+    fn active_devices(&self) -> HashSet<String> {
+        self.links
+            .values()
+            .filter(|peer| self.active(peer))
+            .filter_map(|peer| peer.device().map(str::to_string))
+            .collect()
+    }
+
+    // ---- Reaching a device and pairing with it ----
+
+    async fn reach(&mut self, device_id: String) {
+        self.stop_asking();
+        if self.active_link(&device_id).is_some() {
+            return;
+        }
+        self.asking = Some(Asking {
+            device_id: device_id.clone(),
+            stage: Stage::Reaching,
+        });
+        match self.any_link(&device_id) {
+            Some(link) => self.request_pairing(link),
+            None if self.call(&device_id) => {}
+            None => self.asking_failed(Failure::Unreachable).await,
+        }
+    }
+
+    /// Asks for a code, once each device said whether it trusts the other one.
+    fn request_pairing(&mut self, link: u64) {
+        let Some(peer) = self.links.get(&link) else {
+            return;
         };
-        let _ = self.relay_out.send(RelayOutbound::Reconfigure {
-            url,
-            room_tag: self.room_tag.clone(),
-            name: self.config.device_name.clone(),
+        let wanted = self.asking.as_ref().is_some_and(|asking| {
+            matches!(asking.stage, Stage::Reaching) && peer.device() == Some(&asking.device_id)
         });
-    }
-
-    fn handle_internal(&mut self, ev: InternalEvent) {
-        match ev {
-            InternalEvent::Lan(LanEvent::PeerUp(peer)) => {
-                let id = peer.device_id.clone();
-                let entry = self.peers.entry(id.clone()).or_insert_with(|| PeerRecord {
-                    summary: DeviceSummary {
-                        device_id: id.clone(),
-                        name: peer.name.clone(),
-                        platform: peer.platform,
-                        output_summary: String::new(),
-                        is_playing: false,
-                        current_track: None,
-                        volume: 1.0,
-                        bit_perfect: false,
-                        via_lan: true,
-                        via_relay: false,
-                        paired: self.trusted.get(&id).is_some(),
-                        same_account: peer.room_preview == short_room_tag(&self.room_tag),
-                    },
-                    lan_addr: Some(peer.addr),
-                    public_key: self.trusted.get(&id).map(|p| p.public_key),
-                });
-                entry.lan_addr = Some(peer.addr);
-                entry.summary.name = peer.name;
-                entry.summary.platform = peer.platform;
-                entry.summary.via_lan = true;
-                entry.summary.same_account = peer.room_preview == short_room_tag(&self.room_tag);
-                let trusted = entry.summary.paired;
-                self.emit_devices();
-                if trusted {
-                    self.ensure_session(&id, Vec::new());
-                }
-            }
-            InternalEvent::Lan(LanEvent::PeerDown { device_id }) => {
-                let remove = if let Some(entry) = self.peers.get_mut(&device_id) {
-                    entry.lan_addr = None;
-                    entry.summary.via_lan = false;
-                    !entry.summary.via_relay
-                } else {
-                    false
-                };
-                if remove {
-                    self.peers.remove(&device_id);
-                }
-                self.emit_devices();
-            }
-            InternalEvent::Lan(LanEvent::InboundConnection { stream, .. }) => {
-                let conn_id = self.next_conn_id;
-                self.next_conn_id += 1;
-                self.spawn_ws_pump(conn_id, *stream);
-            }
-            InternalEvent::LanDialed {
-                device_id,
-                conn_id,
-                tx,
-            } => {
-                self.lan_writers.insert(conn_id, tx);
-                if let Some(id) = device_id {
-                    self.lan_peer_by_conn.insert(conn_id, id.clone());
-                    self.start_outbound_handshake(id, LinkKind::Lan(conn_id), Vec::new());
-                } else {
-                    // Direct IP dial without knowing peer ID beforehand: send Hello and wait.
-                    let eph = EphemeralKeypair::generate();
-                    let hello = HandshakeHello::build(
-                        &self.identity,
-                        &self.config.device_name,
-                        DevicePlatform::current(),
-                        &eph,
-                        self.account_tag.as_ref(),
-                    );
-                    let placeholder = format!("pending:{conn_id}");
-                    self.sessions_by_peer.insert(
-                        placeholder.clone(),
-                        PeerSession {
-                            link: LinkKind::Lan(conn_id),
-                            phase: SessionPhase::OutboundWaitingHello {
-                                eph,
-                                queued: Vec::new(),
-                            },
-                        },
-                    );
-                    let _ = self.send_frame(
-                        LinkKind::Lan(conn_id),
-                        &self.identity.device_id,
-                        PeerFrame::Hello(Box::new(hello)),
-                    );
-                }
-            }
-            InternalEvent::LanDialFailed { device_id, reason } => {
-                if let Some(id) = device_id {
-                    if self.peers.get(&id).is_some_and(|p| p.summary.via_relay) {
-                        self.start_outbound_handshake(id, LinkKind::Relay, Vec::new());
-                    } else {
-                        self.emit(ConnectEvent::PairingFailed {
-                            device_id: id,
-                            reason,
-                        });
-                    }
-                }
-            }
-            InternalEvent::LanSocketFrame { conn_id, frame } => {
-                let peer_id = self
-                    .lan_peer_by_conn
-                    .get(&conn_id)
-                    .cloned()
-                    .unwrap_or_else(|| format!("pending:{conn_id}"));
-                self.handle_peer_frame(LinkKind::Lan(conn_id), peer_id, frame);
-            }
-            InternalEvent::LanSocketClosed { conn_id } => {
-                self.lan_writers.remove(&conn_id);
-                if let Some(peer_id) = self.lan_peer_by_conn.remove(&conn_id) {
-                    if self
-                        .sessions_by_peer
-                        .get(&peer_id)
-                        .is_some_and(|s| s.link == LinkKind::Lan(conn_id))
-                    {
-                        self.sessions_by_peer.remove(&peer_id);
-                    }
-                }
-                self.sessions_by_peer.remove(&format!("pending:{conn_id}"));
-            }
-            InternalEvent::Relay(RelayEvent::Status(status)) => {
-                self.emit(ConnectEvent::RelayStatus(status));
-            }
-            InternalEvent::Relay(RelayEvent::PeerList(list)) => {
-                let incoming_ids: std::collections::HashSet<String> =
-                    list.iter().map(|p| p.device_id.clone()).collect();
-                self.peers.retain(|id, record| {
-                    if !incoming_ids.contains(id) {
-                        record.summary.via_relay = false;
-                    }
-                    record.summary.via_lan || record.summary.via_relay
-                });
-                for peer in list {
-                    if peer.device_id != self.identity.device_id {
-                        self.upsert_relay_peer(peer);
-                    }
-                }
-                self.emit_devices();
-            }
-            InternalEvent::Relay(RelayEvent::PeerJoined(peer)) => {
-                if peer.device_id != self.identity.device_id {
-                    let id = peer.device_id.clone();
-                    self.upsert_relay_peer(peer);
-                    self.emit_devices();
-                    if self.trusted.get(&id).is_some() {
-                        self.ensure_session(&id, Vec::new());
-                    }
-                }
-            }
-            InternalEvent::Relay(RelayEvent::PeerLeft(device_id)) => {
-                let remove = if let Some(entry) = self.peers.get_mut(&device_id) {
-                    entry.summary.via_relay = false;
-                    !entry.summary.via_lan
-                } else {
-                    false
-                };
-                if remove {
-                    self.peers.remove(&device_id);
-                }
-                if self
-                    .sessions_by_peer
-                    .get(&device_id)
-                    .is_some_and(|s| s.link == LinkKind::Relay)
-                {
-                    self.sessions_by_peer.remove(&device_id);
-                }
-                self.emit_devices();
-            }
-            InternalEvent::Relay(RelayEvent::IncomingFrame {
-                from_device_id,
-                frame,
-            }) => {
-                self.handle_peer_frame(LinkKind::Relay, from_device_id, frame);
-            }
+        if !wanted || peer.trusts_us.is_none() || self.active(peer) {
+            return;
+        }
+        self.wait_for_code(link);
+        self.send(link, Wire::PairRequest);
+        if let Some(asking) = &mut self.asking {
+            asking.stage = Stage::Requested;
         }
     }
 
-    fn upsert_relay_peer(&mut self, peer: crate::protocol::RelayPeerInfo) {
-        let id = peer.device_id.clone();
-        let paired = self.trusted.is_trusted(&id, &peer.public_key);
-        let entry = self.peers.entry(id.clone()).or_insert_with(|| PeerRecord {
-            summary: DeviceSummary {
-                device_id: id,
-                name: peer.name.clone(),
-                platform: peer.platform,
-                output_summary: String::new(),
-                is_playing: false,
-                current_track: None,
-                volume: 1.0,
-                bit_perfect: false,
-                via_lan: false,
-                via_relay: true,
-                paired,
-                same_account: true,
-            },
-            lan_addr: None,
-            public_key: Some(peer.public_key),
-        });
-        entry.summary.name = peer.name;
-        entry.summary.platform = peer.platform;
-        entry.summary.via_relay = true;
-        entry.public_key = Some(peer.public_key);
-        entry.summary.paired = paired;
+    fn wait_for_code(&mut self, link: u64) {
+        if let Some(peer) = self.links.get_mut(&link) {
+            peer.deadline = Some(Instant::now() + CODE_TIME);
+        }
     }
 
-    fn spawn_ws_pump(
-        &mut self,
-        conn_id: u64,
-        stream: tokio_tungstenite::WebSocketStream<tokio::net::TcpStream>,
-    ) {
-        let tx = start_ws_pump(conn_id, stream, self.int_tx.clone());
-        self.lan_writers.insert(conn_id, tx);
-    }
-
-    fn dial_lan(&mut self, device_id: Option<String>, addr: SocketAddr) {
-        let conn_id = self.next_conn_id;
-        self.next_conn_id += 1;
-        let int_tx = self.int_tx.clone();
-        tokio::spawn(async move {
-            let url = format!("ws://{addr}/");
-            let dialed = tokio::time::timeout(
-                std::time::Duration::from_millis(1500),
-                tokio_tungstenite::connect_async(&url),
-            )
+    async fn asking_failed(&mut self, failure: Failure) {
+        if let Some(asking) = self.asking.take() {
+            self.emit(ConnectEvent::Failed {
+                name: self.name_of(&asking.device_id),
+                device_id: asking.device_id,
+                failure,
+            })
             .await;
-            match dialed {
-                Ok(Ok((ws, _))) => {
-                    let tx = start_ws_pump(conn_id, ws, int_tx.clone());
-                    let _ = int_tx.send(InternalEvent::LanDialed {
-                        device_id,
-                        conn_id,
-                        tx,
-                    });
-                }
-                Ok(Err(err)) => {
-                    let _ = int_tx.send(InternalEvent::LanDialFailed {
-                        device_id,
-                        reason: err.to_string(),
-                    });
-                }
-                Err(_) => {
-                    let _ = int_tx.send(InternalEvent::LanDialFailed {
-                        device_id,
-                        reason: "LAN connection timed out".into(),
-                    });
-                }
-            }
-        });
+        }
     }
 
-    fn ensure_session(&mut self, device_id: &str, queued: Vec<WireMessage>) {
-        if let Some(session) = self.sessions_by_peer.get_mut(device_id) {
-            match &mut session.phase {
-                SessionPhase::Active { .. } => {
-                    // Already active; flush any queued messages directly.
-                    for msg in queued {
-                        self.send_wire(device_id, msg);
-                    }
-                    return;
-                }
-                SessionPhase::OutboundWaitingHello { queued: q, .. }
-                | SessionPhase::OutboundWaitingPin { queued: q, .. }
-                | SessionPhase::OutboundWaitingAccept { queued: q, .. } => {
-                    q.extend(queued);
-                    return;
-                }
-                SessionPhase::InboundWaitingPin { .. } => return,
-            }
-        }
-        let Some(peer) = self.peers.get(device_id) else {
+    fn stop_asking(&mut self) {
+        let Some(asking) = self.asking.take() else {
             return;
         };
-        if let Some(addr) = peer.lan_addr {
-            self.dial_lan(Some(device_id.to_string()), addr);
-            if !queued.is_empty() {
-                // Store queued messages if user triggers an action while dialing.
-                let eph = EphemeralKeypair::generate();
-                self.sessions_by_peer.insert(
-                    device_id.to_string(),
-                    PeerSession {
-                        link: LinkKind::Relay,
-                        phase: SessionPhase::OutboundWaitingHello { eph, queued },
-                    },
-                );
-            }
+        if matches!(asking.stage, Stage::Reaching) {
             return;
         }
-        if peer.summary.via_relay {
-            self.start_outbound_handshake(device_id.to_string(), LinkKind::Relay, queued);
+        if let Some(link) = self.any_link(&asking.device_id) {
+            let reason = Refusal::Cancelled;
+            self.send(link, Wire::PairRefused { reason });
+            self.drop_link(link);
         }
     }
 
-    fn start_outbound_handshake(
-        &mut self,
-        device_id: String,
-        link: LinkKind,
-        mut queued: Vec<WireMessage>,
-    ) {
-        if let Some(existing) = self.sessions_by_peer.remove(&device_id) {
-            match existing.phase {
-                SessionPhase::OutboundWaitingHello { queued: old, .. }
-                | SessionPhase::OutboundWaitingPin { queued: old, .. }
-                | SessionPhase::OutboundWaitingAccept { queued: old, .. } => {
-                    let mut combined = old;
-                    combined.append(&mut queued);
-                    queued = combined;
-                }
-                SessionPhase::Active { .. } if existing.link == link => {
-                    self.sessions_by_peer.insert(device_id, existing);
-                    return;
-                }
-                _ => {}
-            }
-        }
-        let eph = EphemeralKeypair::generate();
-        let hello = HandshakeHello::build(
-            &self.identity,
-            &self.config.device_name,
-            DevicePlatform::current(),
-            &eph,
-            self.account_tag.as_ref(),
-        );
-        self.sessions_by_peer.insert(
-            device_id.clone(),
-            PeerSession {
-                link,
-                phase: SessionPhase::OutboundWaitingHello { eph, queued },
-            },
-        );
-        let _ = self.send_frame(link, &device_id, PeerFrame::Hello(Box::new(hello)));
-    }
-
-    fn handle_peer_frame(&mut self, link: LinkKind, peer_key: String, frame: PeerFrame) {
-        match frame {
-            PeerFrame::Hello(hello) => {
-                if let Err(err) = hello.verify_identity() {
-                    let _ = self.send_frame(
-                        link,
-                        &peer_key,
-                        PeerFrame::PairingRejected {
-                            reason: err.to_string(),
-                        },
-                    );
-                    return;
-                }
-                let actual_id = hello.device_id.clone();
-                if actual_id == self.identity.device_id {
-                    return;
-                }
-                if let LinkKind::Lan(conn_id) = link {
-                    self.lan_peer_by_conn.insert(conn_id, actual_id.clone());
-                }
-
-                // Check if we already had an outbound session waiting for this Hello
-                // (including under a `pending:<conn_id>` key for direct IP dial).
-                let existing = self
-                    .sessions_by_peer
-                    .remove(&actual_id)
-                    .or_else(|| self.sessions_by_peer.remove(&peer_key));
-
-                let same_account = if self.account_tag.is_some() {
-                    hello.verify_same_account(self.account_tag.as_ref())
-                } else {
-                    true
-                };
-
-                self.upsert_peer_from_hello(link, &hello, same_account);
-
-                match existing {
-                    Some(PeerSession {
-                        phase: SessionPhase::OutboundWaitingHello { eph, queued },
-                        ..
-                    }) => {
-                        if !same_account && !self.trusted.is_trusted(&actual_id, &hello.ed25519_pub)
-                        {
-                            self.emit(ConnectEvent::PairingFailed {
-                                device_id: actual_id,
-                                reason: "Different Apple Music account".into(),
-                            });
-                            return;
-                        }
-                        let shared_secret = eph.diffie_hellman(&hello.x25519_pub);
-                        let init_nonce = eph.nonce;
-                        let resp_nonce = hello.nonce;
-                        if self.trusted.is_trusted(&actual_id, &hello.ed25519_pub) {
-                            let cipher =
-                                PeerCipher::derive(&shared_secret, &init_nonce, &resp_nonce, true);
-                            self.sessions_by_peer.insert(
-                                actual_id.clone(),
-                                PeerSession {
-                                    link,
-                                    phase: SessionPhase::Active { cipher },
-                                },
-                            );
-                            self.on_session_active(&actual_id, queued);
-                        } else {
-                            self.sessions_by_peer.insert(
-                                actual_id.clone(),
-                                PeerSession {
-                                    link,
-                                    phase: SessionPhase::OutboundWaitingPin {
-                                        remote_name: hello.name,
-                                        remote_platform: hello.platform,
-                                        remote_pubkey: hello.ed25519_pub,
-                                        shared_secret,
-                                        init_nonce,
-                                        resp_nonce,
-                                        queued,
-                                    },
-                                },
-                            );
-                        }
-                    }
-                    _ => {
-                        // Inbound handshake from peer.
-                        if !same_account && !self.trusted.is_trusted(&actual_id, &hello.ed25519_pub)
-                        {
-                            let _ = self.send_frame(
-                                link,
-                                &actual_id,
-                                PeerFrame::PairingRejected {
-                                    reason: "Different Apple Music account".into(),
-                                },
-                            );
-                            return;
-                        }
-                        let eph = EphemeralKeypair::generate();
-                        let our_hello = HandshakeHello::build(
-                            &self.identity,
-                            &self.config.device_name,
-                            DevicePlatform::current(),
-                            &eph,
-                            self.account_tag.as_ref(),
-                        );
-                        let shared_secret = eph.diffie_hellman(&hello.x25519_pub);
-                        let init_nonce = hello.nonce;
-                        let resp_nonce = eph.nonce;
-                        let _ = self.send_frame(
-                            link,
-                            &actual_id,
-                            PeerFrame::Hello(Box::new(our_hello)),
-                        );
-
-                        if self.trusted.is_trusted(&actual_id, &hello.ed25519_pub) {
-                            self.trusted.touch(&actual_id, &hello.name, hello.platform);
-                            let cipher =
-                                PeerCipher::derive(&shared_secret, &init_nonce, &resp_nonce, false);
-                            self.sessions_by_peer.insert(
-                                actual_id.clone(),
-                                PeerSession {
-                                    link,
-                                    phase: SessionPhase::Active { cipher },
-                                },
-                            );
-                            self.on_session_active(&actual_id, Vec::new());
-                        } else {
-                            let pin = generate_random_pin();
-                            let _ = self.send_frame(
-                                link,
-                                &actual_id,
-                                PeerFrame::PairingChallenge {
-                                    mode: PairingMode::PinEntry,
-                                },
-                            );
-                            self.emit(ConnectEvent::PairingPinDisplay {
-                                device_id: actual_id.clone(),
-                                name: hello.name.clone(),
-                                platform: hello.platform,
-                                pin: pin.clone(),
-                            });
-                            self.sessions_by_peer.insert(
-                                actual_id.clone(),
-                                PeerSession {
-                                    link,
-                                    phase: SessionPhase::InboundWaitingPin {
-                                        remote_name: hello.name,
-                                        remote_platform: hello.platform,
-                                        remote_pubkey: hello.ed25519_pub,
-                                        shared_secret,
-                                        init_nonce,
-                                        resp_nonce,
-                                        expected_pin: pin,
-                                        attempts: 0,
-                                    },
-                                },
-                            );
-                        }
-                    }
-                }
-            }
-            PeerFrame::PairingChallenge { .. } => {
-                if let Some(PeerSession {
-                    phase:
-                        SessionPhase::OutboundWaitingPin {
-                            remote_name,
-                            remote_platform,
-                            ..
-                        },
-                    ..
-                }) = self.sessions_by_peer.get(&peer_key)
-                {
-                    self.emit(ConnectEvent::PairingPinPrompt {
-                        device_id: peer_key,
-                        name: remote_name.clone(),
-                        platform: *remote_platform,
-                    });
-                }
-            }
-            PeerFrame::PairingConfirm { pin_or_sas } => {
-                let Some(mut session) = self.sessions_by_peer.remove(&peer_key) else {
-                    return;
-                };
-                if let SessionPhase::InboundWaitingPin {
-                    remote_name,
-                    remote_platform,
-                    remote_pubkey,
-                    shared_secret,
-                    init_nonce,
-                    resp_nonce,
-                    expected_pin,
-                    mut attempts,
-                } = session.phase
-                {
-                    let expected_proof =
-                        compute_pin_proof(&shared_secret, &expected_pin, &init_nonce, &resp_nonce);
-                    if constant_time_str_eq(&expected_proof, &pin_or_sas) {
-                        let _ = self.trusted.upsert(TrustedPeer {
-                            device_id: peer_key.clone(),
-                            name: remote_name.clone(),
-                            platform: remote_platform,
-                            public_key: remote_pubkey,
-                            paired_at_ms: now_unix_ms(),
-                            last_seen_ms: now_unix_ms(),
-                        });
-                        if let Some(p) = self.peers.get_mut(&peer_key) {
-                            p.summary.paired = true;
-                        }
-                        let _ =
-                            self.send_frame(session.link, &peer_key, PeerFrame::PairingAccepted);
-                        let cipher =
-                            PeerCipher::derive(&shared_secret, &init_nonce, &resp_nonce, false);
-                        session.phase = SessionPhase::Active { cipher };
-                        self.sessions_by_peer.insert(peer_key.clone(), session);
-                        self.emit(ConnectEvent::PairingCompleted {
-                            device_id: peer_key.clone(),
-                            name: remote_name,
-                        });
-                        self.emit_devices();
-                        self.on_session_active(&peer_key, Vec::new());
-                    } else {
-                        attempts = attempts.saturating_add(1);
-                        if attempts >= 5 {
-                            let _ = self.send_frame(
-                                session.link,
-                                &peer_key,
-                                PeerFrame::PairingRejected {
-                                    reason: "Incorrect PIN".into(),
-                                },
-                            );
-                            self.emit(ConnectEvent::PairingFailed {
-                                device_id: peer_key,
-                                reason: "Too many invalid PIN attempts".into(),
-                            });
-                        } else {
-                            let _ = self.send_frame(
-                                session.link,
-                                &peer_key,
-                                PeerFrame::PairingRejected {
-                                    reason: "Incorrect PIN".into(),
-                                },
-                            );
-                            session.phase = SessionPhase::InboundWaitingPin {
-                                remote_name,
-                                remote_platform,
-                                remote_pubkey,
-                                shared_secret,
-                                init_nonce,
-                                resp_nonce,
-                                expected_pin,
-                                attempts,
-                            };
-                            self.sessions_by_peer.insert(peer_key, session);
-                        }
-                    }
-                }
-            }
-            PeerFrame::PairingAccepted => {
-                let Some(mut session) = self.sessions_by_peer.remove(&peer_key) else {
-                    return;
-                };
-                if let SessionPhase::OutboundWaitingAccept {
-                    remote_name,
-                    remote_platform,
-                    remote_pubkey,
-                    shared_secret,
-                    init_nonce,
-                    resp_nonce,
-                    queued,
-                } = session.phase
-                {
-                    let _ = self.trusted.upsert(TrustedPeer {
-                        device_id: peer_key.clone(),
-                        name: remote_name.clone(),
-                        platform: remote_platform,
-                        public_key: remote_pubkey,
-                        paired_at_ms: now_unix_ms(),
-                        last_seen_ms: now_unix_ms(),
-                    });
-                    if let Some(p) = self.peers.get_mut(&peer_key) {
-                        p.summary.paired = true;
-                    }
-                    let cipher = PeerCipher::derive(&shared_secret, &init_nonce, &resp_nonce, true);
-                    session.phase = SessionPhase::Active { cipher };
-                    self.sessions_by_peer.insert(peer_key.clone(), session);
-                    self.emit(ConnectEvent::PairingCompleted {
-                        device_id: peer_key.clone(),
-                        name: remote_name,
-                    });
-                    self.emit_devices();
-                    self.on_session_active(&peer_key, queued);
-                }
-            }
-            PeerFrame::PairingRejected { reason } => {
-                self.sessions_by_peer.remove(&peer_key);
-                self.emit(ConnectEvent::PairingFailed {
-                    device_id: peer_key,
-                    reason,
-                });
-            }
-            PeerFrame::Sealed { ciphertext } => {
-                let wire = {
-                    let Some(session) = self.sessions_by_peer.get_mut(&peer_key) else {
-                        return;
-                    };
-                    let SessionPhase::Active { cipher } = &mut session.phase else {
-                        return;
-                    };
-                    let Ok(plain) = cipher.open(&ciphertext) else {
-                        tracing::warn!(%peer_key, "failed to decrypt sealed peer frame");
-                        return;
-                    };
-                    match serde_json::from_slice::<WireMessage>(&plain) {
-                        Ok(msg) => msg,
-                        Err(err) => {
-                            tracing::warn!(%peer_key, %err, "invalid wire message JSON");
-                            return;
-                        }
-                    }
-                };
-                self.handle_wire(&peer_key, wire);
-            }
-        }
-    }
-
-    fn upsert_peer_from_hello(
-        &mut self,
-        link: LinkKind,
-        hello: &HandshakeHello,
-        same_account: bool,
-    ) {
-        let id = hello.device_id.clone();
-        let paired = self.trusted.is_trusted(&id, &hello.ed25519_pub);
-        let entry = self.peers.entry(id.clone()).or_insert_with(|| PeerRecord {
-            summary: DeviceSummary {
-                device_id: id,
-                name: hello.name.clone(),
-                platform: hello.platform,
-                output_summary: String::new(),
-                is_playing: false,
-                current_track: None,
-                volume: 1.0,
-                bit_perfect: false,
-                via_lan: matches!(link, LinkKind::Lan(_)),
-                via_relay: matches!(link, LinkKind::Relay),
-                paired,
-                same_account,
-            },
-            lan_addr: None,
-            public_key: Some(hello.ed25519_pub),
-        });
-        entry.summary.name = hello.name.clone();
-        entry.summary.platform = hello.platform;
-        entry.summary.same_account = same_account;
-        entry.public_key = Some(hello.ed25519_pub);
-        entry.summary.paired = paired;
-        match link {
-            LinkKind::Lan(_) => entry.summary.via_lan = true,
-            LinkKind::Relay => entry.summary.via_relay = true,
-        }
-    }
-
-    fn handle_submit_pin(&mut self, device_id: &str, pin: &str) {
-        let Some(mut session) = self.sessions_by_peer.remove(device_id) else {
+    fn type_pin(&mut self, pin: &str) {
+        let Some(asking) = &mut self.asking else {
             return;
         };
-        if let SessionPhase::OutboundWaitingPin {
-            remote_name,
-            remote_platform,
-            remote_pubkey,
-            shared_secret,
-            init_nonce,
-            resp_nonce,
-            queued,
-        } = session.phase
-        {
-            let proof = compute_pin_proof(&shared_secret, pin.trim(), &init_nonce, &resp_nonce);
-            let _ = self.send_frame(
-                session.link,
-                device_id,
-                PeerFrame::PairingConfirm { pin_or_sas: proof },
-            );
-            session.phase = SessionPhase::OutboundWaitingAccept {
-                remote_name,
-                remote_platform,
-                remote_pubkey,
-                shared_secret,
-                init_nonce,
-                resp_nonce,
-                queued,
-            };
-            self.sessions_by_peer.insert(device_id.to_string(), session);
+        let Stage::Typing(challenge) = &asking.stage else {
+            return;
+        };
+        let known = self
+            .links
+            .iter()
+            .filter(|(_, peer)| peer.device() == Some(&asking.device_id))
+            .max_by_key(|(id, _)| **id)
+            .and_then(|(id, peer)| Some((*id, peer.known.as_ref()?)));
+        let Some((link, known)) = known else {
+            return;
+        };
+        let typed = type_pin(
+            pin,
+            &self.device_id,
+            &known.device_id,
+            challenge,
+            &known.binding,
+        );
+        if let Some((kept, message, proof)) = typed {
+            asking.stage = Stage::Proved(kept);
+            let proof = proof.to_vec();
+            self.send(link, Wire::PairProof { message, proof });
         } else {
-            self.sessions_by_peer.insert(device_id.to_string(), session);
+            self.drop_link(link);
         }
     }
 
-    fn on_session_active(&mut self, peer_id: &str, queued: Vec<WireMessage>) {
-        self.send_wire(
-            peer_id,
-            WireMessage::Summary {
-                summary: Box::new(self.local_summary.clone()),
+    fn close_pairing(&mut self) {
+        if let Some((link, _)) = self.open.take().and_then(|open| open.showing) {
+            let reason = Refusal::Cancelled;
+            self.send(link, Wire::PairRefused { reason });
+        }
+    }
+
+    /// Another device asks to pair with this one.
+    async fn pairing_requested(&mut self, link: u64) {
+        let known = self.links.get(&link).and_then(|peer| peer.known.as_ref());
+        let Some(known) = known else {
+            return;
+        };
+        let refused = match &self.open {
+            None => Some(Refusal::Closed),
+            Some(open) if open.showing.is_some() => Some(Refusal::Busy),
+            Some(_) => None,
+        };
+        if let Some(reason) = refused {
+            return self.send(link, Wire::PairRefused { reason });
+        }
+        let pin = new_pin();
+        let (shown, message) = show_pin(&pin, &known.device_id, &self.device_id);
+        let name = known.name.clone();
+        if let Some(open) = &mut self.open {
+            open.showing = Some((link, shown));
+        }
+        self.wait_for_code(link);
+        self.send(link, Wire::PairChallenge { message });
+        self.emit(ConnectEvent::PairingCode { name, pin }).await;
+    }
+
+    async fn proof_arrived(&mut self, link: u64, message: &[u8], proof: &[u8]) {
+        let Some(open) = &mut self.open else {
+            return;
+        };
+        let Some((_, shown)) = open.showing.take_if(|(id, _)| *id == link) else {
+            return;
+        };
+        let known = self.links.get(&link).and_then(|peer| peer.known.as_ref());
+        let Some(known) = known else {
+            return;
+        };
+        if let Some(answer) = shown.check(message, proof, &known.binding) {
+            self.open = None;
+            let answer = answer.to_vec();
+            self.send(link, Wire::PairAccepted { answer });
+            self.trust(link).await;
+            return;
+        }
+        open.wrong += 1;
+        let over = open.wrong >= MOST_WRONG_CODES;
+        let reason = Refusal::WrongCode;
+        self.send(link, Wire::PairRefused { reason });
+        if over {
+            self.open = None;
+            self.emit(ConnectEvent::PairingClosed).await;
+        } else {
+            self.emit(ConnectEvent::PairingOpen).await;
+        }
+    }
+
+    async fn answer_arrived(&mut self, link: u64, answer: &[u8]) {
+        if !self.asked_through(link) {
+            return;
+        }
+        let known = self.links.get(&link).and_then(|peer| peer.known.as_ref());
+        let genuine = match (&self.asking, known) {
+            (Some(asking), Some(known)) => match &asking.stage {
+                Stage::Proved(kept) => kept.check(answer, &known.binding),
+                _ => false,
             },
-        );
-        if let Some(snap) = &self.local_snapshot {
-            if snap.transport == TransportState::Playing || !snap.queue.is_empty() {
-                self.send_wire(
-                    peer_id,
-                    WireMessage::Snapshot {
-                        snapshot: Box::new(snap.clone()),
-                    },
-                );
-            }
-        }
-        for msg in queued {
-            self.send_wire(peer_id, msg);
+            _ => return,
+        };
+        if genuine {
+            self.asking = None;
+            self.trust(link).await;
+        } else {
+            self.asking_failed(Failure::NotGenuine).await;
+            self.drop_link(link);
         }
     }
 
-    fn handle_wire(&mut self, peer_id: &str, msg: WireMessage) {
-        match msg {
-            WireMessage::Ping { sent_at_ms } => {
-                self.send_wire(peer_id, WireMessage::Pong { sent_at_ms });
-            }
-            WireMessage::Pong { .. } => {}
-            WireMessage::Summary { summary } => {
-                if let Some(record) = self.peers.get_mut(peer_id) {
-                    let via_lan = record.summary.via_lan;
-                    let via_relay = record.summary.via_relay;
-                    let paired = record.summary.paired;
-                    let same_account = record.summary.same_account;
-                    record.summary = *summary;
-                    record.summary.via_lan = via_lan;
-                    record.summary.via_relay = via_relay;
-                    record.summary.paired = paired;
-                    record.summary.same_account = same_account;
-                    self.emit_devices();
+    /// Whether the device being asked is on the other end of this connection.
+    fn asked_through(&self, link: u64) -> bool {
+        let device = self.links.get(&link).and_then(Peer::device);
+        let asking = self.asking.as_ref();
+        asking.is_some_and(|asking| {
+            device == Some(&asking.device_id) && !matches!(asking.stage, Stage::Reaching)
+        })
+    }
+
+    /// Both devices proved to know the same code.
+    async fn trust(&mut self, link: u64) {
+        let known = self.links.get(&link).and_then(|peer| peer.known.as_ref());
+        let Some(known) = known else {
+            return;
+        };
+        let peer = TrustedPeer {
+            device_id: known.device_id.clone(),
+            name: known.name.clone(),
+            platform: known.platform,
+            public_key: known.public_key,
+            paired_at_ms: now_unix_ms(),
+        };
+        let paired = ConnectEvent::Paired {
+            device_id: peer.device_id.clone(),
+            name: peer.name.clone(),
+        };
+        self.forgotten.remove(&peer.device_id);
+        if let Err(error) = self.trusted.add(peer) {
+            self.emit(ConnectEvent::NotSaved(error.to_string())).await;
+        }
+        self.welcome(link);
+        self.tell_trusted().await;
+        self.emit(paired).await;
+        self.maybe_joined(link).await;
+    }
+
+    /// Tells a trusted device that it is one.
+    fn welcome(&mut self, link: u64) {
+        if let Some(peer) = self.links.get(&link) {
+            peer.paired.store(true, Ordering::Relaxed);
+        }
+        self.send(link, Wire::Ready);
+    }
+
+    /// The connection may have just become active.
+    async fn maybe_joined(&mut self, link: u64) {
+        let Some(peer) = self.links.get(&link).filter(|peer| self.active(peer)) else {
+            return;
+        };
+        let Some(known) = &peer.known else {
+            return;
+        };
+        let (device_id, name) = (known.device_id.clone(), known.name.clone());
+        if let Some(peer) = self.links.get_mut(&link) {
+            peer.deadline = None;
+        }
+        self.retries.remove(&device_id);
+        let reached = self.asking.as_ref();
+        if reached.is_some_and(|asking| asking.device_id == device_id) {
+            self.asking = None;
+        }
+        if self.trusted.rename(&device_id, &name) {
+            self.tell_trusted().await;
+        }
+        self.emit(ConnectEvent::StateWanted).await;
+    }
+
+    // ---- What comes from the network ----
+
+    fn lan_event(&mut self, event: LanEvent) {
+        match event {
+            LanEvent::Up(found) => {
+                if self.found.len() < MOST_FOUND || self.found.contains_key(&found.device_id) {
+                    self.found.insert(found.device_id.clone(), found);
                 }
             }
-            WireMessage::Snapshot { snapshot } => {
-                self.emit(ConnectEvent::RemoteSnapshot {
-                    from_device_id: peer_id.to_string(),
-                    snapshot,
-                });
+            LanEvent::Down(device_id) => {
+                self.found.remove(&device_id);
             }
-            WireMessage::Command {
-                request_id,
-                command,
-            } => {
-                if matches!(command, RemoteCommand::SubscribeState) {
-                    if let Some(snap) = self.local_snapshot.clone() {
-                        self.send_wire(
-                            peer_id,
-                            WireMessage::Snapshot {
-                                snapshot: Box::new(snap),
-                            },
-                        );
+        }
+    }
+
+    async fn link_event(&mut self, id: u64, event: LinkEvent) {
+        match event {
+            LinkEvent::Opened(opened) => self.opened(id, *opened),
+            LinkEvent::Message(message) => self.message(id, message).await,
+            LinkEvent::Closed => self.closed(id).await,
+        }
+    }
+
+    fn opened(&mut self, id: u64, opened: Opened) {
+        let known = Known {
+            device_id: opened.hello.device_id(),
+            name: opened.name,
+            platform: opened.hello.platform,
+            public_key: opened.hello.ed25519_pub,
+            binding: opened.binding,
+        };
+        let trusted = self.trusts(&known);
+        if let Some(peer) = self.links.get_mut(&id) {
+            peer.known = Some(known);
+            peer.deadline = Some(Instant::now() + HELLO_TIME);
+        }
+        if trusted {
+            self.welcome(id);
+        } else {
+            self.send(id, Wire::Unknown);
+        }
+    }
+
+    async fn closed(&mut self, id: u64) {
+        let Some(peer) = self.links.remove(&id) else {
+            return;
+        };
+        if let Some(open) = &mut self.open {
+            if open.showing.take_if(|(link, _)| *link == id).is_some() {
+                self.emit(ConnectEvent::PairingOpen).await;
+            }
+        }
+        let Some(device_id) = peer.device().or(peer.called.as_deref()) else {
+            return;
+        };
+        if self.any_link(device_id).is_none() {
+            let asked = self.asking.as_ref();
+            if asked.is_some_and(|asking| asking.device_id == device_id) {
+                self.asking_failed(Failure::Unreachable).await;
+            }
+            let wait = self
+                .retries
+                .get(device_id)
+                .map_or(FIRST_RETRY, |(_, wait)| (*wait * 2).min(LAST_RETRY));
+            self.retries
+                .insert(device_id.to_string(), (Instant::now() + wait, wait));
+        }
+    }
+
+    async fn message(&mut self, id: u64, mut message: Wire) {
+        let Some((peer, known)) = self
+            .links
+            .get(&id)
+            .filter(|peer| !peer.dropped)
+            .and_then(|peer| Some((peer, peer.known.as_ref()?)))
+        else {
+            return;
+        };
+        let from = known.device_id.clone();
+        // The messages of the pairing are for everybody.
+        match &message {
+            Wire::Ready | Wire::Unknown => {
+                let ready = matches!(message, Wire::Ready);
+                if ready {
+                    self.forgotten.remove(&from);
+                } else if self.trusted.get(&from).is_some() {
+                    self.forgotten.insert(from);
+                }
+                if let Some(peer) = self.links.get_mut(&id) {
+                    peer.trusts_us = Some(ready);
+                    if !ready && peer.deadline.is_none() {
+                        peer.deadline = Some(Instant::now() + HELLO_TIME);
                     }
-                } else {
-                    self.emit(ConnectEvent::IncomingCommand {
-                        from_device_id: peer_id.to_string(),
-                        request_id,
-                        command,
-                    });
                 }
-            }
-            WireMessage::CommandAck { .. } => {}
-            WireMessage::TransferHere { snapshot } => {
-                self.emit(ConnectEvent::IncomingTransfer {
-                    from_device_id: peer_id.to_string(),
-                    snapshot,
-                });
-            }
-            WireMessage::TransferAck {
-                transfer_epoch,
-                ok,
-                error,
-            } => {
-                self.emit(ConnectEvent::TransferConfirmed {
-                    to_device_id: peer_id.to_string(),
-                    transfer_epoch,
-                    ok,
-                    error,
-                });
-            }
-            WireMessage::RequestHandoff => {
-                self.emit(ConnectEvent::IncomingHandoffRequest {
-                    from_device_id: peer_id.to_string(),
-                });
-            }
-            WireMessage::HandoffResponse { snapshot } => {
-                self.emit(ConnectEvent::HandoffSnapshot {
-                    from_device_id: peer_id.to_string(),
-                    snapshot,
-                });
-            }
-            WireMessage::HandoffComplete { transfer_epoch } => {
-                self.emit(ConnectEvent::HostYieldPlayback { transfer_epoch });
-            }
-            WireMessage::Error { message } => {
-                tracing::warn!(%peer_id, %message, "remote peer error");
-            }
-        }
-    }
-
-    fn broadcast_summary(&mut self) {
-        let ids: Vec<String> = self.sessions_by_peer.keys().cloned().collect();
-        let summary = self.local_summary.clone();
-        for id in ids {
-            self.send_wire(
-                &id,
-                WireMessage::Summary {
-                    summary: Box::new(summary.clone()),
-                },
-            );
-        }
-    }
-
-    fn broadcast_wire(&mut self, msg: WireMessage) {
-        let ids: Vec<String> = self.sessions_by_peer.keys().cloned().collect();
-        for id in ids {
-            if matches!(
-                self.sessions_by_peer.get(&id).map(|s| &s.phase),
-                Some(SessionPhase::Active { .. })
-            ) {
-                self.send_wire(&id, msg.clone());
-            }
-        }
-    }
-
-    fn send_wire(&mut self, peer_id: &str, msg: WireMessage) {
-        let sealed = match self.sessions_by_peer.get_mut(peer_id) {
-            Some(PeerSession {
-                link,
-                phase: SessionPhase::Active { cipher },
-                ..
-            }) => {
-                let Ok(json) = serde_json::to_vec(&msg) else {
-                    return;
-                };
-                match cipher.seal(&json) {
-                    Ok(ciphertext) => Some((*link, PeerFrame::Sealed { ciphertext })),
-                    Err(_) => None,
-                }
-            }
-            _ => {
-                self.ensure_session(peer_id, vec![msg]);
+                self.maybe_joined(id).await;
+                self.request_pairing(id);
                 return;
             }
+            Wire::PairRequest => return self.pairing_requested(id).await,
+            Wire::PairProof { message, proof } => {
+                return self.proof_arrived(id, message, proof).await;
+            }
+            Wire::PairChallenge { message } => {
+                if !self.asked_through(id) {
+                    return;
+                }
+                let name = self.name_of(&from);
+                if let Some(asking) = &mut self.asking {
+                    if matches!(asking.stage, Stage::Requested) {
+                        asking.stage = Stage::Typing(message.clone());
+                        let device_id = from;
+                        self.emit(ConnectEvent::PairingAsks { device_id, name })
+                            .await;
+                    }
+                }
+                return;
+            }
+            Wire::PairAccepted { answer } => return self.answer_arrived(id, answer).await,
+            Wire::PairRefused { reason } => return self.refused(id, *reason).await,
+            Wire::Ping => return,
+            _ => {}
+        }
+        if !self.active(peer) {
+            return;
+        }
+        let cleaner = Cleaner {
+            from: &from,
+            here: &self.device_id,
         };
-        if let Some((link, frame)) = sealed {
-            let _ = self.send_frame(link, peer_id, frame);
-        }
-    }
-
-    fn send_frame(&self, link: LinkKind, to_device_id: &str, frame: PeerFrame) -> Result<()> {
-        match link {
-            LinkKind::Lan(conn_id) => {
-                let writer = self
-                    .lan_writers
-                    .get(&conn_id)
-                    .ok_or(ConnectError::ChannelClosed)?;
-                writer
-                    .send(frame)
-                    .map_err(|_| ConnectError::ChannelClosed)?;
+        cleaner.clean(&mut message);
+        let event = match message {
+            Wire::Status(status) => {
+                self.statuses.insert(from, status);
+                return;
             }
-            LinkKind::Relay => {
-                self.relay_out
-                    .send(RelayOutbound::Forward {
-                        to_device_id: to_device_id.to_string(),
-                        from_device_id: self.identity.device_id.clone(),
-                        frame,
-                    })
-                    .map_err(|_| ConnectError::ChannelClosed)?;
-            }
-        }
-        Ok(())
-    }
-}
-
-fn start_ws_pump<S>(
-    conn_id: u64,
-    stream: tokio_tungstenite::WebSocketStream<S>,
-    int_tx: mpsc::UnboundedSender<InternalEvent>,
-) -> mpsc::UnboundedSender<PeerFrame>
-where
-    S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin + Send + 'static,
-{
-    let (tx, mut rx) = mpsc::unbounded_channel::<PeerFrame>();
-    let (mut write, mut read) = stream.split();
-    tokio::spawn(async move {
-        loop {
-            tokio::select! {
-                out = rx.recv() => {
-                    let Some(frame) = out else { break };
-                    let Ok(json) = serde_json::to_string(&frame) else { continue };
-                    if write.send(Message::Text(json.into())).await.is_err() {
-                        break;
-                    }
-                }
-                inc = read.next() => {
-                    match inc {
-                        Some(Ok(Message::Text(text))) => {
-                            if let Ok(frame) = serde_json::from_str::<PeerFrame>(&text) {
-                                if int_tx.send(InternalEvent::LanSocketFrame { conn_id, frame }).is_err() {
-                                    break;
-                                }
-                            }
-                        }
-                        Some(Ok(Message::Close(_))) | None => break,
-                        Some(Ok(_)) => {}
-                        Some(Err(_)) => break,
-                    }
+            Wire::Watch { on } => {
+                if on {
+                    self.watchers.insert(from);
+                    self.count();
+                    ConnectEvent::StateWanted
+                } else {
+                    self.watchers.remove(&from);
+                    return;
                 }
             }
+            Wire::State(snapshot) => ConnectEvent::State { from, snapshot },
+            Wire::Progress(progress) => ConnectEvent::Progress { from, progress },
+            Wire::Command(command) => ConnectEvent::Command(command),
+            Wire::Transfer(snapshot) => ConnectEvent::Transfer { from, snapshot },
+            Wire::TransferAnswer { ok } => ConnectEvent::TransferAnswer { from, ok },
+            Wire::Take => ConnectEvent::TakeRequest { from },
+            Wire::Handoff(snapshot) => ConnectEvent::Handoff { from, snapshot },
+            Wire::HandoffDone => ConnectEvent::HandoffDone,
+            _ => return,
+        };
+        self.emit(event).await;
+    }
+
+    async fn refused(&mut self, id: u64, reason: Refusal) {
+        // The other side gave up on the code shown here.
+        if let Some(open) = &mut self.open {
+            if open.showing.take_if(|(link, _)| *link == id).is_some() {
+                return self.emit(ConnectEvent::PairingOpen).await;
+            }
         }
-        let _ = int_tx.send(InternalEvent::LanSocketClosed { conn_id });
-    });
-    tx
-}
+        if !self.asked_through(id) {
+            return;
+        }
+        if reason != Refusal::WrongCode {
+            let failure = match reason {
+                Refusal::Busy => Failure::Busy,
+                Refusal::Cancelled => Failure::Cancelled,
+                _ => Failure::Closed,
+            };
+            self.asking_failed(failure).await;
+            self.drop_link(id);
+            return;
+        }
+        // The code is used up: ask for another one.
+        let Some(asking) = &mut self.asking else {
+            return;
+        };
+        asking.stage = Stage::Requested;
+        let device_id = asking.device_id.clone();
+        let name = self.name_of(&device_id);
+        self.wait_for_code(id);
+        self.send(id, Wire::PairRequest);
+        self.emit(ConnectEvent::Failed {
+            device_id,
+            name,
+            failure: Failure::WrongCode,
+        })
+        .await;
+    }
 
-fn compute_pin_proof(
-    shared_secret: &[u8; 32],
-    pin: &str,
-    init_nonce: &[u8; 16],
-    resp_nonce: &[u8; 16],
-) -> String {
-    let mut mac = <Hmac<Sha256> as Mac>::new_from_slice(shared_secret).expect("hmac key");
-    mac.update(b"am-connect-v1-pin\0");
-    mac.update(pin.as_bytes());
-    mac.update(init_nonce);
-    mac.update(resp_nonce);
-    let bytes = mac.finalize().into_bytes();
-    const HEX: &[u8; 16] = b"0123456789abcdef";
-    let mut out = String::with_capacity(bytes.len() * 2);
-    for &b in &bytes {
-        out.push(HEX[(b >> 4) as usize] as char);
-        out.push(HEX[(b & 0x0f) as usize] as char);
-    }
-    out
-}
+    // ---- What happens with time ----
 
-fn constant_time_str_eq(a: &str, b: &str) -> bool {
-    if a.len() != b.len() {
-        return false;
+    /// Trusted devices that are near and not connected. Only one of the two calls.
+    fn to_call(&self) -> impl Iterator<Item = &str> {
+        self.found.keys().map(String::as_str).filter(|id| {
+            self.device_id.as_str() < *id
+                && self.trusted.get(id).is_some()
+                && !self.forgotten.contains(*id)
+                && self.any_link(id).is_none()
+        })
     }
-    let mut diff = 0u8;
-    for (x, y) in a.bytes().zip(b.bytes()) {
-        diff |= x ^ y;
+
+    fn call_trusted(&mut self) {
+        let now = Instant::now();
+        let due: Vec<String> = self
+            .to_call()
+            .filter(|id| self.retries.get(*id).is_none_or(|(at, _)| *at <= now))
+            .map(str::to_string)
+            .collect();
+        for device_id in due {
+            self.call(&device_id);
+        }
     }
-    diff == 0
+
+    fn next_time(&self) -> Option<Instant> {
+        let links = self.links.values().filter_map(|peer| peer.deadline);
+        let open = self.open.as_ref().filter(|open| open.showing.is_none());
+        let retries = self.to_call().filter_map(|id| self.retries.get(id));
+        links
+            .chain(open.map(|open| open.until))
+            .chain(retries.map(|(at, _)| *at))
+            .min()
+    }
+
+    async fn on_time(&mut self) {
+        let now = Instant::now();
+        let late: Vec<u64> = self
+            .links
+            .iter()
+            .filter(|(_, peer)| peer.deadline.is_some_and(|at| at <= now))
+            .map(|(id, _)| *id)
+            .collect();
+        for link in late {
+            self.drop_link(link);
+        }
+        let over = |open: &Open| open.showing.is_none() && open.until <= now;
+        if self.open.as_ref().is_some_and(over) {
+            self.open = None;
+            self.emit(ConnectEvent::PairingClosed).await;
+        }
+    }
+
+    fn count(&mut self) -> HashSet<String> {
+        let active = self.active_devices();
+        self.watchers.retain(|device| active.contains(device));
+        self.statuses.retain(|device, _| active.contains(device));
+        self.counts.peers.store(active.len(), Ordering::Relaxed);
+        self.counts
+            .watchers
+            .store(self.watchers.len(), Ordering::Relaxed);
+        active
+    }
+
+    /// Tells the app about the devices, when something changed.
+    async fn refresh(&mut self) {
+        let active = self.count();
+        let known: HashSet<&String> = self.found.keys().chain(&active).collect();
+        let mut devices: Vec<DeviceSummary> = known
+            .into_iter()
+            .map(|id| DeviceSummary {
+                device_id: id.clone(),
+                name: self.name_of(id),
+                platform: self
+                    .trusted
+                    .get(id)
+                    .map(|peer| peer.platform)
+                    .or_else(|| self.found.get(id).map(|found| found.platform))
+                    .unwrap_or(DevicePlatform::Unknown),
+                paired: self.trusted.get(id).is_some() && !self.forgotten.contains(id),
+                connected: active.contains(id),
+                status: self.statuses.get(id).cloned(),
+            })
+            .collect();
+        devices.sort_by(|a, b| {
+            (!a.paired, &a.name, &a.device_id).cmp(&(!b.paired, &b.name, &b.device_id))
+        });
+        if devices != self.shown {
+            self.shown = devices.clone();
+            self.emit(ConnectEvent::Devices(devices)).await;
+        }
+    }
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use am_core::{Id, Track};
-
-    fn dummy_track(id: &str, title: &str) -> Track {
-        Track {
-            id: Id::new(id),
-            title: title.into(),
-            artist: "Test Artist".into(),
-            album: "Test Album".into(),
-            album_id: None,
-            artist_id: None,
-            artwork: None,
-            duration_ms: Some(180_000),
-            disc_number: Some(1),
-            track_number: Some(1),
-            qualities: Vec::new(),
-            has_lyrics: false,
-            is_favourite: false,
-            info: Default::default(),
-        }
-    }
-
-    #[tokio::test]
-    async fn direct_lan_pairing_command_and_transfer_end_to_end() {
-        let dir_a = tempfile::tempdir().unwrap();
-        let dir_b = tempfile::tempdir().unwrap();
-
-        let mut cfg_a = ConnectConfig::for_dir(dir_a.path().to_path_buf());
-        cfg_a.device_name = "Laptop A".into();
-        cfg_a.lan_discovery = true;
-        cfg_a.account_secret = Some("apple-acct-42".into());
-
-        let mut cfg_b = ConnectConfig::for_dir(dir_b.path().to_path_buf());
-        cfg_b.device_name = "Speaker PC B".into();
-        cfg_b.lan_discovery = true;
-        cfg_b.account_secret = Some("apple-acct-42".into());
-
-        let (handle_a, mut rx_a, _port_a) = ConnectManager::spawn(cfg_a, None).await.unwrap();
-        let (handle_b, mut rx_b, port_b) = ConnectManager::spawn(cfg_b, None).await.unwrap();
-
-        // Dial B directly on localhost so test does not depend on OS multicast firewall.
-        handle_a.connect_direct(SocketAddr::from(([127, 0, 0, 1], port_b)));
-
-        let mut pin_on_b = None;
-        let mut prompted_on_a = false;
-        let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(5);
-        while (pin_on_b.is_none() || !prompted_on_a) && tokio::time::Instant::now() < deadline {
-            tokio::select! {
-                Some(ev) = rx_b.recv() => {
-                    if let ConnectEvent::PairingPinDisplay { pin, .. } = ev {
-                        pin_on_b = Some(pin);
-                    }
-                }
-                Some(ev) = rx_a.recv() => {
-                    if let ConnectEvent::PairingPinPrompt { .. } = ev {
-                        prompted_on_a = true;
-                    }
-                }
-                _ = tokio::time::sleep(std::time::Duration::from_millis(50)) => {}
-            }
-        }
-        let _pin = pin_on_b.expect("B should display pairing PIN");
-        assert!(prompted_on_a, "A should prompt for PIN");
-
-        // Wrong PIN is rejected.
-        handle_a.submit_pin(handle_b.device_id(), "000000");
-        let rejected = tokio::time::timeout(std::time::Duration::from_secs(3), async {
-            while let Some(ev) = rx_a.recv().await {
-                if matches!(ev, ConnectEvent::PairingFailed { .. }) {
-                    return true;
-                }
-            }
-            false
-        })
-        .await
-        .unwrap();
-        assert!(rejected);
-
-        // Re-dial and submit the right PIN.
-        handle_a.connect_direct(SocketAddr::from(([127, 0, 0, 1], port_b)));
-        let mut pin2 = None;
-        let mut prompt2 = false;
-        let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(5);
-        while (pin2.is_none() || !prompt2) && tokio::time::Instant::now() < deadline {
-            tokio::select! {
-                Some(ev) = rx_b.recv() => {
-                    if let ConnectEvent::PairingPinDisplay { pin, .. } = ev {
-                        pin2 = Some(pin);
-                    }
-                }
-                Some(ev) = rx_a.recv() => {
-                    if let ConnectEvent::PairingPinPrompt { .. } = ev {
-                        prompt2 = true;
-                    }
-                }
-            }
-        }
-        handle_a.submit_pin(handle_b.device_id(), pin2.unwrap());
-
-        let mut paired_a = false;
-        let mut paired_b = false;
-        let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(5);
-        while (!paired_a || !paired_b) && tokio::time::Instant::now() < deadline {
-            tokio::select! {
-                Some(ev) = rx_a.recv() => {
-                    if matches!(ev, ConnectEvent::PairingCompleted { .. }) {
-                        paired_a = true;
-                    }
-                }
-                Some(ev) = rx_b.recv() => {
-                    if matches!(ev, ConnectEvent::PairingCompleted { .. }) {
-                        paired_b = true;
-                    }
-                }
-            }
-        }
-        assert!(paired_a && paired_b);
-
-        // Send a command and a playback transfer from A to B.
-        handle_a.send_command(
-            handle_b.device_id(),
-            1,
-            RemoteCommand::Seek {
-                position_ms: 42_000,
-            },
-        );
-        let snapshot = PlaybackSnapshot {
-            revision: 7,
-            transfer_epoch: 1,
-            active_device_id: handle_b.device_id().to_string(),
-            transport: TransportState::Playing,
-            queue: vec![dummy_track("100", "Night Call")],
-            queue_index: 0,
-            unshuffled: None,
-            shuffle: false,
-            repeat: crate::protocol::RepeatMode::Off,
-            queue_source: None,
-            position_ms: 42_000,
-            captured_at_unix_ms: now_unix_ms(),
-            speed: 1.0,
-            volume: 0.85,
-            active_quality: None,
-            bit_perfect: false,
-            output_summary: "Shared".into(),
-        };
-        handle_a.send_transfer(handle_b.device_id(), snapshot);
-
-        let mut got_cmd = false;
-        let mut got_transfer = false;
-        let _ = tokio::time::timeout(std::time::Duration::from_secs(5), async {
-            while !got_cmd || !got_transfer {
-                let Some(ev) = rx_b.recv().await else {
-                    break;
-                };
-                match ev {
-                    ConnectEvent::IncomingCommand {
-                        command:
-                            RemoteCommand::Seek {
-                                position_ms: 42_000,
-                            },
-                        ..
-                    } => got_cmd = true,
-                    ConnectEvent::IncomingTransfer { snapshot, .. }
-                        if snapshot.queue[0].title == "Night Call" =>
-                    {
-                        got_transfer = true;
-                    }
-                    _ => {}
-                }
-            }
-        })
-        .await;
-        assert!(
-            got_cmd && got_transfer,
-            "got_cmd={got_cmd} got_transfer={got_transfer}"
-        );
-
-        handle_a.shutdown();
-        handle_b.shutdown();
-    }
-}
+mod tests;

@@ -1,24 +1,26 @@
-//! Spotify Connect-style remote playback control and seamless handoff for `apple-music-rust`.
+//! Control and handoff of the playback between devices on the same network.
 //!
-//! Devices on the same LAN discover each other via mDNS (`_applemusicrust._tcp.local.`) and
-//! talk over direct WebSockets; devices across the internet connect through a lightweight
-//! self-hostable `am-connect-relay`. All control messages and playback snapshots are
-//! end-to-end encrypted (X25519 + ChaCha20-Poly1305) and authenticated with per-device
-//! Ed25519 identities, account verification, and 6-digit PIN pairing.
+//! Devices find each other over mDNS (`_applemusicrust._tcp.local.`) and talk over
+//! a WebSocket. Each one has an Ed25519 key, and its identifier is a hash of that
+//! key. A new device is accepted only while the person allows it, with a code of six
+//! digits that goes through SPAKE2: whoever is on the network can try one code for
+//! each one shown, and learns nothing to try the others with. Between paired devices
+//! everything is encrypted (X25519 and ChaCha20-Poly1305).
+//!
+//! Nothing about the Apple account is sent or announced.
 
 pub mod crypto;
 pub mod error;
 pub mod identity;
-pub mod lan;
+mod lan;
+mod link;
 pub mod manager;
 pub mod protocol;
-pub mod relay_client;
 
 pub use error::{ConnectError, Result};
-pub use identity::{compute_account_tag, compute_room_tag, default_device_name, TrustedPeer};
-pub use manager::{ConnectConfig, ConnectEvent, ConnectHandle, ConnectManager};
+pub use identity::{default_device_name, now_unix_ms, TrustedPeer};
+pub use manager::{ConnectConfig, ConnectEvent, ConnectHandle, ConnectManager, Failure};
 pub use protocol::{
-    DevicePlatform, DeviceSummary, PairingMode, PlaybackSnapshot, RelayEnvelope, RelayPeerInfo,
-    RemoteCommand, RepeatMode, TrackSummary, TransportState,
+    DevicePlatform, DeviceSummary, PlaybackProgress, PlaybackSnapshot, RemoteCommand, RepeatMode,
+    TrackSummary, TransportState,
 };
-pub use relay_client::RelayStatus;

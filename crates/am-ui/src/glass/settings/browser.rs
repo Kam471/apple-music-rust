@@ -184,7 +184,7 @@ fn find(query: &str) -> Vec<Hit> {
                 "Downloaded Songs",
                 "History",
             ],
-            Integrations => &["Pause Sharing", "Connect", "Last.fm", "Discord"],
+            Integrations => &["Pause Sharing", "Other Devices", "Last.fm", "Discord"],
             Shortcuts => &[
                 "Mouse Side Buttons",
                 "Mouse Wheel Speed",
@@ -219,6 +219,7 @@ fn find(query: &str) -> Vec<Hit> {
                 "Saved Covers" => "storage cache artwork",
                 "Song Row Button" => "queue play next last track add",
                 "Similar Songs" => "autoplay recommendations",
+                "Other Devices" => "connect remote control handoff pair phone",
                 "Pause Sharing" => "private privacy stop sharing",
                 "Open Settings" => "keyboard shortcuts ctrl command",
                 "App Size" => "scale zoom dpi",

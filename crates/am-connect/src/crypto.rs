@@ -1,23 +1,22 @@
-//! Ephemeral X25519 key exchange, Ed25519 + account-HMAC authentication, and
-//! ChaCha20-Poly1305 session encryption for both LAN and Relay peer frames.
+//! The handshake of two devices, the pairing code and the encryption of what follows.
 
-use base64::engine::general_purpose::STANDARD as B64;
-use base64::Engine as _;
 use chacha20poly1305::aead::{Aead, KeyInit, Payload};
 use chacha20poly1305::{ChaCha20Poly1305, Nonce};
 use hmac::{Hmac, Mac};
 use rand::RngCore;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
+use spake2::{Ed25519Group, Identity, Password, Spake2};
 use x25519_dalek::{PublicKey as X25519Public, StaticSecret as X25519Secret};
+use zeroize::Zeroizing;
 
 use crate::error::{ConnectError, Result};
-use crate::identity::DeviceIdentity;
+use crate::identity::{device_id_of, DeviceIdentity};
 use crate::protocol::DevicePlatform;
 
-const SESSION_AAD: &[u8] = b"am-connect-v1-frame";
+const SESSION_AAD: &[u8] = b"am-connect-v2-frame";
 
-/// Ephemeral keypair for a single peer session handshake.
+/// The key of one connection only.
 pub struct EphemeralKeypair {
     secret: X25519Secret,
     pub public: [u8; 32],
@@ -26,9 +25,9 @@ pub struct EphemeralKeypair {
 
 impl EphemeralKeypair {
     pub fn generate() -> Self {
-        let mut raw = [0u8; 32];
-        rand::thread_rng().fill_bytes(&mut raw);
-        let secret = X25519Secret::from(raw);
+        let mut raw = Zeroizing::new([0u8; 32]);
+        rand::thread_rng().fill_bytes(raw.as_mut());
+        let secret = X25519Secret::from(*raw);
         let public = X25519Public::from(&secret).to_bytes();
         let mut nonce = [0u8; 16];
         rand::thread_rng().fill_bytes(&mut nonce);
@@ -38,182 +37,231 @@ impl EphemeralKeypair {
             nonce,
         }
     }
-
-    pub fn diffie_hellman(&self, peer_public: &[u8; 32]) -> [u8; 32] {
-        let peer = X25519Public::from(*peer_public);
-        self.secret.diffie_hellman(&peer).to_bytes()
-    }
 }
 
-/// First handshake frame sent by initiator or responder.
+/// The first frame of both sides.
 #[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct HandshakeHello {
-    pub device_id: String,
+pub struct Hello {
     pub name: String,
     pub platform: DevicePlatform,
     pub ed25519_pub: [u8; 32],
     pub x25519_pub: [u8; 32],
     pub nonce: [u8; 16],
-    /// Signature over `("am-connect-v1-hello" || device_id || x25519_pub || nonce)`.
+    /// Of the keys and the nonce above, with the Ed25519 key.
     pub signature: Vec<u8>,
-    /// Optional account proof HMAC when `account_tag` is known:
-    /// `HMAC-SHA256(account_tag, "am-connect-v1-acct" || device_id || x25519_pub || nonce)`
-    pub account_proof: Option<[u8; 32]>,
 }
 
-impl HandshakeHello {
+impl Hello {
     pub fn build(
         identity: &DeviceIdentity,
         name: &str,
         platform: DevicePlatform,
         eph: &EphemeralKeypair,
-        account_tag: Option<&[u8; 32]>,
     ) -> Self {
-        let msg = hello_signing_bytes(&identity.device_id, &eph.public, &eph.nonce);
-        let sig = identity.sign(&msg);
-        let account_proof = account_tag
-            .map(|tag| compute_account_proof(tag, &identity.device_id, &eph.public, &eph.nonce));
-        Self {
-            device_id: identity.device_id.clone(),
+        let mut hello = Self {
             name: name.to_string(),
             platform,
             ed25519_pub: identity.public_key,
             x25519_pub: eph.public,
             nonce: eph.nonce,
-            signature: sig.to_vec(),
-            account_proof,
-        }
+            signature: Vec::new(),
+        };
+        hello.signature = identity.sign(&hello.signed()).to_vec();
+        hello
     }
 
-    pub fn verify_identity(&self) -> Result<()> {
-        let sig: [u8; 64] = self
+    fn signed(&self) -> Vec<u8> {
+        let mut out = b"am-connect-v2-hello\0".to_vec();
+        out.extend_from_slice(&self.ed25519_pub);
+        out.extend_from_slice(&self.x25519_pub);
+        out.extend_from_slice(&self.nonce);
+        out
+    }
+
+    /// The identifier that goes with the key: nobody can use the one of another.
+    pub fn device_id(&self) -> String {
+        device_id_of(&self.ed25519_pub)
+    }
+
+    pub fn verify(&self) -> Result<()> {
+        let signature: [u8; 64] = self
             .signature
             .as_slice()
             .try_into()
-            .map_err(|_| ConnectError::Crypto("invalid signature length".into()))?;
-        let msg = hello_signing_bytes(&self.device_id, &self.x25519_pub, &self.nonce);
-        DeviceIdentity::verify(&self.ed25519_pub, &msg, &sig)
+            .map_err(|_| ConnectError::Crypto("invalid signature length"))?;
+        DeviceIdentity::verify(&self.ed25519_pub, &self.signed(), &signature)
     }
+}
 
-    pub fn verify_same_account(&self, local_account_tag: Option<&[u8; 32]>) -> bool {
-        let (Some(tag), Some(proof)) = (local_account_tag, self.account_proof) else {
-            return false;
+/// A hash of the shared secret and of both hellos. A device in the middle gets a
+/// different one on each side.
+#[derive(Clone)]
+pub struct Binding([u8; 32]);
+
+/// What two devices share after both hellos. `first` is the one that connected.
+pub fn agree(
+    eph: &EphemeralKeypair,
+    ours: &Hello,
+    theirs: &Hello,
+    first: bool,
+) -> Result<(Sealer, Opener, Binding)> {
+    let shared = eph
+        .secret
+        .diffie_hellman(&X25519Public::from(theirs.x25519_pub));
+    if !shared.was_contributory() {
+        return Err(ConnectError::Crypto("weak key"));
+    }
+    let (one, two) = if first {
+        (ours, theirs)
+    } else {
+        (theirs, ours)
+    };
+    let mut hasher = Sha256::new();
+    hasher.update(b"am-connect-v2-transcript\0");
+    hasher.update(shared.as_bytes());
+    hasher.update(one.signed());
+    hasher.update(two.signed());
+    let transcript: [u8; 32] = hasher.finalize().into();
+    let key = |direction: &[u8]| tag(&transcript, direction, &[]);
+    let (tx, rx) = if first {
+        (key(b"1to2"), key(b"2to1"))
+    } else {
+        (key(b"2to1"), key(b"1to2"))
+    };
+    let sealer = Sealer {
+        key: ChaCha20Poly1305::new((&tx).into()),
+        seq: 0,
+    };
+    let opener = Opener {
+        key: ChaCha20Poly1305::new((&rx).into()),
+        seq: 0,
+    };
+    Ok((sealer, opener, Binding(transcript)))
+}
+
+fn mac(key: &[u8], label: &[u8], data: &[u8]) -> Hmac<Sha256> {
+    let mut mac = <Hmac<Sha256> as Mac>::new_from_slice(key).expect("any length is fine");
+    mac.update(b"am-connect-v2\0");
+    mac.update(label);
+    mac.update(b"\0");
+    mac.update(data);
+    mac
+}
+
+fn tag(key: &[u8], label: &[u8], data: &[u8]) -> [u8; 32] {
+    mac(key, label, data).finalize().into_bytes().into()
+}
+
+const ASKER: &[u8] = b"asker";
+const SHOWER: &[u8] = b"shower";
+
+/// A new code of six digits.
+pub fn new_pin() -> String {
+    use rand::Rng;
+    format!("{:06}", rand::thread_rng().gen_range(0..1_000_000))
+}
+
+/// The side that shows the code, waiting for the proof of the other one.
+pub struct PinShown(Spake2<Ed25519Group>);
+
+/// Shows `pin` to a device: what to keep and what to send.
+pub fn show_pin(pin: &str, asker: &str, shower: &str) -> (PinShown, Vec<u8>) {
+    let (state, message) = Spake2::<Ed25519Group>::start_b(
+        &Password::new(pin.as_bytes()),
+        &Identity::new(asker.as_bytes()),
+        &Identity::new(shower.as_bytes()),
+    );
+    (PinShown(state), message)
+}
+
+impl PinShown {
+    /// Checks the only proof allowed for this code. Gives the answer that proves
+    /// to the other side that this one knows the code too.
+    pub fn check(self, message: &[u8], proof: &[u8], binding: &Binding) -> Option<[u8; 32]> {
+        let key = Zeroizing::new(self.0.finish(message).ok()?);
+        mac(&key, ASKER, &binding.0).verify_slice(proof).ok()?;
+        Some(tag(&key, SHOWER, &binding.0))
+    }
+}
+
+/// The side where the code was typed, waiting for the answer.
+pub struct PinTyped(Zeroizing<Vec<u8>>);
+
+/// Answers a device that shows a code with the one typed here: what to keep, and
+/// the message and the proof to send.
+pub fn type_pin(
+    pin: &str,
+    asker: &str,
+    shower: &str,
+    message: &[u8],
+    binding: &Binding,
+) -> Option<(PinTyped, Vec<u8>, [u8; 32])> {
+    let (state, ours) = Spake2::<Ed25519Group>::start_a(
+        &Password::new(pin.as_bytes()),
+        &Identity::new(asker.as_bytes()),
+        &Identity::new(shower.as_bytes()),
+    );
+    let key = Zeroizing::new(state.finish(message).ok()?);
+    let proof = tag(&key, ASKER, &binding.0);
+    Some((PinTyped(key), ours, proof))
+}
+
+impl PinTyped {
+    /// Whether the other device really showed the code.
+    pub fn check(&self, answer: &[u8], binding: &Binding) -> bool {
+        mac(&self.0, SHOWER, &binding.0)
+            .verify_slice(answer)
+            .is_ok()
+    }
+}
+
+/// Encrypts what goes out.
+pub struct Sealer {
+    key: ChaCha20Poly1305,
+    seq: u64,
+}
+
+impl Sealer {
+    pub fn seal(&mut self, plain: &[u8]) -> Result<Vec<u8>> {
+        let nonce = seq_nonce(self.seq);
+        self.seq = next(self.seq)?;
+        let payload = Payload {
+            msg: plain,
+            aad: SESSION_AAD,
         };
-        let expected = compute_account_proof(tag, &self.device_id, &self.x25519_pub, &self.nonce);
-        constant_time_eq(&expected, &proof)
+        self.key
+            .encrypt(Nonce::from_slice(&nonce), payload)
+            .map_err(|_| ConnectError::Crypto("encryption failed"))
     }
 }
 
-fn hello_signing_bytes(device_id: &str, x25519_pub: &[u8; 32], nonce: &[u8; 16]) -> Vec<u8> {
-    let mut out = Vec::with_capacity(24 + device_id.len() + 32 + 16);
-    out.extend_from_slice(b"am-connect-v1-hello\0");
-    out.extend_from_slice(device_id.as_bytes());
-    out.extend_from_slice(x25519_pub);
-    out.extend_from_slice(nonce);
-    out
+/// Decrypts what comes in.
+pub struct Opener {
+    key: ChaCha20Poly1305,
+    seq: u64,
 }
 
-fn compute_account_proof(
-    account_tag: &[u8; 32],
-    device_id: &str,
-    x25519_pub: &[u8; 32],
-    nonce: &[u8; 16],
-) -> [u8; 32] {
-    let mut mac = <Hmac<Sha256> as Mac>::new_from_slice(account_tag).expect("hmac key");
-    mac.update(b"am-connect-v1-acct\0");
-    mac.update(device_id.as_bytes());
-    mac.update(x25519_pub);
-    mac.update(nonce);
-    mac.finalize().into_bytes().into()
-}
-
-fn constant_time_eq(a: &[u8; 32], b: &[u8; 32]) -> bool {
-    let mut diff = 0u8;
-    for i in 0..32 {
-        diff |= a[i] ^ b[i];
-    }
-    diff == 0
-}
-
-/// Encrypted bidirectional session using directional ChaCha20-Poly1305 keys.
-pub struct PeerCipher {
-    tx_key: [u8; 32],
-    rx_key: [u8; 32],
-    tx_seq: u64,
-    rx_seq: u64,
-}
-
-impl PeerCipher {
-    pub fn derive(
-        shared_secret: &[u8; 32],
-        init_nonce: &[u8; 16],
-        resp_nonce: &[u8; 16],
-        is_initiator: bool,
-    ) -> Self {
-        let key_i2r = derive_dir_key(shared_secret, init_nonce, resp_nonce, b"i2r");
-        let key_r2i = derive_dir_key(shared_secret, init_nonce, resp_nonce, b"r2i");
-        let (tx_key, rx_key) = if is_initiator {
-            (key_i2r, key_r2i)
-        } else {
-            (key_r2i, key_i2r)
+impl Opener {
+    /// The frames come in order over one connection, so the number of the next one
+    /// is known: a repeated, missing or altered frame does not open.
+    pub fn open(&mut self, sealed: &[u8]) -> Result<Vec<u8>> {
+        let nonce = seq_nonce(self.seq);
+        let payload = Payload {
+            msg: sealed,
+            aad: SESSION_AAD,
         };
-        Self {
-            tx_key,
-            rx_key,
-            tx_seq: 0,
-            rx_seq: 0,
-        }
+        let plain = self
+            .key
+            .decrypt(Nonce::from_slice(&nonce), payload)
+            .map_err(|_| ConnectError::Crypto("decryption failed"))?;
+        self.seq = next(self.seq)?;
+        Ok(plain)
     }
+}
 
-    pub fn seal(&mut self, plaintext: &[u8]) -> Result<String> {
-        let seq = self.tx_seq;
-        self.tx_seq = self
-            .tx_seq
-            .checked_add(1)
-            .ok_or_else(|| ConnectError::Crypto("nonce overflow".into()))?;
-        let nonce_bytes = seq_nonce(seq);
-        let cipher = ChaCha20Poly1305::new((&self.tx_key).into());
-        let ciphertext = cipher
-            .encrypt(
-                Nonce::from_slice(&nonce_bytes),
-                Payload {
-                    msg: plaintext,
-                    aad: SESSION_AAD,
-                },
-            )
-            .map_err(|_| ConnectError::Crypto("encryption failed".into()))?;
-        let mut frame = Vec::with_capacity(8 + ciphertext.len());
-        frame.extend_from_slice(&seq.to_be_bytes());
-        frame.extend_from_slice(&ciphertext);
-        Ok(B64.encode(frame))
-    }
-
-    pub fn open(&mut self, encoded: &str) -> Result<Vec<u8>> {
-        let raw = B64
-            .decode(encoded)
-            .map_err(|e| ConnectError::Crypto(format!("invalid frame base64: {e}")))?;
-        if raw.len() < 8 {
-            return Err(ConnectError::Crypto("truncated sealed frame".into()));
-        }
-        let seq = u64::from_be_bytes(raw[..8].try_into().expect("8 bytes"));
-        if seq < self.rx_seq {
-            return Err(ConnectError::Crypto(
-                "replayed or out-of-order frame".into(),
-            ));
-        }
-        self.rx_seq = seq + 1;
-        let nonce_bytes = seq_nonce(seq);
-        let cipher = ChaCha20Poly1305::new((&self.rx_key).into());
-        cipher
-            .decrypt(
-                Nonce::from_slice(&nonce_bytes),
-                Payload {
-                    msg: &raw[8..],
-                    aad: SESSION_AAD,
-                },
-            )
-            .map_err(|_| ConnectError::Crypto("decryption failed".into()))
-    }
+fn next(seq: u64) -> Result<u64> {
+    seq.checked_add(1)
+        .ok_or(ConnectError::Crypto("too many frames"))
 }
 
 fn seq_nonce(seq: u64) -> [u8; 12] {
@@ -222,55 +270,90 @@ fn seq_nonce(seq: u64) -> [u8; 12] {
     nonce
 }
 
-fn derive_dir_key(
-    shared_secret: &[u8; 32],
-    init_nonce: &[u8; 16],
-    resp_nonce: &[u8; 16],
-    dir: &[u8],
-) -> [u8; 32] {
-    let mut hasher = Sha256::new();
-    hasher.update(b"am-connect-v1-key\0");
-    hasher.update(shared_secret);
-    hasher.update(init_nonce);
-    hasher.update(resp_nonce);
-    hasher.update(dir);
-    hasher.finalize().into()
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::identity::compute_account_tag;
+
+    struct Side {
+        id: String,
+        eph: EphemeralKeypair,
+        hello: Hello,
+    }
+
+    fn side() -> Side {
+        let identity = DeviceIdentity::generate();
+        let eph = EphemeralKeypair::generate();
+        let hello = Hello::build(&identity, "Device", DevicePlatform::Linux, &eph);
+        Side {
+            id: identity.device_id(),
+            eph,
+            hello,
+        }
+    }
+
+    type Ends = (Sealer, Opener, Binding);
+
+    fn hands(one: &Side, two: &Side) -> (Ends, Ends) {
+        (
+            agree(&one.eph, &one.hello, &two.hello, true).unwrap(),
+            agree(&two.eph, &two.hello, &one.hello, false).unwrap(),
+        )
+    }
 
     #[test]
-    fn handshake_and_cipher_round_trip() {
-        let id_a = DeviceIdentity::generate();
-        let id_b = DeviceIdentity::generate();
-        let eph_a = EphemeralKeypair::generate();
-        let eph_b = EphemeralKeypair::generate();
-        let acct = compute_account_tag("user-123");
+    fn frames_open_once_in_order_and_a_forged_one_does_no_harm() {
+        let ((mut a, mut a_in, _), (_, mut b, _)) = hands(&side(), &side());
+        let first = a.seal(b"play").unwrap();
+        let second = a.seal(b"pause").unwrap();
+        assert!(b.open(&second).is_err());
+        assert!(b.open(&[0xff; 40]).is_err());
+        assert_eq!(b.open(&first).unwrap(), b"play");
+        assert!(b.open(&first).is_err());
+        assert_eq!(b.open(&second).unwrap(), b"pause");
+        // Nothing sent one way opens the other way.
+        assert!(a_in.open(&first).is_err());
+    }
 
-        let hello_a =
-            HandshakeHello::build(&id_a, "PC", DevicePlatform::Windows, &eph_a, Some(&acct));
-        let hello_b =
-            HandshakeHello::build(&id_b, "Phone", DevicePlatform::Android, &eph_b, Some(&acct));
+    #[test]
+    fn a_hello_belongs_to_its_key() {
+        let (a, b) = (side(), side());
+        a.hello.verify().unwrap();
+        assert_eq!(a.hello.device_id(), a.id);
+        let mut forged = a.hello.clone();
+        forged.x25519_pub = b.hello.x25519_pub;
+        assert!(forged.verify().is_err());
+        let mut forged = b.hello.clone();
+        forged.ed25519_pub = a.hello.ed25519_pub;
+        assert!(forged.verify().is_err());
+    }
 
-        hello_a.verify_identity().unwrap();
-        hello_b.verify_identity().unwrap();
-        assert!(hello_a.verify_same_account(Some(&acct)));
-        assert!(!hello_a.verify_same_account(Some(&compute_account_tag("other-user"))));
+    #[test]
+    fn the_right_code_convinces_both_sides_and_a_wrong_one_neither() {
+        let (a, b) = (side(), side());
+        let ((_, _, at_a), (_, _, at_b)) = hands(&a, &b);
+        for (typed, right) in [("123456", true), ("123457", false)] {
+            let (shown, challenge) = show_pin("123456", &a.id, &b.id);
+            let (kept, message, proof) = type_pin(typed, &a.id, &b.id, &challenge, &at_a).unwrap();
+            let answer = shown.check(&message, &proof, &at_b);
+            assert_eq!(answer.is_some(), right);
+            // Without the code there is no answer to give: not the proof sent
+            // back, nor anything else.
+            assert!(!kept.check(&proof, &at_a));
+            assert!(!kept.check(&[0; 32], &at_a));
+            if let Some(answer) = answer {
+                assert!(kept.check(&answer, &at_a));
+            }
+        }
+    }
 
-        let sec_a = eph_a.diffie_hellman(&hello_b.x25519_pub);
-        let sec_b = eph_b.diffie_hellman(&hello_a.x25519_pub);
-        assert_eq!(sec_a, sec_b);
-
-        let mut cipher_a = PeerCipher::derive(&sec_a, &eph_a.nonce, &hello_b.nonce, true);
-        let mut cipher_b = PeerCipher::derive(&sec_b, &hello_a.nonce, &eph_b.nonce, false);
-
-        let sealed = cipher_a.seal(br#"{"cmd":"play"}"#).unwrap();
-        let opened = cipher_b.open(&sealed).unwrap();
-        assert_eq!(opened, br#"{"cmd":"play"}"#);
-        // Replay rejected
-        assert!(cipher_b.open(&sealed).is_err());
+    #[test]
+    fn a_device_in_the_middle_cannot_pass_the_code_on() {
+        let (a, b, middle) = (side(), side(), side());
+        let ((_, _, at_a), _) = hands(&a, &middle);
+        let (_, (_, _, at_b)) = hands(&middle, &b);
+        // It forwards every message, under the names of the real devices.
+        let (shown, challenge) = show_pin("123456", &a.id, &b.id);
+        let (_, message, proof) = type_pin("123456", &a.id, &b.id, &challenge, &at_a).unwrap();
+        assert!(shown.check(&message, &proof, &at_b).is_none());
     }
 }

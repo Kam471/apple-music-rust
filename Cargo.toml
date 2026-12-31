@@ -18,7 +18,6 @@ members = [
     "crates/am-meta",
     "crates/am-platform",
     "crates/am-connect",
-    "crates/am-connect-relay",
     "crates/am-ui",
     "crates/am-app",
     "crates/am-android",

@@ -1,309 +1,177 @@
-//! LAN discovery (mDNS `_applemusicrust._tcp.local.`) and direct WebSocket transport.
+//! Finding the other devices of the network, over mDNS.
 
 use std::collections::HashMap;
-use std::net::SocketAddr;
+use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 
-use futures_util::{SinkExt, StreamExt};
 use mdns_sd::{ServiceDaemon, ServiceEvent, ServiceInfo};
-use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::mpsc;
-use tokio_tungstenite::tungstenite::Message;
-use tokio_tungstenite::WebSocketStream;
 
-use crate::error::Result;
-use crate::protocol::{DevicePlatform, PeerFrame};
+use crate::identity::clean_name;
+use crate::protocol::DevicePlatform;
 
-const SERVICE_TYPE: &str = "_applemusicrust._tcp.local.";
+const SERVICE: &str = "_applemusicrust._tcp.local.";
 
 #[derive(Debug, Clone)]
-pub struct LanDiscoveredPeer {
+pub struct Found {
     pub device_id: String,
     pub name: String,
     pub platform: DevicePlatform,
-    pub addr: SocketAddr,
-    pub room_preview: String,
+    /// Every address to try, all of the local network.
+    pub addrs: Vec<SocketAddr>,
 }
 
 #[derive(Debug)]
 pub enum LanEvent {
-    PeerUp(LanDiscoveredPeer),
-    PeerDown {
-        device_id: String,
-    },
-    InboundConnection {
-        remote_addr: SocketAddr,
-        stream: Box<WebSocketStream<TcpStream>>,
-    },
+    Up(Found),
+    Down(String),
 }
 
-pub struct LanService {
-    daemon: Option<ServiceDaemon>,
+/// Whether an address is of the local network. Nothing else is called or answered.
+pub fn is_nearby(ip: IpAddr) -> bool {
+    let nearby = |ip: Ipv4Addr| ip.is_private() || ip.is_link_local() || ip.is_loopback();
+    match ip {
+        IpAddr::V4(ip) => nearby(ip),
+        IpAddr::V6(ip) => ip.to_ipv4_mapped().is_some_and(nearby),
+    }
+}
+
+/// Announces this device and listens for the others while it exists.
+pub struct Discovery {
+    daemon: ServiceDaemon,
+    device_id: String,
+    port: u16,
     fullname: Option<String>,
-    pub local_port: u16,
 }
 
-impl LanService {
-    /// Starts the local WebSocket listener and registers mDNS discovery (best-effort if mDNS fails).
-    pub async fn start(
-        bind_port: u16,
-        device_id: String,
-        device_name: String,
-        platform: DevicePlatform,
-        room_preview: String,
-        events: mpsc::UnboundedSender<LanEvent>,
-    ) -> Result<Self> {
-        let listener = TcpListener::bind(("0.0.0.0", bind_port)).await?;
-        let local_port = listener.local_addr()?.port();
-
-        let accept_events = events.clone();
-        tokio::spawn(async move {
-            while let Ok((tcp, remote_addr)) = listener.accept().await {
-                let tx = accept_events.clone();
-                tokio::spawn(async move {
-                    match tokio_tungstenite::accept_async(tcp).await {
-                        Ok(ws) => {
-                            let _ = tx.send(LanEvent::InboundConnection {
-                                remote_addr,
-                                stream: Box::new(ws),
-                            });
-                        }
-                        Err(err) => {
-                            tracing::debug!(%remote_addr, %err, "LAN websocket handshake failed");
-                        }
+impl Discovery {
+    pub fn start(
+        device_id: &str,
+        name: &str,
+        port: u16,
+        events: mpsc::Sender<LanEvent>,
+    ) -> Result<Self, mdns_sd::Error> {
+        let daemon = ServiceDaemon::new()?;
+        let receiver = daemon.browse(SERVICE)?;
+        let own = device_id.to_string();
+        // It ends when the daemon does.
+        let thread = std::thread::Builder::new().name("connect-mdns".into());
+        let spawned = thread.spawn(move || {
+            let mut known: HashMap<String, String> = HashMap::new();
+            while let Ok(event) = receiver.recv() {
+                let event = match event {
+                    ServiceEvent::ServiceResolved(info) => {
+                        let Some(found) = found(&info).filter(|f| f.device_id != own) else {
+                            continue;
+                        };
+                        known.insert(info.get_fullname().into(), found.device_id.clone());
+                        LanEvent::Up(found)
                     }
-                });
+                    ServiceEvent::ServiceRemoved(_, fullname) => match known.remove(&fullname) {
+                        Some(device_id) => LanEvent::Down(device_id),
+                        None => continue,
+                    },
+                    _ => continue,
+                };
+                if events.blocking_send(event).is_err() {
+                    break;
+                }
             }
         });
-
-        let (daemon, fullname) = start_mdns(
-            local_port,
-            &device_id,
-            &device_name,
-            platform,
-            &room_preview,
-            events,
-        );
-
-        Ok(Self {
+        if let Err(error) = spawned {
+            let _ = daemon.shutdown();
+            return Err(mdns_sd::Error::Msg(error.to_string()));
+        }
+        let mut discovery = Self {
             daemon,
-            fullname,
-            local_port,
-        })
-    }
-
-    pub fn update_registration(
-        &mut self,
-        device_id: &str,
-        device_name: &str,
-        platform: DevicePlatform,
-        room_preview: &str,
-    ) {
-        let Some(daemon) = &self.daemon else {
-            return;
+            device_id: device_id.to_string(),
+            port,
+            fullname: None,
         };
+        discovery.announce(name);
+        Ok(discovery)
+    }
+
+    /// Announces this device, under a new name if it already was.
+    pub fn announce(&mut self, name: &str) {
         if let Some(old) = self.fullname.take() {
-            let _ = daemon.unregister(&old);
+            let _ = self.daemon.unregister(&old);
         }
-        if let Some(fullname) = register_service(
-            daemon,
-            self.local_port,
-            device_id,
-            device_name,
-            platform,
-            room_preview,
-        ) {
-            self.fullname = Some(fullname);
-        }
-    }
-
-    pub fn shutdown(&mut self) {
-        if let (Some(daemon), Some(fullname)) = (self.daemon.take(), self.fullname.take()) {
-            let _ = daemon.unregister(&fullname);
-            let _ = daemon.shutdown();
-        } else if let Some(daemon) = self.daemon.take() {
-            let _ = daemon.shutdown();
+        let instance = format!("am-{}", &self.device_id[..12]);
+        let properties = [
+            ("id", self.device_id.as_str()),
+            ("name", name),
+            ("os", std::env::consts::OS),
+            ("ver", "2"),
+        ];
+        let host = format!("{instance}.local.");
+        let registered =
+            ServiceInfo::new(SERVICE, &instance, &host, "", self.port, &properties[..]).and_then(
+                |info| {
+                    let info = info.enable_addr_auto();
+                    let fullname = info.get_fullname().to_string();
+                    self.daemon.register(info).map(|()| fullname)
+                },
+            );
+        match registered {
+            Ok(fullname) => self.fullname = Some(fullname),
+            Err(error) => tracing::warn!(%error, "announcing this device failed"),
         }
     }
 }
 
-impl Drop for LanService {
+impl Drop for Discovery {
     fn drop(&mut self) {
-        self.shutdown();
+        if let Some(fullname) = self.fullname.take() {
+            let _ = self.daemon.unregister(&fullname);
+        }
+        let _ = self.daemon.shutdown();
     }
 }
 
-fn start_mdns(
-    port: u16,
-    device_id: &str,
-    device_name: &str,
-    platform: DevicePlatform,
-    room_preview: &str,
-    events: mpsc::UnboundedSender<LanEvent>,
-) -> (Option<ServiceDaemon>, Option<String>) {
-    let daemon = match ServiceDaemon::new() {
-        Ok(d) => d,
-        Err(err) => {
-            tracing::warn!(%err, "mDNS daemon unavailable; LAN auto-discovery disabled");
-            return (None, None);
-        }
-    };
-    let fullname = register_service(
-        &daemon,
-        port,
-        device_id,
-        device_name,
-        platform,
-        room_preview,
-    );
-    let receiver = match daemon.browse(SERVICE_TYPE) {
-        Ok(rx) => rx,
-        Err(err) => {
-            tracing::warn!(%err, "mDNS browse failed");
-            return (Some(daemon), fullname);
-        }
-    };
-    let own_id = device_id.to_string();
-    std::thread::Builder::new()
-        .name("am-connect-mdns".into())
-        .spawn(move || {
-            let mut by_fullname: HashMap<String, String> = HashMap::new();
-            while let Ok(ev) = receiver.recv() {
-                match ev {
-                    ServiceEvent::ServiceResolved(info) => {
-                        let Some(id) = info.get_property_val_str("id").map(str::to_string) else {
-                            continue;
-                        };
-                        if id == own_id {
-                            continue;
-                        }
-                        let Some(ip) = info
-                            .get_addresses_v4()
-                            .into_iter()
-                            .next()
-                            .map(|ip| std::net::IpAddr::V4(*ip))
-                            .or_else(|| info.get_addresses().iter().next().copied())
-                        else {
-                            continue;
-                        };
-                        let name = info
-                            .get_property_val_str("name")
-                            .unwrap_or("Apple Music Device")
-                            .to_string();
-                        let platform = parse_platform(info.get_property_val_str("plat"));
-                        let room_preview = info
-                            .get_property_val_str("acct")
-                            .unwrap_or_default()
-                            .to_string();
-                        let addr = SocketAddr::new(ip, info.get_port());
-                        by_fullname.insert(info.get_fullname().to_string(), id.clone());
-                        if events
-                            .send(LanEvent::PeerUp(LanDiscoveredPeer {
-                                device_id: id,
-                                name,
-                                platform,
-                                addr,
-                                room_preview,
-                            }))
-                            .is_err()
-                        {
-                            break;
-                        }
-                    }
-                    ServiceEvent::ServiceRemoved(_, fullname) => {
-                        if let Some(id) = by_fullname.remove(&fullname) {
-                            if events.send(LanEvent::PeerDown { device_id: id }).is_err() {
-                                break;
-                            }
-                        }
-                    }
-                    _ => {}
-                }
-            }
-        })
-        .ok();
-
-    (Some(daemon), fullname)
-}
-
-fn register_service(
-    daemon: &ServiceDaemon,
-    port: u16,
-    device_id: &str,
-    device_name: &str,
-    platform: DevicePlatform,
-    room_preview: &str,
-) -> Option<String> {
-    let instance_name = format!("am-{}", &device_id[..device_id.len().min(8)]);
-    let host_label = format!("{instance_name}.local.");
-    let plat = match platform {
-        DevicePlatform::Windows => "windows",
-        DevicePlatform::Linux => "linux",
-        DevicePlatform::MacOs => "macos",
-        DevicePlatform::Android => "android",
-        DevicePlatform::TvOs => "tvos",
-        DevicePlatform::Unknown => "unknown",
-    };
-    let props = [
-        ("id", device_id),
-        ("name", device_name),
-        ("plat", plat),
-        ("acct", room_preview),
-        ("ver", "1"),
-    ];
-    let info = ServiceInfo::new(
-        SERVICE_TYPE,
-        &instance_name,
-        &host_label,
-        "",
-        port,
-        &props[..],
-    )
-    .ok()?
-    .enable_addr_auto();
-    let fullname = info.get_fullname().to_string();
-    if let Err(err) = daemon.register(info) {
-        tracing::warn!(%err, "failed to register mDNS service");
+fn found(info: &ServiceInfo) -> Option<Found> {
+    if info.get_property_val_str("ver") != Some("2") {
         return None;
     }
-    Some(fullname)
-}
-
-fn parse_platform(raw: Option<&str>) -> DevicePlatform {
-    match raw {
-        Some("windows") => DevicePlatform::Windows,
-        Some("linux") => DevicePlatform::Linux,
-        Some("macos") => DevicePlatform::MacOs,
-        Some("android") => DevicePlatform::Android,
-        Some("tvos") => DevicePlatform::TvOs,
-        _ => DevicePlatform::Unknown,
+    let device_id = info.get_property_val_str("id")?;
+    if device_id.len() != 32 || !device_id.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return None;
     }
+    let mut addrs: Vec<SocketAddr> = info
+        .get_addresses_v4()
+        .into_iter()
+        .map(|ip| SocketAddr::new(IpAddr::V4(*ip), info.get_port()))
+        .filter(|addr| is_nearby(addr.ip()))
+        .collect();
+    if addrs.is_empty() {
+        return None;
+    }
+    addrs.sort();
+    addrs.truncate(4);
+    Some(Found {
+        device_id: device_id.to_string(),
+        name: clean_name(info.get_property_val_str("name").unwrap_or_default()),
+        platform: DevicePlatform::parse(info.get_property_val_str("os").unwrap_or_default()),
+        addrs,
+    })
 }
 
-pub async fn send_frame<S>(sink: &mut S, frame: &PeerFrame) -> Result<()>
-where
-    S: SinkExt<Message, Error = tokio_tungstenite::tungstenite::Error> + Unpin,
-{
-    let json = serde_json::to_string(frame)?;
-    sink.send(Message::Text(json.into())).await?;
-    Ok(())
-}
+#[cfg(test)]
+mod tests {
+    use super::*;
 
-pub async fn recv_frame<S>(stream: &mut S) -> Option<PeerFrame>
-where
-    S: StreamExt<Item = std::result::Result<Message, tokio_tungstenite::tungstenite::Error>>
-        + Unpin,
-{
-    while let Some(msg) = stream.next().await {
-        match msg {
-            Ok(Message::Text(text)) => {
-                if let Ok(frame) = serde_json::from_str::<PeerFrame>(&text) {
-                    return Some(frame);
-                }
-            }
-            Ok(Message::Close(_)) => return None,
-            Ok(_) => continue,
-            Err(_) => return None,
+    #[test]
+    fn only_addresses_of_the_local_network_are_nearby() {
+        for (ip, nearby) in [
+            ("192.168.1.4", true),
+            ("10.0.0.1", true),
+            ("169.254.3.3", true),
+            ("127.0.0.1", true),
+            ("8.8.8.8", false),
+            ("100.64.0.1", false),
+            ("::ffff:8.8.8.8", false),
+            ("2001:db8::1", false),
+        ] {
+            assert_eq!(is_nearby(ip.parse().unwrap()), nearby, "{ip}");
         }
     }
-    None
 }

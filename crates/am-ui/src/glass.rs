@@ -306,7 +306,7 @@ fn dispatch_message(
             app.notification_count(),
             app.dark,
             app.now.as_ref().map(|track| track.id.clone()),
-            app.connect.ui_fingerprint(),
+            app.connect.fingerprint(),
         )
     };
     let task = app.lock().update(message);
@@ -327,7 +327,7 @@ fn dispatch_message(
                 app.notification_count(),
                 app.dark,
                 app.now.as_ref().map(|track| track.id.clone()),
-                app.connect.ui_fingerprint(),
+                app.connect.fingerprint(),
             )
             || (is_account_sync && app.account_sync_changed)
     };
@@ -481,9 +481,8 @@ struct GlassApp {
     library_tab: usize,
     text_editing: bool,
     lastfm_form: Option<crate::lastfm::Keys>,
-    connect_name: String,
-    connect_relay: String,
-    connect_synced: bool,
+    /// The name of this device while it is being changed.
+    connect_name: Option<String>,
     /// Recent requests for song artist and album IDs.
     links_requested: requests::Requests,
     playlist_view: crate::playlist_view::PlaylistView,
@@ -2212,9 +2211,7 @@ pub fn run(services: Arc<Services>, link: Option<String>) -> Result<(), String> 
             library_tab: 0,
             text_editing: false,
             lastfm_form: None,
-            connect_name: String::new(),
-            connect_relay: String::new(),
-            connect_synced: false,
+            connect_name: None,
             links_requested: Default::default(),
             playlist_view: Default::default(),
             library_tools: Default::default(),
@@ -2579,9 +2576,7 @@ pub(crate) mod preview_tests {
             library_tab: 0,
             text_editing: false,
             lastfm_form: None,
-            connect_name: String::new(),
-            connect_relay: String::new(),
-            connect_synced: false,
+            connect_name: None,
             links_requested: Default::default(),
             playlist_view: Default::default(),
             library_tools: Default::default(),
@@ -4180,9 +4175,7 @@ pub(crate) mod preview_tests {
             library_tab: 0,
             text_editing: false,
             lastfm_form: None,
-            connect_name: String::new(),
-            connect_relay: String::new(),
-            connect_synced: false,
+            connect_name: None,
             links_requested: Default::default(),
             playlist_view: Default::default(),
             library_tools: Default::default(),

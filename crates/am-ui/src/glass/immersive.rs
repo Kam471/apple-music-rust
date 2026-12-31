@@ -323,7 +323,8 @@ impl GlassApp {
         ui.interact(ui.make_id("ground"), area, Sense::Click);
         let (parts, show) = {
             let config = app.services.config.lock();
-            (config.ui.immersive, config.ui.immersive_buttons)
+            let buttons = super::connect::shown(config.ui.immersive_buttons, &config);
+            (config.ui.immersive, buttons)
         };
         self.immersive_backdrop(ui, app, area, parts);
         if parts.edge_light {

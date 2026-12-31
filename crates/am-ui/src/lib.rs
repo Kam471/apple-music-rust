@@ -1814,7 +1814,7 @@ impl App {
     }
 
     fn session_state(&self) -> session::SessionState {
-        session::SessionState {
+        let mut state = session::SessionState {
             window_size: self.window_size,
             screen: self.screen.clone(),
             queue: self.queue.clone(),
@@ -1830,7 +1830,21 @@ impl App {
             queue_source: self.queue_source.clone(),
             add_only_here: self.add_only_here,
             collapsed_sections: self.collapsed_sections.clone(),
+        };
+        // The queue of the device under control is not of this one.
+        if let Some(aside) = self.connect.aside() {
+            state.queue = aside.queue.clone();
+            state.queue_index = aside.queue_index;
+            state.current_track = aside.now.clone();
+            state.position_ms = aside.position_ms;
+            state.shuffle = aside.shuffle;
+            state.unshuffled = aside.unshuffled.clone();
+            state.repeat = aside.repeat;
+            state.transport = session::SessionTransport::Paused;
+            state.station = aside.station.clone();
+            state.queue_source = aside.queue_source.clone();
         }
+        state
     }
 
     /// Writes the complete interface state, including the final playback
@@ -1872,6 +1886,8 @@ impl App {
         if self
             .last_session_save
             .is_some_and(|last| last.elapsed() < Duration::from_secs(2))
+            // Already saved, and it doesn't change until the control ends.
+            || self.is_remote_controlling()
         {
             return;
         }
@@ -2495,6 +2511,9 @@ impl App {
     }
 
     fn update(&mut self, message: Message) -> Task<Message> {
+        if self.goes_to_remote(&message) {
+            return Task::none();
+        }
         // An explicit playback choice takes precedence over a playlist still loading.
         if self.play_after_load.is_some()
             && matches!(
@@ -3465,14 +3484,6 @@ impl App {
                 if track.info.unavailable {
                     return Task::none();
                 }
-                if self.is_remote_controlling() {
-                    self.send_remote_command(am_connect::RemoteCommand::PlayTracks {
-                        tracks: vec![*track],
-                        start: 0,
-                        queue_source: None,
-                    });
-                    return Task::none();
-                }
                 self.skipped = 0;
                 let station_track = self.station_queue_track(track.as_ref()).filter(|_| {
                     matches!(&self.screen, Screen::Queue)
@@ -3488,26 +3499,8 @@ impl App {
                 self.station = None;
                 return self.play(*track);
             }
-            Message::PlayFound { tracks, start } => {
-                if self.is_remote_controlling() {
-                    self.send_remote_command(am_connect::RemoteCommand::PlayTracks {
-                        tracks,
-                        start,
-                        queue_source: self.page_title(),
-                    });
-                    return Task::none();
-                }
-                return self.play_found(tracks, start);
-            }
+            Message::PlayFound { tracks, start } => return self.play_found(tracks, start),
             Message::PlayTracks { tracks, start } => {
-                if self.is_remote_controlling() {
-                    self.send_remote_command(am_connect::RemoteCommand::PlayTracks {
-                        tracks,
-                        start,
-                        queue_source: self.page_title(),
-                    });
-                    return Task::none();
-                }
                 if tracks.is_empty() {
                     return self.play_tracks(tracks, start);
                 }
@@ -3546,11 +3539,7 @@ impl App {
             }
             Message::QueueAdd(tracks) => {
                 let count = tracks.len();
-                if self.is_remote_controlling() {
-                    self.send_remote_command(am_connect::RemoteCommand::Enqueue { tracks });
-                } else {
-                    self.enqueue(tracks);
-                }
+                self.enqueue(tracks);
                 let status = if count == 1 {
                     tr("Song added to the end of the queue").into()
                 } else {
@@ -3560,13 +3549,7 @@ impl App {
                 self.notify(Icon::Check, status);
             }
             Message::QueueAddFirst(track) => {
-                if self.is_remote_controlling() {
-                    self.send_remote_command(am_connect::RemoteCommand::PlayNext {
-                        tracks: vec![track.clone()],
-                    });
-                } else {
-                    self.enqueue_first(track.clone());
-                }
+                self.enqueue_first(track.clone());
                 let status = fill("“{0}” will play next", &[&track.title]);
                 self.status = Some(status.clone());
                 self.notify(Icon::Check, status);
@@ -3690,9 +3673,6 @@ impl App {
             // The keys that stop the music stop the video in front of it.
             Message::TogglePlay if self.video.open.is_some() => self.video.toggles += 1,
             Message::TogglePlay => {
-                if self.send_remote_command(am_connect::RemoteCommand::TogglePlay) {
-                    return Task::none();
-                }
                 self.cancel_restore();
                 if self.stop_loading() {
                     return Task::none();
@@ -3718,18 +3698,12 @@ impl App {
                 }
             }
             Message::Pause => {
-                if self.send_remote_command(am_connect::RemoteCommand::Pause) {
-                    return Task::none();
-                }
                 self.cancel_restore();
                 if !self.stop_loading() {
                     self.services.engine.pause();
                 }
             }
             Message::Next => {
-                if self.send_remote_command(am_connect::RemoteCommand::Next) {
-                    return Task::none();
-                }
                 self.cancel_restore();
                 self.skipped = 0;
                 if self.should_refill_station() {
@@ -3741,9 +3715,6 @@ impl App {
                 return self.queue_ended();
             }
             Message::Previous => {
-                if self.send_remote_command(am_connect::RemoteCommand::Previous) {
-                    return Task::none();
-                }
                 self.skipped = 0;
                 // Use the actual playhead, even while dragging the scrubber. A
                 // second press sees zero right away and goes back one song.
@@ -3763,15 +3734,6 @@ impl App {
                 }
             }
             Message::Seek(ms) => {
-                if self.is_remote_controlling() {
-                    self.scrubbing = None;
-                    let target = f32_to_ms(ms);
-                    self.position_ms = target;
-                    self.send_remote_command(am_connect::RemoteCommand::Seek {
-                        position_ms: target,
-                    });
-                    return Task::none();
-                }
                 self.cancel_restore();
                 self.scrubbing = None;
                 self.position_ms = f32_to_ms(ms);
@@ -3781,16 +3743,6 @@ impl App {
                     .seek(Duration::from_millis(f32_to_ms(ms)));
             }
             Message::SeekReleased => {
-                if self.is_remote_controlling() {
-                    if let Some(ms) = self.scrubbing.take() {
-                        let target = f32_to_ms(ms);
-                        self.position_ms = target;
-                        self.send_remote_command(am_connect::RemoteCommand::Seek {
-                            position_ms: target,
-                        });
-                    }
-                    return Task::none();
-                }
                 self.cancel_restore();
                 if let Some(ms) = self.scrubbing.take() {
                     let target = Duration::from_millis(f32_to_ms(ms));
@@ -3802,13 +3754,6 @@ impl App {
             }
             Message::ScrubberMoved(ms) => self.scrubbing = Some(ms),
             Message::SetVolume(value) => {
-                if self.is_remote_controlling() {
-                    self.volume = value;
-                    self.send_remote_command(am_connect::RemoteCommand::SetVolume {
-                        volume: value,
-                    });
-                    return Task::none();
-                }
                 let gain = volume::gain(value);
                 self.volume = value;
                 self.services.engine.set_volume(gain);
@@ -3825,26 +3770,8 @@ impl App {
                 };
                 self.services.ram_cache.set_enabled(enabled);
             }
-            Message::ToggleShuffle => {
-                if self.is_remote_controlling() {
-                    let next = !self.shuffle;
-                    self.send_remote_command(am_connect::RemoteCommand::SetShuffle {
-                        enabled: next,
-                    });
-                    return Task::none();
-                }
-                self.toggle_shuffle();
-            }
+            Message::ToggleShuffle => self.toggle_shuffle(),
             Message::CycleRepeat => {
-                if self.is_remote_controlling() {
-                    let next = match self.repeat {
-                        Repeat::Off => am_connect::RepeatMode::All,
-                        Repeat::All => am_connect::RepeatMode::One,
-                        Repeat::One => am_connect::RepeatMode::Off,
-                    };
-                    self.send_remote_command(am_connect::RemoteCommand::SetRepeat { mode: next });
-                    return Task::none();
-                }
                 self.repeat = match self.repeat {
                     Repeat::Off => Repeat::All,
                     Repeat::All => Repeat::One,
@@ -3861,13 +3788,7 @@ impl App {
                     return self.expect_similar(&track);
                 }
             }
-            Message::MoveQueued { from, to } => {
-                if self.is_remote_controlling() {
-                    self.send_remote_command(am_connect::RemoteCommand::MoveQueueItem { from, to });
-                    return Task::none();
-                }
-                self.move_upcoming(from, to);
-            }
+            Message::MoveQueued { from, to } => self.move_upcoming(from, to),
             Message::SetPlaylistSort(id, sort) => self.set_playlist_sort(id, sort),
             Message::SetSongSort(sort) => self.set_song_sort(sort),
             Message::SetAlbumSort(sort) => self.services.config.lock().ui.album_sort = sort,
@@ -3879,10 +3800,6 @@ impl App {
                 }
             }
             Message::PlayQueued(index) => {
-                if self.is_remote_controlling() {
-                    self.send_remote_command(am_connect::RemoteCommand::JumpTo { index });
-                    return Task::none();
-                }
                 let Some(track) = self.queue.get(index).cloned() else {
                     return Task::none();
                 };
@@ -3959,7 +3876,7 @@ impl App {
                 self.services.engine.reconfigure(self.open_mode(), device);
             }
             Message::LoadLyrics(id) => {
-                if am_applemusic::radio::is_radio(&id) {
+                if am_applemusic::radio::is_radio(&id) || am_connect::protocol::is_elsewhere(&id) {
                     self.lyrics_missing = true;
                     return Task::none();
                 }
@@ -4665,10 +4582,9 @@ impl App {
     /// The returned task must be spawned by the caller: dropping it would leave the
     /// UI on the next track while the engine keeps playing the old one (or nothing).
     fn apply_engine_event(&mut self, event: Event) -> Task<Message> {
+        // The player shows another device: what is left of the song that was
+        // here must not change it.
         if self.is_remote_controlling() {
-            if matches!(event, Event::TransportChanged(Transport::Playing)) {
-                self.services.engine.pause();
-            }
             return Task::none();
         }
         // While a saved track is being restored, early engine events must not
@@ -4908,6 +4824,9 @@ impl App {
     }
 
     fn play_with_end_reason(&mut self, track: Track, end_reason_type: u8) -> Task<Message> {
+        if self.is_remote_controlling() {
+            return self.play_tracks(vec![track], 0);
+        }
         // Any explicit play action supersedes a startup restore.
         self.cancel_restore();
         let end_reason_type = if self.transport == Transport::Ended {

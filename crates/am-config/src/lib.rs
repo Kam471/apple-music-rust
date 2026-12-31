@@ -837,30 +837,18 @@ fn is_zero_u16(value: &u16) -> bool {
     *value == 0
 }
 
-/// Spotify Connect-style multi-device discovery, remote control, and handoff.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+/// Control of the playback between devices of the same network.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct ConnectConfig {
+    /// Off, nothing listens and nothing is announced.
     pub enabled: bool,
+    /// The name of the computer when missing.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub device_name: Option<String>,
-    pub lan_discovery: bool,
+    /// 0 for any free one.
     #[serde(skip_serializing_if = "is_zero_u16")]
     pub port: u16,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub relay_url: Option<String>,
-}
-
-impl Default for ConnectConfig {
-    fn default() -> Self {
-        Self {
-            enabled: true,
-            device_name: None,
-            lan_discovery: true,
-            port: 0,
-            relay_url: None,
-        }
-    }
 }
 
 /// Whole configuration document.

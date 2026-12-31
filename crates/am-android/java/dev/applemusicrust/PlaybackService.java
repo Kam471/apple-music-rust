@@ -5,43 +5,14 @@ import android.app.NotificationChannel;
 import android.app.NotificationManager;
 import android.app.PendingIntent;
 import android.app.Service;
-import android.content.Context;
 import android.content.Intent;
 import android.content.pm.ServiceInfo;
-import android.net.wifi.WifiManager;
 import android.os.Build;
 import android.os.IBinder;
 
 /** Keeps the process, and with it the music, alive in the background. */
 public class PlaybackService extends Service {
     private static final String CHANNEL = "playback";
-    private WifiManager.MulticastLock multicastLock;
-
-    @Override
-    public void onCreate() {
-        super.onCreate();
-        try {
-            WifiManager wifi = (WifiManager) getApplicationContext().getSystemService(Context.WIFI_SERVICE);
-            if (wifi != null) {
-                multicastLock = wifi.createMulticastLock("apple-music-rust-connect");
-                multicastLock.setReferenceCounted(false);
-                multicastLock.acquire();
-            }
-        } catch (Throwable ignored) {
-            // Best-effort: emulators or devices without Wi-Fi may not grant multicast lock.
-        }
-    }
-
-    @Override
-    public void onDestroy() {
-        try {
-            if (multicastLock != null && multicastLock.isHeld()) {
-                multicastLock.release();
-            }
-        } catch (Throwable ignored) {
-        }
-        super.onDestroy();
-    }
 
     @Override
     public int onStartCommand(Intent intent, int flags, int startId) {

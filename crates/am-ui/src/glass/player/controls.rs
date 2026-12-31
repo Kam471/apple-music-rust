@@ -80,6 +80,7 @@ impl GlassApp {
         ui: &mut Ui,
         immersive: bool,
         current: PlayerButtons,
+        connect_on: bool,
     ) {
         let mut buttons = current;
         let title = tr("Player Controls");
@@ -105,12 +106,19 @@ impl GlassApp {
                                 (tr("Favourites"), &mut buttons.favourite),
                                 (tr("Volume"), &mut buttons.volume),
                                 (tr("Audio Effects"), &mut buttons.effects),
-                                (tr("Connect"), &mut buttons.connect),
                                 (tr("Queue"), &mut buttons.queue),
                             ] {
                                 if ui.add(MenuItem::new(label).checked(*visible)).clicked() {
                                     *visible = !*visible;
                                 }
+                            }
+                            let connect = tr("Other Devices");
+                            if connect_on
+                                && ui
+                                    .add(MenuItem::new(connect).checked(buttons.connect))
+                                    .clicked()
+                            {
+                                buttons.connect = !buttons.connect;
                             }
                             if !immersive
                                 && ui
