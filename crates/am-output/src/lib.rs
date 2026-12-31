@@ -214,14 +214,17 @@ pub fn open(
     }
 }
 
-/// Initialises COM as single-threaded on the calling thread.
-///
-/// `winit` needs the thread that owns the window to be STA; our audio threads want MTA.
-/// Calling this before the UI starts keeps both happy, and every later per-thread
-/// initialisation notices the mode is already set and leaves it alone.
-pub fn init_com_sta() {
-    #[cfg(windows)]
-    wasapi::init_com_sta();
+#[cfg(windows)]
+pub use wasapi::{init_com_sta, ComApartment};
+
+/// A no-op guard for platforms without COM.
+#[cfg(not(windows))]
+pub struct ComApartment;
+
+/// Keep the same startup interface on every desktop platform.
+#[cfg(not(windows))]
+pub fn init_com_sta() -> Result<ComApartment, OutputError> {
+    Ok(ComApartment)
 }
 
 /// Finds in `devices` the one that was chosen, even if it was in the list of the other

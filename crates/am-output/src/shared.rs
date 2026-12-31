@@ -197,6 +197,25 @@ fn host() -> cpal::Host {
     cpal::default_host()
 }
 
+/// A resolved default comes back from the engine as an explicit key.
+/// Only use the current default when that key still matches.
+fn open_device(host: &cpal::Host, key: Option<&str>) -> Result<cpal::Device, OutputError> {
+    let default = host.default_output_device();
+    let Some(key) = key else {
+        return default.ok_or(OutputError::NoDevice);
+    };
+    if let Some(device) = default.filter(|d| device_key(d).is_ok_and(|k| k == key)) {
+        return Ok(device);
+    }
+    host.output_devices()
+        .map_err(|e| OutputError::Backend {
+            backend: "cpal",
+            message: e.to_string(),
+        })?
+        .find(|d| device_key(d).is_ok_and(|k| k == key))
+        .ok_or_else(|| OutputError::DeviceNotFound(key.to_owned()))
+}
+
 /// Opens a shared stream.
 ///
 /// The requested format is used verbatim when the device supports it; otherwise the
@@ -206,19 +225,7 @@ pub fn open(
     packer: Box<dyn Packer>,
 ) -> Result<Box<dyn AudioSink>, OutputError> {
     let host = host();
-    let device = match &request.device {
-        None => host.default_output_device().ok_or(OutputError::NoDevice)?,
-        Some(key) => {
-            let wanted = key.clone();
-            host.output_devices()
-                .map_err(|e| OutputError::Backend {
-                    backend: "cpal",
-                    message: e.to_string(),
-                })?
-                .find(|d| device_key(d).is_ok_and(|k| k == wanted))
-                .ok_or(OutputError::DeviceNotFound(key.clone()))?
-        }
-    };
+    let device = open_device(&host, request.device.as_deref())?;
 
     let source_kind = request.samples;
     let chosen_kind = container_kind(request.format.sample_kind);
@@ -347,18 +354,22 @@ fn named() -> Result<Vec<(cpal::Device, DeviceInfo)>, OutputError> {
     })?;
     let named = devices.filter_map(|device| {
         let key = device_key(&device).ok()?;
-        let info = DeviceInfo {
-            is_default: default_key.as_deref() == Some(key.as_str()),
-            name: key.clone(),
-            formats: Vec::new(),
-            max_channels: 2,
-            exclusive_capable: false,
-            open_modes: vec![OpenMode::Shared],
-            key,
-        };
-        Some((device, info))
+        let is_default = default_key.as_deref() == Some(key.as_str());
+        Some((device, device_info(key, is_default)))
     });
     Ok(named.collect())
+}
+
+fn device_info(key: String, is_default: bool) -> DeviceInfo {
+    DeviceInfo {
+        is_default,
+        name: key.clone(),
+        formats: Vec::new(),
+        max_channels: 2,
+        exclusive_capable: false,
+        open_modes: vec![OpenMode::Shared],
+        key,
+    }
 }
 
 /// What each device said it takes, by its key. The answer takes from a fifth of a
@@ -399,6 +410,21 @@ pub fn enumerate() -> Result<Vec<DeviceInfo>, OutputError> {
 
 /// The device `wanted`, or the default one, without asking anything to the others.
 pub fn find(wanted: Option<&str>) -> Result<Option<DeviceInfo>, OutputError> {
+    if wanted.is_none() {
+        // In CPAL, iterating output_devices probes the formats of every
+        // candidate. On ALSA that can also open unrelated PCM devices.
+        let Some(device) = host().default_output_device() else {
+            return Ok(None);
+        };
+        let Ok(key) = device_key(&device) else {
+            return Ok(None);
+        };
+        let default = described((device, device_info(key, true)));
+        // Match the output_devices filter, including a default with no
+        // usable output reported on a machine without a sound card.
+        return Ok((!default.formats.is_empty()).then_some(default));
+    }
+    // An explicit choice can also be the key of another backend.
     let mut devices = named()?;
     let infos: Vec<_> = devices.iter().map(|(_, info)| info.clone()).collect();
     let Some(key) = super::wanted(&infos, wanted).map(|info| info.key.clone()) else {
@@ -619,6 +645,10 @@ mod tests {
         let begun = std::time::Instant::now();
         assert_eq!(find(None).expect("devices").as_ref(), default);
         println!("the default device was found in {:?}", begun.elapsed());
+        if let Some(default) = default {
+            let selected = open_device(&host(), Some(&default.key)).expect("resolved default");
+            assert_eq!(device_key(&selected).expect("name"), default.key);
+        }
         for device in &all {
             let found = find(Some(&device.key)).expect("devices");
             assert_eq!(found.map(|found| found.key), Some(device.key.clone()));
