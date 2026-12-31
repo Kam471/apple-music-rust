@@ -2240,6 +2240,7 @@ pub(crate) mod preview_tests {
     mod artwork_contrast;
     mod narrow_player;
     mod preferences;
+    mod selected_label;
     mod side_buttons;
     mod smart_playlist_pages;
     mod square_covers;
