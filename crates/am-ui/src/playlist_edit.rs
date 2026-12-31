@@ -375,6 +375,7 @@ impl App {
                         .retain(|p| p.apple_id.as_deref() != Some(playlist.as_str()));
                     self.playlist_links.remove(&playlist);
                     self.cover_uploads.remove(&playlist);
+                    self.set_playlist_shuffle(&playlist, false);
                     // If either view was open, go back to the playlists.
                     if open {
                         return Task::done(Message::Navigate(Screen::Playlists));
@@ -393,11 +394,13 @@ impl App {
                     // linked to it.
                     self.local_playlists
                         .retain(|p| local_playlist_id(p.id) != playlist);
+                    self.set_playlist_shuffle(&playlist, false);
                     let removed_from_account = matches!(cloud_result, Some(Ok(())));
                     if let Some(id) = &cloud_id {
                         self.playlist_links.remove(id);
                         if removed_from_account {
                             self.cover_uploads.remove(id);
+                            self.set_playlist_shuffle(id, false);
                             self.playlists.retain(|p| p.id.0 != *id);
                         }
                     }
