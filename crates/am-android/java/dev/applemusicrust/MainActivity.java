@@ -145,6 +145,13 @@ public class MainActivity extends NativeActivity {
     }
 
     /** Called from Rust JNI to show or hide the Android soft keyboard. */
+    public void keepScreenAwake(boolean awake) {
+        runOnUiThread(() -> {
+            if (awake) getWindow().addFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+            else getWindow().clearFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        });
+    }
+
     public void showSoftKeyboard(boolean show) {
         imeWanted = show;
         mainHandler.post(() -> {

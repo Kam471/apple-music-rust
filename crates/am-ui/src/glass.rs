@@ -2043,6 +2043,15 @@ impl AppTrait for GlassApp {
         #[cfg(any(target_os = "linux", target_os = "macos"))]
         self.handle_window_input(ctx, phone::back_inset(&app, metrics, self.window_buttons));
         let lyrics = matches!(app.screen, Screen::Lyrics);
+        #[cfg(target_os = "android")]
+        {
+            let awake = lyrics || self.big_player.open;
+            let key = Id::new("android-screen-awake");
+            if ctx.get::<Option<bool>>(key) != Some(awake) {
+                am_platform::keep_screen_awake(awake);
+                ctx.set(key, Some(awake));
+            }
+        }
         self.draw_window_buttons(ctx, app.dark || lyrics);
         let (left, right) = shell::title_insets(self.window_buttons);
         let left = left.max(phone::back_inset(&app, metrics, self.window_buttons));

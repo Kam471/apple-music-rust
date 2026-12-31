@@ -371,3 +371,29 @@ mod tests {
         assert_eq!(sink.describe(), "none");
     }
 }
+
+/// Keep lyric reading visible while its Activity is in the foreground.
+#[cfg(target_os = "android")]
+pub fn keep_screen_awake(awake: bool) {
+    use jni::{
+        objects::{JObject, JValue},
+        JavaVM,
+    };
+    let Some((vm, activity)) = android_activity() else {
+        return;
+    };
+    let Ok(vm) = (unsafe { JavaVM::from_raw(vm.cast()) }) else {
+        return;
+    };
+    let Ok(mut env) = vm.attach_current_thread() else {
+        return;
+    };
+    let activity = unsafe { JObject::from_raw(activity.cast()) };
+    let _ = env.call_method(
+        &activity,
+        "keepScreenAwake",
+        "(Z)V",
+        &[JValue::Bool(awake.into())],
+    );
+    std::mem::forget(activity);
+}
