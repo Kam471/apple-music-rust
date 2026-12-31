@@ -16,8 +16,7 @@ use winit::window::Theme as WinitTheme;
 use winit::window::{CursorIcon, Window, WindowId};
 
 use crate::color::Color;
-#[cfg(any(target_os = "android", target_os = "tvos"))]
-use crate::no_clipboard as arboard;
+use crate::clipboard::Clipboard;
 use crate::context::{Context, Cursor, HostCommand, Waker};
 use crate::geometry::{Rect, Vec2, vec2};
 pub use crate::gpu::{FrameStats, Quality};
@@ -326,7 +325,7 @@ struct Host<A: App> {
     last: Instant,
     next_frame: Option<Instant>,
     info: FrameInfo,
-    clipboard: Option<arboard::Clipboard>,
+    clipboard: Option<Clipboard>,
     redraw: bool,
     was_animating: bool,
     error: Option<String>,
@@ -618,6 +617,11 @@ impl<A: App> Host<A> {
             None => attrs,
         };
         let window = Arc::new(el.create_window(attrs).map_err(|e| e.to_string())?);
+        // On Wayland it has to watch the keyboard from before the window gets
+        // it: without the last key press it can neither read nor copy.
+        if on_wayland(&window) && self.clipboard.is_none() {
+            self.clipboard = Clipboard::new(&window);
+        }
         let proxy = self.proxy.clone();
         self.ctx.set_waker(Waker(Arc::new(move || {
             let _ = proxy.send_event(HostEvent::Wake);
@@ -868,6 +872,15 @@ impl<A: App> Host<A> {
         }
     }
 
+    /// Except on Wayland, made the first time it is needed. Then kept: what
+    /// was copied stays available only as long as it lives.
+    fn clipboard(&mut self) -> Option<&mut Clipboard> {
+        if self.clipboard.is_none() {
+            self.clipboard = Clipboard::new(&self.live.as_ref()?.window);
+        }
+        self.clipboard.as_mut()
+    }
+
     fn run_commands(&mut self, el: &ActiveEventLoop) {
         // One command can lead to another: closing the window may hide it.
         while !self.ctx.host_commands.is_empty() {
@@ -879,11 +892,8 @@ impl<A: App> Host<A> {
         for c in std::mem::take(&mut self.ctx.host_commands) {
             match c {
                 HostCommand::Copy(s) => {
-                    if self.clipboard.is_none() {
-                        self.clipboard = arboard::Clipboard::new().ok();
-                    }
-                    if let Some(cb) = &mut self.clipboard {
-                        let _ = cb.set_text(s);
+                    if let Some(cb) = self.clipboard() {
+                        cb.set_text(s);
                     }
                 }
                 HostCommand::OpenUrl(u) => open_url(&u),
@@ -1039,6 +1049,11 @@ impl<A: App> ApplicationHandler<HostEvent> for Host<A> {
         self.update_suspension();
     }
 
+    fn exiting(&mut self, _: &ActiveEventLoop) {
+        // Its thread uses the connection to the display, which closes next.
+        self.clipboard = None;
+    }
+
     fn window_event(&mut self, el: &ActiveEventLoop, _: WindowId, ev: WindowEvent) {
         self.update_suspension();
         if let Some(l) = &mut self.live {
@@ -1137,10 +1152,7 @@ impl<A: App> ApplicationHandler<HostEvent> for Host<A> {
                 let m = self.modifiers;
                 if let Some(k) = self.key(&event.logical_key) {
                     if k == Key::Char('v') && m.command {
-                        if self.clipboard.is_none() {
-                            self.clipboard = arboard::Clipboard::new().ok();
-                        }
-                        if let Some(t) = self.clipboard.as_mut().and_then(|c| c.get_text().ok()) {
+                        if let Some(t) = self.clipboard().and_then(Clipboard::get_text) {
                             self.events.push(Event::Paste(t));
                         }
                         // The app may take a picture that was copied.
