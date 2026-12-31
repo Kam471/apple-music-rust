@@ -2,6 +2,7 @@ use super::*;
 use am_config::{DiscordDisplay, DiscordFormat};
 use am_core::{Artwork, Id};
 use serde_json::Value;
+use std::time::Duration;
 
 fn source() -> SourceQuality {
     am_core::SourceQuality::new(
@@ -24,7 +25,7 @@ fn activity(
     } else {
         Progress::Playing(times.filter(|_| settings.progress))
     };
-    Content::song(track, settings, &source(), progress).activity(country, progress)
+    Content::song(track, settings, &source(), progress, None).activity(country, progress)
 }
 
 fn track(id: &str) -> Track {
@@ -224,7 +225,7 @@ fn custom_text_does_not_expand_tags_in_song_titles_or_disclose_omitted_fields() 
     };
     let mut measured = source();
     let playing = Progress::Playing(None);
-    let listing = |source| Content::song(&song, &settings, &source, playing);
+    let listing = |source| Content::song(&song, &settings, &source, playing, None);
     let content = listing(measured);
     assert_eq!(content.details, "Someone / A {quality} name");
     assert_eq!(content.status(), content.details);
@@ -411,4 +412,59 @@ async fn shared_pause_stops_presence_and_survives_a_restart() {
     assert!(!restored.config().paused_sharing);
     assert_eq!(restored.config().discord, settings);
     services.engine.shutdown();
+}
+
+#[test]
+fn the_words_take_the_place_of_the_album_and_two_buttons_show_at_most() {
+    let mut song = track("123");
+    song.album_id = Some(Id::new("456"));
+    song.artist_id = Some(Id::new("789"));
+    let mut settings = DiscordConfig::default();
+    let sent = |song: &Track, settings: &DiscordConfig, words| {
+        let progress = Progress::Playing(None);
+        Content::song(song, settings, &source(), progress, words).activity("fr", progress)
+    };
+    let whole = sent(&song, &settings, None);
+    assert_eq!(whole["assets"]["large_text"], "An album");
+    assert_eq!(whole["assets"]["small_text"], "Apple Music");
+    let words = sent(&song, &settings, Some("la la la"));
+    assert_eq!(words["assets"]["large_text"], "la la la");
+    // Discord refuses a text of one character.
+    let short = sent(&song, &settings, Some("愛"));
+    assert_eq!(short["assets"]["large_text"], "愛\u{200B}");
+
+    let links = |value: &Value| -> Vec<String> {
+        let buttons = value["buttons"].as_array().into_iter().flatten();
+        buttons.map(|b| b["url"].as_str().unwrap().into()).collect()
+    };
+    let artist = "https://music.apple.com/fr/artist/789";
+    assert!(!links(&whole).contains(&artist.to_owned()));
+    settings.artist_link = true;
+    assert_eq!(links(&sent(&song, &settings, None))[1], artist);
+    settings.album_link = true;
+    let two = links(&sent(&song, &settings, None));
+    assert!(two.len() == 2 && !two.contains(&artist.to_owned()));
+
+    // Without a cover, the words come with the icon.
+    settings.artwork = false;
+    assert!(sent(&song, &settings, None)["assets"].is_null());
+    let words = sent(&song, &settings, Some("la la la"));
+    assert_eq!(words["assets"]["large_text"], "la la la");
+}
+
+#[test]
+fn a_composer_takes_the_place_of_the_artist_and_can_be_excluded() {
+    let mut song = track("123");
+    song.info.composer = Some("Clara Example".into());
+    let mut settings = DiscordConfig::default();
+    let artist = |settings: &DiscordConfig| {
+        let sent = activity(&song, settings, "fr", false, None);
+        sent["state"].as_str().unwrap().to_owned()
+    };
+    assert_eq!(artist(&settings), "Clara Example");
+    settings.excluded_artists = "clara".into();
+    assert!(excluded(&song, &settings));
+    settings.composer = false;
+    assert_eq!(artist(&settings), "Someone");
+    assert!(!excluded(&song, &settings));
 }

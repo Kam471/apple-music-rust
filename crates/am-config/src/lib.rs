@@ -792,6 +792,18 @@ pub enum DiscordPause {
     Hide,
     Brief,
     Extended,
+    Always,
+}
+
+/// Which Discord gets the activity when several are open.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum DiscordClient {
+    #[default]
+    Any,
+    Stable,
+    Ptb,
+    Canary,
 }
 
 /// The text on the two lines of a Discord listening activity.
@@ -809,6 +821,7 @@ pub enum DiscordFormat {
 #[serde(default, deny_unknown_fields)]
 pub struct DiscordConfig {
     pub enabled: bool,
+    pub client: DiscordClient,
     pub application_id: String,
     pub display: DiscordDisplay,
     pub paused: DiscordPause,
@@ -823,14 +836,25 @@ pub struct DiscordConfig {
     pub excluded_songs: String,
     pub excluded_artists: String,
     pub artwork: bool,
+    /// The title of the album under the two lines, along with its cover.
+    pub album_title: bool,
+    /// The mark of Apple Music on the corner of the cover.
+    pub logo: bool,
     pub progress: bool,
     pub link: bool,
+    pub artist_link: bool,
+    /// The composer in place of the artist, for classical music.
+    pub composer: bool,
+    /// The words being sung, in place of the title of the album.
+    pub lyrics: bool,
+    pub lyrics_in_breaks: bool,
 }
 
 impl Default for DiscordConfig {
     fn default() -> Self {
         Self {
             enabled: false,
+            client: DiscordClient::default(),
             application_id: String::new(),
             display: DiscordDisplay::default(),
             paused: DiscordPause::default(),
@@ -844,8 +868,14 @@ impl Default for DiscordConfig {
             excluded_songs: String::new(),
             excluded_artists: String::new(),
             artwork: true,
+            album_title: true,
+            logo: true,
             progress: true,
             link: true,
+            artist_link: false,
+            composer: true,
+            lyrics: false,
+            lyrics_in_breaks: false,
         }
     }
 }

@@ -2280,6 +2280,7 @@ pub(crate) mod preview_tests {
                 } else {
                     am_core::AudioBadge::Lossless
                 }),
+                composer: None,
             },
         }
     }
@@ -4517,12 +4518,14 @@ pub(crate) mod preview_tests {
         use crate::discord::Status;
         use rust_glass::input::Event;
         let services = services().await;
-        for (width, height, dark, name) in [
-            (1200, 900, true, "discord"),
-            (390, 920, false, "discord-compact"),
-            (2100, 900, true, "discord-wide"),
-            (2560, 720, false, "discord-ultrawide"),
+        for (width, height, dark, name, language) in [
+            (1200, 900, true, "discord", "en-GB"),
+            (390, 920, false, "discord-compact", "en-GB"),
+            (390, 920, true, "discord-french", "fr-FR"),
+            (2100, 900, true, "discord-wide", "en-GB"),
+            (2560, 720, false, "discord-ultrawide", "en-GB"),
         ] {
+            crate::lang::tests::only_here(language);
             let mut app = preview_app(services.clone());
             let (tx, mut sent) = tokio::sync::mpsc::unbounded_channel();
             app.input = tx;
@@ -4535,6 +4538,7 @@ pub(crate) mod preview_tests {
                 state.services.config.lock().discord = am_config::DiscordConfig {
                     enabled: true,
                     application_id: "123456789012345678".into(),
+                    lyrics: true,
                     ..Default::default()
                 };
             }
@@ -4567,6 +4571,8 @@ pub(crate) mod preview_tests {
                 tr("Album Cover"),
                 tr("Playback Progress"),
                 tr("Listen on Apple Music"),
+                tr("Show Artist"),
+                tr("Keep During Breaks"),
             ] {
                 let bounds = find(&host, title);
                 assert!(bounds.min.x >= 0.0 && bounds.max.x <= width as f32);

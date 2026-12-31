@@ -187,7 +187,7 @@ fn find(query: &str) -> Vec<Hit> {
                 "Listening History",
                 "History",
             ],
-            Integrations => &["Pause Sharing", "Last.fm", "Discord"],
+            Integrations => &["Pause Sharing", "Last.fm", "Discord", "Synced Lyrics"],
             Shortcuts => &[
                 "Mouse Side Buttons",
                 "Mouse Wheel Speed",

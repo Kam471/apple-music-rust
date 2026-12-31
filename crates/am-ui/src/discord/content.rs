@@ -3,11 +3,11 @@ use am_config::{DiscordConfig, DiscordDisplay, DiscordFormat};
 use am_core::{QualityTier, SourceQuality, Track};
 use serde_json::{json, Value};
 
+use super::links::{self, public_id, Link};
 use crate::lang::tr;
 
-fn public_id(id: &str) -> bool {
-    !id.starts_with('0') && id.parse::<u64>().is_ok() && id.bytes().all(|b| b.is_ascii_digit())
-}
+/// The icon of Apple Music, where Apple shows it on the web.
+const LOGO: &str = "https://music.apple.com/assets/favicon/favicon-180.png";
 
 /// Never pass through a file path, a signed account image or a custom host.
 fn public_cover(track: &Track) -> Option<String> {
@@ -54,14 +54,23 @@ pub(super) fn excluded(track: &Track, settings: &DiscordConfig) -> bool {
         || (settings.hide_explicit && track.info.explicit)
         || matches(&settings.excluded_songs, &track.title, false)
         || matches(&settings.excluded_artists, &track.artist, true)
+        || track.info.composer.as_deref().is_some_and(|composer| {
+            settings.composer && matches(&settings.excluded_artists, composer, true)
+        })
 }
 
 fn field(text: &str) -> String {
-    text.trim()
+    let mut field: String = text
+        .trim()
         .chars()
         .filter(|c| !c.is_control())
         .take(128)
-        .collect()
+        .collect();
+    // Discord refuses the whole activity for a text of one character.
+    if field.chars().count() == 1 {
+        field.push('\u{200B}');
+    }
+    field
 }
 
 /// A measured source, never the catalog's best available format.
@@ -143,8 +152,10 @@ pub(crate) struct Content<'a> {
     pub details: String,
     pub state: String,
     pub image: Option<String>,
-    pub album: String,
-    pub buttons: Vec<(&'static str, &'static str, &'a str)>,
+    /// Under the other two: the words being sung, or the album.
+    pub third: String,
+    logo: bool,
+    pub buttons: Vec<Link<'a>>,
     display: DiscordDisplay,
 }
 
@@ -184,7 +195,8 @@ impl<'a> Content<'a> {
             state,
             display,
             image: None,
-            album: String::new(),
+            third: String::new(),
+            logo: settings.logo,
             buttons: Vec::new(),
         }
     }
@@ -197,50 +209,45 @@ impl<'a> Content<'a> {
         }
     }
 
-    fn buttons(&mut self, settings: &DiscordConfig, song: &'a str, album: &'a str) {
-        if settings.link && public_id(song) {
-            self.buttons
-                .push((tr("Listen on Apple Music"), "song", song));
-        }
-        if settings.album_link && public_id(album) {
-            self.buttons.push((tr("Show Album"), "album", album));
-        }
-    }
-
     pub(super) fn song(
         track: &'a Track,
         settings: &DiscordConfig,
         source: &SourceQuality,
         progress: Progress,
+        words: Option<&str>,
     ) -> Self {
+        let composer = track.info.composer.as_deref().filter(|_| settings.composer);
         let tags = Tags {
             song: &track.title,
-            artist: &track.artist,
+            artist: composer.unwrap_or(&track.artist),
             album: &track.album,
             quality: &quality(source),
         };
         let mut content = Self::new(tags, settings, progress);
         if settings.artwork {
             content.image = public_cover(track);
-            if content.image.is_some() {
-                content.album = field(&track.album);
+            if content.image.is_some() && settings.album_title {
+                content.third = field(&track.album);
             }
         }
-        content.buttons(
-            settings,
-            track.id.as_str(),
-            track.album_id.as_ref().map_or("", |id| id.as_str()),
-        );
+        if let Some(words) = words {
+            content.third = field(words);
+        }
+        let id = |id: &'a Option<am_core::Id>| id.as_ref().map_or("", |id| id.as_str());
+        let ids = [track.id.as_str(), id(&track.album_id), id(&track.artist_id)];
+        content.buttons = links::shown(settings, ids);
         content
     }
 
     /// For the local preview only. The worker only accepts actual playback.
     pub(super) fn example(settings: &DiscordConfig) -> Self {
         let mut content = Self::new(EXAMPLE, settings, Progress::Playing(None));
-        if settings.artwork {
-            content.album = EXAMPLE.album.into();
+        if settings.lyrics {
+            content.third = tr("The words being sung").into();
+        } else if settings.artwork && settings.album_title {
+            content.third = EXAMPLE.album.into();
         }
-        content.buttons(settings, "1", "2");
+        content.buttons = links::shown(settings, ["1", "2", "3"]);
         content
     }
 
@@ -262,10 +269,17 @@ impl<'a> Content<'a> {
             // internally so that small clock adjustments don't become seeks.
             result["timestamps"] = json!({"start": start / 1000, "end": end / 1000});
         }
-        if let Some(image) = &self.image {
+        // The third line only shows along with a picture. Without either,
+        // Discord shows the icon of the application by itself.
+        let logo = (!self.third.is_empty()).then_some(LOGO);
+        if let Some(image) = self.image.as_deref().or(logo) {
             result["assets"] = json!({"large_image": image});
-            if !self.album.is_empty() {
-                result["assets"]["large_text"] = json!(self.album);
+            if !self.third.is_empty() {
+                result["assets"]["large_text"] = json!(self.third);
+            }
+            if self.logo && self.image.is_some() {
+                result["assets"]["small_image"] = json!(LOGO);
+                result["assets"]["small_text"] = json!("Apple Music");
             }
         }
         if !self.buttons.is_empty() {
