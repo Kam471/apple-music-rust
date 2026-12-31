@@ -1047,6 +1047,21 @@ impl GlassApp {
             if button(ui, tr("Downloaded Songs"), &text, tr("Open")) {
                 self.send(Message::Navigate(Screen::Downloaded));
             }
+            use crate::HistoryMode::{Detailed, Off, Plays};
+            let modes = [Off, Plays, Detailed];
+            let selected = modes
+                .iter()
+                .position(|m| *m == app.history_mode)
+                .unwrap_or(1);
+            let text = if app.history_mode == Off {
+                tr("New plays won’t be saved here. Sharing settings are unchanged.")
+            } else {
+                tr("Detailed also saves listening time and songs finished on this PC.")
+            };
+            let labels = [tr("Off"), tr("Plays"), tr("Detailed")];
+            if let Some(index) = choice(ui, tr("Listening History"), text, selected, &labels) {
+                self.send(Message::SetHistoryMode(modes[index]));
+            }
             let text = tr("The plays counted on this PC.");
             if button(ui, tr("History"), text, tr("Clear")) {
                 self.confirm = Some(super::Confirm::ClearHistory);
