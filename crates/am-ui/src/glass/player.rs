@@ -5,6 +5,7 @@ use rust_glass::geometry::lerp;
 use rust_glass::prelude::*;
 
 pub(super) mod controls;
+pub(super) mod modes;
 
 use super::{icons, marquee, GlassApp};
 use crate::theme::{self, colors, Metrics};
@@ -12,6 +13,7 @@ use crate::widgets;
 use crate::Screen::Lyrics;
 use crate::{App, Message, Repeat, Screen};
 use am_config::PlayerButtons;
+use modes::Mode;
 
 /// Height of the controls inside the bar.
 const CONTROL: f32 = 32.0;
@@ -457,23 +459,18 @@ impl GlassApp {
         } else {
             tr("Shuffle")
         };
-        let (area, color, clicked) = mode_button(ui, "mode-shuffle", label, app.shuffle);
-        icons::SHUFFLE.draw(ui, area.center(), color);
-        if clicked {
+        if mode_button(ui, "mode-shuffle", label, Mode::Shuffle(app.shuffle)) {
             self.send(Message::ToggleShuffle);
         }
     }
 
     pub(super) fn repeat_button(&mut self, ui: &mut Ui, app: &App) {
-        let active = app.repeat != Repeat::Off;
-        let (area, color, clicked) = mode_button(ui, "mode-repeat", app.repeat.label(), active);
-        let icon = if app.repeat == Repeat::One {
-            &icons::REPEAT_ONE
-        } else {
-            &icons::REPEAT
-        };
-        icon.draw(ui, area.center(), color);
-        if clicked {
+        if mode_button(
+            ui,
+            "mode-repeat",
+            app.repeat.label(),
+            Mode::Repeat(app.repeat),
+        ) {
             self.send(Message::CycleRepeat);
         }
     }
@@ -693,9 +690,7 @@ pub(super) fn motion_key(track: &am_core::Track) -> Option<String> {
     catalog(&track.id.0).then(|| format!("songs/{}", track.id.0))
 }
 
-/// The clickable area of a play mode button, with the color of its drawing and
-/// whether it was clicked. The name shows as a tooltip.
-fn mode_button(ui: &mut Ui, key: &str, name: &str, active: bool) -> (Rect, Color, bool) {
+fn mode_button(ui: &mut Ui, key: &str, name: &str, mode: Mode) -> bool {
     let area = ui.allocate(vec2(CONTROL, CONTROL));
     let id = ui.make_id(key);
     let response = ui.interact(id, area, Sense::Click);
@@ -703,13 +698,9 @@ fn mode_button(ui: &mut Ui, key: &str, name: &str, active: bool) -> (Rect, Color
     if response.hovered {
         tooltip(ui.ctx, response.id, area, name);
     }
-    let color = if active {
-        crate::song_tone::accent(colors::SYSTEM_BLUE)
-    } else {
-        ui.surface.secondary_color()
-    };
+    mode.draw(ui, id, area.shrink(2.0), 31.0);
     ui.focus_ring(response.id, area, Corner::Capsule);
-    (area, color, response.clicked)
+    response.clicked
 }
 
 /// A bare icon that lights up under the pointer. Returns whether it was clicked.

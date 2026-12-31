@@ -5,7 +5,8 @@ use crate::lang::{fill, tr};
 use crate::song_sound::{Sleep, SoundMsg};
 use rust_glass::prelude::*;
 
-use super::{icons, GlassApp};
+use super::player::modes::{self, Mode};
+use super::GlassApp;
 use crate::theme::{colors, spacing, Metrics};
 use crate::track_drag::{insertion, line_y, TrackDrag, SLOP};
 use crate::{widgets, App, Message, Repeat, Screen};
@@ -279,22 +280,36 @@ impl GlassApp {
                 ui.ctx.cursor = rust_glass::context::Cursor::Pointer;
                 tooltip(ui.ctx, id, pill, name);
             }
-            let lit = ui.ctx.animate_bool(id.with("lit"), active, Tuning::SNAP);
-            let rest = if response.hovered { 0.16 } else { 0.1 };
-            let fill = ink.alpha(rest + (0.92 - rest) * lit.clamp(0.0, 1.0));
-            ui.painter().fill(pill, Corner::Capsule, fill);
-            let color = if active {
-                colors::canvas(app.dark)
-            } else {
-                ink
+            // The play modes reverse their glyph and background together.
+            let mode = match index {
+                0 => Some(Mode::Shuffle(app.shuffle)),
+                1 => Some(Mode::Repeat(app.repeat)),
+                _ => None,
             };
+            let rest = if response.hovered { 0.16 } else { 0.1 };
+            let (fill, color) = match (mode, active) {
+                (Some(_), true) => modes::selected(app.dark),
+                (Some(_), false) => (ink.alpha(rest), ink),
+                (None, _) => {
+                    let lit = ui.ctx.animate_bool(id.with("lit"), active, Tuning::SNAP);
+                    let fill = ink.alpha(rest + (0.92 - rest) * lit.clamp(0.0, 1.0));
+                    let color = if active {
+                        colors::canvas(app.dark)
+                    } else {
+                        ink
+                    };
+                    (fill, color)
+                }
+            };
+            ui.painter().fill(pill, Corner::Capsule, fill);
             let center = pill.center();
-            match index {
-                0 => icons::SHUFFLE.draw(ui, center, color),
-                1 if app.repeat == Repeat::One => icons::REPEAT_ONE.draw(ui, center, color),
-                1 => icons::REPEAT.draw(ui, center, color),
-                2 => ui.painter().icon(center, 24.0, Icon::Infinity, color),
-                3 => ui.painter().icon(center, 21.0, Icon::Clock, color),
+            match (mode, index) {
+                (Some(mode), _) => {
+                    let at = center - vec2(0.0, mode.lift(ui.ctx, id));
+                    mode.icon().draw_width(ui, at, color, 33.0);
+                }
+                (_, 2) => ui.painter().icon(center, 24.0, Icon::Infinity, color),
+                (_, 3) => ui.painter().icon(center, 21.0, Icon::Clock, color),
                 _ => {
                     // A list with a plus, distinct from adding a song to the library.
                     let mut painter = ui.painter();
