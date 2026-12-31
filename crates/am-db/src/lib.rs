@@ -189,6 +189,19 @@ impl Db {
 
     pub async fn migrate(&self) -> Result<(), DbError> {
         sqlx::migrate!("../../migrations").run(&self.pool).await?;
+        self.index().await
+    }
+
+    /// Indexes that change no data. They are made here and not by a migration,
+    /// which an older app doesn't know: it would no longer open the database.
+    async fn index(&self) -> Result<(), DbError> {
+        // The plays of one song, and the history grouped by song, without
+        // reading it all. The id comes first: an index that starts with the
+        // kind is preferred to `idx_plays_at` for one month of history, and
+        // reads every play to find it.
+        sqlx::query("CREATE INDEX IF NOT EXISTS idx_plays_entity ON plays(entity_id, entity_kind)")
+            .execute(&self.pool)
+            .await?;
         Ok(())
     }
 
