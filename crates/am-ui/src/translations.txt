@@ -12765,3 +12765,141 @@ de Kollaborationen
 ru Совместные треки
 pt Colaborações
 ko 협업
+
+6-digit code
+it Codice a 6 cifre
+
+Allow your other Apple Music Rust devices to discover and control this player.
+it Consenti agli altri tuoi dispositivi Apple Music Rust di trovare e controllare questo lettore.
+
+Check your Wi-Fi
+it Controlla il Wi-Fi
+
+Connect Settings
+it Impostazioni di Connect
+
+Connecting Relay…
+it Connessione al relay…
+
+Device Name
+it Nome dispositivo
+
+Devices you pair with a 6-digit code will appear here.
+it I dispositivi associati con un codice a 6 cifre appariranno qui.
+
+Dismiss
+it Chiudi
+
+Enable Connect
+it Attiva Connect
+
+Enter Pairing Code
+it Inserisci codice di associazione
+
+Enter the 6-digit code
+it Inserisci il codice a 6 cifre
+
+Enter this code on “{0}” to allow remote playback:
+it Inserisci questo codice su “{0}” per consentire la riproduzione remota:
+
+Find other devices on your local network automatically via mDNS.
+it Trova automaticamente altri dispositivi sulla tua rete locale tramite mDNS.
+
+Internet Relay URL
+it URL relay Internet
+
+Listening on {0}
+it In ascolto su {0}
+
+Name shown to your other devices.
+it Nome mostrato agli altri tuoi dispositivi.
+
+No other devices found
+it Nessun altro dispositivo trovato
+
+Open Apple Music Rust on another device on the same network.
+it Apri Apple Music Rust su un altro dispositivo nella stessa rete.
+
+Optional WebSocket relay URL (e.g. wss://connect.example.com) for remote access outside Wi-Fi.
+it URL relay WebSocket facoltativo (es. wss://connect.example.com) per l'accesso remoto fuori dal Wi-Fi.
+
+Or connect over the internet
+it Oppure connettiti tramite Internet
+
+Pair
+it Associa
+
+Pair New Device
+it Associa nuovo dispositivo
+
+Paired
+it Associato
+
+Paired Devices
+it Dispositivi associati
+
+Paired with {0}
+it Associato con {0}
+
+PIN required
+it PIN richiesto
+
+Play Here
+it Riproduci qui
+
+Playing on {0}
+it In riproduzione su {0}
+
+Relay
+it Relay
+
+Relay Offline
+it Relay offline
+
+Relay status: Connected
+it Stato relay: Connesso
+
+Relay status: Connecting…
+it Stato relay: Connessione…
+
+Relay status: Connection error
+it Stato relay: Errore di connessione
+
+Remote device
+it Dispositivo remoto
+
+Remote device disconnected
+it Dispositivo remoto disconnesso
+
+Same Wi-Fi
+it Stesso Wi-Fi
+
+Same Wi-Fi Discovery
+it Rilevamento sullo stesso Wi-Fi
+
+Select a device
+it Seleziona un dispositivo
+
+Set an Internet Relay URL in Connect Settings to reach home PCs anywhere.
+it Imposta un URL relay Internet nelle impostazioni di Connect per raggiungere i PC di casa ovunque.
+
+Some local files from the other device aren’t on this computer
+it Alcuni file locali dell'altro dispositivo non sono su questo computer
+
+Stop Control
+it Interrompi controllo
+
+This device
+it Questo dispositivo
+
+Type the 6-digit code shown on “{0}”:
+it Digita il codice a 6 cifre mostrato su “{0}”:
+
+Unpair
+it Dissocia
+
+Wi-Fi
+it Wi-Fi
+
+Wi-Fi & Relay
+it Wi-Fi e Relay

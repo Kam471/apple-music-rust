@@ -105,6 +105,7 @@ mod clock;
 mod collaborators;
 mod collection_menu;
 mod collections;
+mod connect;
 mod discord;
 mod downloads;
 mod effects;
@@ -295,6 +296,7 @@ fn dispatch_message(
             app.notification_count(),
             app.dark,
             app.now.as_ref().map(|track| track.id.clone()),
+            app.connect.ui_fingerprint(),
         )
     };
     let task = app.lock().update(message);
@@ -315,6 +317,7 @@ fn dispatch_message(
                 app.notification_count(),
                 app.dark,
                 app.now.as_ref().map(|track| track.id.clone()),
+                app.connect.ui_fingerprint(),
             )
             || (is_account_sync && app.account_sync_changed)
     };
@@ -336,6 +339,12 @@ async fn dispatch_loop(
     initial_task: Task<Message>,
     mut shutdown: oneshot::Receiver<()>,
 ) {
+    {
+        let tick_tx = input.clone();
+        app.lock().connect.waker = Some(Arc::new(move || {
+            let _ = tick_tx.send(Message::Tick);
+        }));
+    }
     initial_task.spawn(input.clone());
     let mut presence = crate::discord::Presence::default();
     let mut ticks = tokio::time::interval_at(
@@ -390,6 +399,9 @@ async fn dispatch_loop(
         presence.sync(&app, &input);
     }
     presence.shutdown().await;
+    if let Some(handle) = app.lock().connect.handle.take() {
+        handle.shutdown();
+    }
     // A change made right before closing has not seen a tick yet.
     {
         let mut app = app.lock();
@@ -459,6 +471,9 @@ struct GlassApp {
     library_tab: usize,
     text_editing: bool,
     lastfm_form: Option<crate::lastfm::Keys>,
+    connect_name: String,
+    connect_relay: String,
+    connect_synced: bool,
     /// Track whose artist and album ids were last asked for.
     links_requested: std::collections::HashMap<String, std::time::Instant>,
     playlist_view: crate::playlist_view::PlaylistView,
@@ -2051,6 +2066,7 @@ impl AppTrait for GlassApp {
         let showing_update = self.draw_update(ctx, &shared.lock());
         let asking_about_data = self.draw_data_move(ctx, &shared.lock());
         let asking_about_folder = self.draw_folder_question(ctx, &shared.lock());
+        let pairing_connect = self.draw_connect_pairing(ctx, &shared.lock());
         if pasted && !confirming_playlist_delete && !confirming_track_delete {
             self.paste_cover(&shared.lock(), words);
         }
@@ -2060,6 +2076,7 @@ impl AppTrait for GlassApp {
             && !showing_update
             && !asking_about_data
             && !asking_about_folder
+            && !pairing_connect
         {
             let scene = if self.big_player.open {
                 side_buttons::Scene::Player
@@ -2185,6 +2202,9 @@ pub fn run(services: Arc<Services>, link: Option<String>) -> Result<(), String> 
             library_tab: 0,
             text_editing: false,
             lastfm_form: None,
+            connect_name: String::new(),
+            connect_relay: String::new(),
+            connect_synced: false,
             links_requested: Default::default(),
             playlist_view: Default::default(),
             library_tools: Default::default(),
@@ -2549,6 +2569,9 @@ pub(crate) mod preview_tests {
             library_tab: 0,
             text_editing: false,
             lastfm_form: None,
+            connect_name: String::new(),
+            connect_relay: String::new(),
+            connect_synced: false,
             links_requested: Default::default(),
             playlist_view: Default::default(),
             library_tools: Default::default(),
@@ -4145,6 +4168,9 @@ pub(crate) mod preview_tests {
             library_tab: 0,
             text_editing: false,
             lastfm_form: None,
+            connect_name: String::new(),
+            connect_relay: String::new(),
+            connect_synced: false,
             links_requested: Default::default(),
             playlist_view: Default::default(),
             library_tools: Default::default(),

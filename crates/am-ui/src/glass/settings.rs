@@ -432,6 +432,7 @@ impl GlassApp {
                         self.send(Message::PauseSharing(!config.paused_sharing));
                     }
                 });
+                self.connect_settings(ui, app);
                 self.lastfm_settings(ui, app);
                 self.discord_settings(ui, app, &config, app.discord_status);
             }

@@ -14,7 +14,7 @@ pub(in crate::glass) fn transport_width(show: PlayerButtons, modes: bool) -> f32
 }
 
 pub(super) fn trailing_width(show: PlayerButtons, roomy: bool) -> f32 {
-    let icons = [show.effects, show.queue, show.lyrics]
+    let icons = [show.effects, show.connect, show.queue, show.lyrics]
         .into_iter()
         .filter(|v| *v)
         .count();
@@ -36,6 +36,7 @@ pub(super) fn narrow(mut show: PlayerButtons, width: f32) -> (PlayerButtons, f32
     show.previous &= full;
     show.queue &= full;
     show.lyrics &= full;
+    show.connect &= full;
     show.shuffle &= width >= 520.;
     show.repeat &= width >= 520.;
     show.effects &= width >= 600.;
@@ -47,6 +48,7 @@ pub(super) fn narrow(mut show: PlayerButtons, width: f32) -> (PlayerButtons, f32
         show.queue,
         show.lyrics,
         show.effects,
+        show.connect,
     ] {
         if visible {
             total += CONTROL + 4.;
@@ -103,6 +105,7 @@ impl GlassApp {
                                 (tr("Favourites"), &mut buttons.favourite),
                                 (tr("Volume"), &mut buttons.volume),
                                 (tr("Audio Effects"), &mut buttons.effects),
+                                (tr("Connect"), &mut buttons.connect),
                                 (tr("Queue"), &mut buttons.queue),
                             ] {
                                 if ui.add(MenuItem::new(label).checked(*visible)).clicked() {
@@ -142,9 +145,9 @@ mod tests {
     fn all_combinations_fit_and_leave_room_for_play() {
         let defaults = PlayerButtons::default();
         assert_eq!(transport_width(defaults, true), 176.);
-        assert_eq!(trailing_width(defaults, true), 232.);
-        assert_eq!(trailing_width(defaults, false), 140.);
-        for mask in 0..1024 {
+        assert_eq!(trailing_width(defaults, true), 268.);
+        assert_eq!(trailing_width(defaults, false), 176.);
+        for mask in 0..2048 {
             let on = |i: u32| mask & (1 << i) != 0;
             let show = PlayerButtons {
                 previous: on(0),
@@ -157,12 +160,13 @@ mod tests {
                 effects: on(7),
                 queue: on(8),
                 lyrics: on(9),
+                connect: on(10),
             };
             let left = transport_width(show, true);
             assert!((CONTROL..=176.).contains(&left));
             for (width, roomy) in [(600., false), (860., true)] {
                 let right = trailing_width(show, roomy);
-                assert!(right >= 0. && width - left - right - 40. >= 244.);
+                assert!(right >= 0. && width - left - right - 40. >= 208.);
             }
             for width in [264., 429., 430., 519., 520., 599., 600., 624.] {
                 let (visible, controls) = narrow(show, width);
