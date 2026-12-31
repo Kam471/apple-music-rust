@@ -38,6 +38,8 @@ use crate::tone::{Ruled, Rules, Tone, Voice};
 
 /// How often the control loop emits a position event.
 const TICK: Duration = Duration::from_millis(100);
+/// How long a decoder rests once its ring, which holds a second or more, is full.
+const FULL_RING_REST: Duration = Duration::from_millis(20);
 
 /// Short fade used on both sides of a seek so the hard splice is not audible.
 const SEEK_FADE_MS: u64 = 8;
@@ -440,6 +442,8 @@ pub struct Deck {
     /// Frames taken from the ring, a little ahead of the ones heard when the
     /// output has another rate.
     popped: AtomicU64,
+    /// Something was heard of it since it was made or since the last jump.
+    begun: AtomicBool,
     /// Where the song is at each moment, when it began inside a mix.
     path: Mutex<Option<Path>>,
     seek_request: Arc<Mutex<Option<Duration>>>,
@@ -448,8 +452,7 @@ pub struct Deck {
     /// The song as it was before any conversion.
     origin: SourceQuality,
     duration: Option<Duration>,
-    /// Only the tests wait for a decoder.
-    #[cfg_attr(not(test), expect(dead_code))]
+    /// Only the tests wait for its end.
     handle: Mutex<Option<JoinHandle<()>>>,
     label: String,
     /// Set once the deck end has been reported upward.
@@ -507,7 +510,7 @@ impl Deck {
                         r.clear();
                     }
                     if r.free() == 0 {
-                        std::thread::sleep(Duration::from_millis(2));
+                        std::thread::park_timeout(FULL_RING_REST);
                         continue;
                     }
                     match source.read(&mut buf) {
@@ -529,7 +532,7 @@ impl Deck {
                                 let written = r.push(rest);
                                 drop(request);
                                 if written == 0 {
-                                    std::thread::sleep(Duration::from_millis(1));
+                                    std::thread::park_timeout(FULL_RING_REST);
                                     continue;
                                 }
                                 rest = &rest[written..];
@@ -550,6 +553,7 @@ impl Deck {
             finished,
             consumed,
             popped: AtomicU64::new(0),
+            begun: AtomicBool::new(false),
             path: Mutex::new(None),
             seek_request,
             quality,
@@ -613,8 +617,13 @@ impl Deck {
         *self.path.lock() = None;
         self.consumed.store(frames, Ordering::Relaxed);
         self.popped.store(frames, Ordering::Relaxed);
+        self.begun.store(false, Ordering::Relaxed);
         self.finished.store(false, Ordering::Relaxed);
         *request = Some(to);
+        drop(request);
+        if let Some(decoder) = &*self.handle.lock() {
+            decoder.thread().unpark();
+        }
     }
 
     /// Goes to the point the song asks to begin from.
@@ -630,11 +639,25 @@ impl Deck {
         MIXED.bytes() * usize::from(self.quality.channels.count()).max(1)
     }
 
+    /// Whether the first `bytes` are all there. The output may ask for them while they
+    /// are decoded: with a part of them the song would begin, stop and go on.
+    fn can_begin(&self, bytes: usize) -> bool {
+        if !self.begun.load(Ordering::Relaxed) {
+            let whole = self.ring.len() >= bytes.min(self.ring.capacity());
+            let begins = whole || self.finished.load(Ordering::Acquire);
+            self.begun.store(begins, Ordering::Relaxed);
+        }
+        self.begun.load(Ordering::Relaxed)
+    }
+
     /// Takes whole frames from the ring with their tone, as [`MIXED`] samples;
     /// returns the bytes written.
     fn take(&self, out: &mut [u8], tone: &Tone) -> usize {
         let width = self.frame_bytes().max(1);
         let taken = self.taken_bytes();
+        if !self.can_begin(out.len() / taken * width) {
+            return 0;
+        }
         let mut voice = self.voice.lock();
         let mut sound = voice.room(out.len() / taken * width);
         let got = self.ring.pop_frames(&mut sound, width);
@@ -649,6 +672,9 @@ impl Deck {
     /// Takes whole frames from the ring as the decoder left them.
     fn take_untouched(&self, out: &mut [u8]) -> usize {
         let width = self.frame_bytes().max(1);
+        if !self.can_begin(out.len() / width * width) {
+            return 0;
+        }
         let frames = self.ring.pop_frames(out, width) / width;
         self.consumed.fetch_add(frames as u64, Ordering::Relaxed);
         self.popped.fetch_add(frames as u64, Ordering::Relaxed);
@@ -2583,6 +2609,24 @@ mod tests {
         deck.ring.push(&data[8..]);
         assert_eq!(mixer.pull(&mut out, 2), 1);
         assert_eq!(whole(&out), data[6..]);
+    }
+
+    #[test]
+    fn a_song_begins_with_a_whole_buffer() {
+        let deck = Deck::start(Box::new(PatternSource::new(Vec::new())), 8192);
+        deck.join();
+        deck.finished.store(false, Ordering::Release); // as while it decodes
+        let mut mixer = Mixer::new(1.0);
+        mixer.a = Some(deck.clone());
+
+        let mut out = vec![0u8; 16];
+        deck.ring.push(&[1; 4]);
+        assert_eq!(mixer.pull(&mut out, 2), 0);
+        deck.ring.push(&[1; 4]);
+        assert_eq!(mixer.pull(&mut out, 2), 2);
+        // Once begun, late sound is heard as soon as it comes.
+        deck.ring.push(&[1; 4]);
+        assert_eq!(mixer.pull(&mut out, 2), 1);
     }
 
     #[test]
