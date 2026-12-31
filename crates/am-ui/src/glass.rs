@@ -2423,6 +2423,7 @@ pub fn run_android_ui(session: &AndroidSession, link: Option<String>) -> Result<
             drag_reorder: None,
             track_drag: None,
             drag_rows: Vec::new(),
+            queue_sidebar: Default::default(),
             on_screen: None,
             left_at: Vec::new(),
             playlist_deletion: None,
