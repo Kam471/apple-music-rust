@@ -48,39 +48,53 @@ fn known_first<K: Ord>(tracks: &mut [Track], descending: bool, key: impl Fn(&Tra
     }
 }
 
+/// Local files have a date. Songs of the account may only have their place in
+/// Apple's list, newest first: one without a date takes that of the nearest
+/// newer song there, or else of the nearest older one, so that both kinds mix.
+fn by_date_added(tracks: &mut [Track], descending: bool) {
+    let mut listed: Vec<(u32, Option<i64>)> = tracks
+        .iter()
+        .filter_map(|t| {
+            Some((
+                t.info.library_added_order?,
+                t.info.added_at.map(|d| d.get()),
+            ))
+        })
+        .collect();
+    listed.sort_unstable_by_key(|(place, _)| *place);
+    let mut near = listed.iter().find_map(|(_, date)| *date);
+    let dates: std::collections::HashMap<u32, i64> = listed
+        .into_iter()
+        .filter_map(|(place, date)| {
+            near = date.or(near);
+            Some((place, near?))
+        })
+        .collect();
+    let key = |t: &Track| {
+        let place = t.info.library_added_order;
+        let date = t.info.added_at.map(|d| d.get());
+        let date = date.or_else(|| dates.get(&place?).copied());
+        // Lower places are newer, higher local rows are newer.
+        let within = place.map(|place| -i64::from(place));
+        (
+            date,
+            within.or_else(|| am_catalog::local_row(t.id.as_str())),
+        )
+    };
+    if descending {
+        tracks.sort_by_cached_key(|t| Reverse(key(t)));
+    } else {
+        tracks.sort_by_cached_key(|t| {
+            let (date, within) = key(t);
+            (date.is_none(), date, within.is_none(), within)
+        });
+    }
+}
+
 fn order(tracks: &mut [Track], sort: SongSort) {
     match sort.key {
         SongKey::Library => {}
-        SongKey::Added => {
-            // Cloud songs have a server-provided relative order, local files
-            // have actual timestamps. Keep each source ordered without
-            // pretending a relative position is a date.
-            tracks.sort_by_cached_key(|t| {
-                if let Some(rank) = t.info.library_added_order {
-                    (
-                        0,
-                        if sort.descending {
-                            i64::from(rank)
-                        } else {
-                            -i64::from(rank)
-                        },
-                        0,
-                    )
-                } else if let Some(time) = t.info.added_at {
-                    (
-                        1,
-                        if sort.descending {
-                            -time.get()
-                        } else {
-                            time.get()
-                        },
-                        am_catalog::local_row(t.id.as_str()).unwrap_or_default(),
-                    )
-                } else {
-                    (2, 0, 0)
-                }
-            });
-        }
+        SongKey::Added => by_date_added(tracks, sort.descending),
         SongKey::Title => known_first(tracks, sort.descending, |t| Some(t.title.to_lowercase())),
         SongKey::Artist => known_first(tracks, sort.descending, |t| Some(t.artist.to_lowercase())),
         SongKey::Album => {
@@ -269,6 +283,31 @@ mod tests {
             tracks.iter().map(|t| t.title.as_str()).collect::<Vec<_>>(),
             ["Zephyr", "Aria", "Echo"]
         );
+    }
+
+    #[test]
+    fn local_and_account_songs_mix_by_date() {
+        // Zephyr and Echo are in the account, Aria is a local file between them.
+        for echo in [Some(1_790_000_000_000), None] {
+            let mut tracks = rows();
+            tracks[0].info.library_added_order = Some(2);
+            tracks[2].info.library_added_order = Some(1);
+            tracks[2].info.added_at = echo.and_then(std::num::NonZeroI64::new);
+            let mut newest = track(3);
+            newest.title = "Newest".into();
+            newest.info.library_added_order = Some(0);
+            newest.info.added_at = std::num::NonZeroI64::new(1_800_000_000_000);
+            tracks.push(newest);
+            for (descending, expected) in [
+                (true, ["Newest", "Echo", "Aria", "Zephyr"]),
+                (false, ["Zephyr", "Aria", "Echo", "Newest"]),
+            ] {
+                let key = SongKey::Added;
+                order(&mut tracks, SongSort { key, descending });
+                let titles: Vec<_> = tracks.iter().map(|t| t.title.as_str()).collect();
+                assert_eq!(titles, expected);
+            }
+        }
     }
 
     #[test]

@@ -81,24 +81,35 @@ public class MainActivity extends NativeActivity {
                     | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS;
             outAttrs.imeOptions = EditorInfo.IME_FLAG_NO_EXTRACT_UI | EditorInfo.IME_ACTION_DONE;
             return new BaseInputConnection(this, false) {
+                private final Composition composition = new Composition();
+
+                /** Puts {@code text} where the word being composed is. */
+                private void replaceComposed(CharSequence text) {
+                    String typed = composition.replace(text != null ? text.toString() : "");
+                    for (int i = 0; i < composition.erased(); i++) {
+                        nativeImeKey(KeyEvent.KEYCODE_DEL);
+                    }
+                    if (!typed.isEmpty()) {
+                        nativeCommitText(typed);
+                    }
+                }
+
                 @Override
                 public boolean setComposingText(CharSequence text, int newCursorPosition) {
-                    if (text != null && text.length() > 0) {
-                        nativeCommitText(text.toString());
-                    }
+                    replaceComposed(text);
                     return true;
                 }
 
                 @Override
                 public boolean finishComposingText() {
+                    composition.finish();
                     return true;
                 }
 
                 @Override
                 public boolean commitText(CharSequence text, int newCursorPosition) {
-                    if (text != null && text.length() > 0) {
-                        nativeCommitText(text.toString());
-                    }
+                    replaceComposed(text);
+                    composition.finish();
                     return true;
                 }
 
@@ -163,6 +174,9 @@ public class MainActivity extends NativeActivity {
                 imeView.setFocusable(true);
                 imeView.setFocusableInTouchMode(true);
                 imeView.requestFocus();
+                // A tap may have moved to another place or field: the word that
+                // was being composed is no longer the one before the cursor.
+                imm.restartInput(imeView);
                 boolean shown = imm.showSoftInput(imeView, 0);
                 Log.i(TAG, "showSoftKeyboard(true) -> " + shown);
             } else {

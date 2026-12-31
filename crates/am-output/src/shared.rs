@@ -29,6 +29,12 @@ fn err_cb(err: cpal::StreamError) {
     tracing::error!(%err, "cpal stream error");
 }
 
+/// Whether the stream ends with `err`. The other systems go on after a passing
+/// error, such as one of ALSA, while Android closes the stream for any.
+fn is_lost(err: &cpal::StreamError) -> bool {
+    cfg!(target_os = "android") || matches!(err, cpal::StreamError::DeviceNotAvailable)
+}
+
 /// Writes `src` (in `kind`) into `dst` (a different sample type).
 pub fn write_converted<T>(src: &[u8], kind: SampleKind, dst: &mut [T], gain: f32)
 where
@@ -184,7 +190,11 @@ where
                 f_cb.fetch_add(got as u64, Ordering::Relaxed);
             },
             move |err| {
+                let lost = is_lost(&err);
                 err_cb(err);
+                if !lost {
+                    return;
+                }
                 alive_err.store(false, Ordering::Release);
                 let mut slot = error_slot.lock().unwrap_or_else(PoisonError::into_inner);
                 if slot.is_none() {
@@ -699,6 +709,15 @@ mod tests {
         assert_eq!(rates(1, 384_000).last(), Some(&384_000));
         assert_eq!(rates(48_000, 48_000), [48_000]);
         assert_eq!(rates(44_100, 96_000), [44_100, 48_000, 88_200, 96_000]);
+    }
+
+    #[test]
+    fn only_a_lost_device_ends_the_stream() {
+        let passing = cpal::BackendSpecificError {
+            description: "`alsa::poll()` returned POLLERR".into(),
+        };
+        assert!(is_lost(&cpal::StreamError::DeviceNotAvailable));
+        assert!(!is_lost(&passing.into()));
     }
 
     #[test]

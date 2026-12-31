@@ -25,6 +25,7 @@ import android.os.Handler;
 import android.os.IBinder;
 import android.os.Looper;
 import android.os.PowerManager;
+import android.os.Process;
 import android.util.Log;
 
 import java.io.File;
@@ -524,6 +525,9 @@ public class PlaybackService extends Service {
             Log.d(TAG, "Native library not loaded on task removal", e);
         }
         stopSelf();
+        // Android may keep the process, and with it an engine that is shut
+        // down: the app opened again has to start from a new one.
+        Process.killProcess(Process.myPid());
     }
 
     @Override
