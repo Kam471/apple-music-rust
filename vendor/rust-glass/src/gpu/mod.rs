@@ -85,6 +85,14 @@ impl Gpu {
         if cfg!(target_os = "android") {
             desc.flags = wgpu::InstanceFlags::DISCARD_HAL_LABELS;
         }
+        // Cards with DirectX 12 resource binding tier 1, like the Fermi ones,
+        // are not offered by wgpu on DirectX 12 and often have no Vulkan
+        // driver: without OpenGL everything would be drawn by the processor.
+        #[cfg(target_os = "windows")]
+        if wgpu::Backends::from_env().is_none() && only_opengl_has_a_card(has_card) {
+            log::info!("no graphics card for DirectX 12 or Vulkan: using OpenGL");
+            desc.backends = wgpu::Backends::GL;
+        }
         wgpu::Instance::new(desc.with_env())
     }
 
@@ -280,6 +288,27 @@ impl Gpu {
         let i = self.adapter.get_info();
         format!("{} ({:?})", i.name, i.backend)
     }
+}
+
+/// Whether OpenGL reaches a graphics card and neither DirectX 12 nor Vulkan
+/// does. The next one is only asked when those before have no card.
+#[cfg(any(target_os = "windows", test))]
+fn only_opengl_has_a_card(mut has_card: impl FnMut(wgpu::Backends) -> bool) -> bool {
+    !has_card(wgpu::Backends::DX12)
+        && !has_card(wgpu::Backends::VULKAN)
+        && has_card(wgpu::Backends::GL)
+}
+
+/// Whether one of these backends offers more than a software renderer.
+#[cfg(target_os = "windows")]
+fn has_card(backends: wgpu::Backends) -> bool {
+    let mut desc = wgpu::InstanceDescriptor::new_without_display_handle();
+    desc.backends = backends;
+    desc.flags = wgpu::InstanceFlags::empty();
+    let probe = wgpu::Instance::new(desc);
+    pollster::block_on(probe.enumerate_adapters(backends))
+        .iter()
+        .any(|adapter| adapter.get_info().device_type != wgpu::DeviceType::Cpu)
 }
 
 /// Whether the Vulkan part of a graphics driver is known to crash while the
@@ -2559,6 +2588,24 @@ mod tests {
         for fine in ["31.0.101.2115", "0.0.0.0", "32.0.101.5972", "", "unknown", "30.0"] {
             assert!(!crashes_on_vulkan(0x8086, fine), "{fine}");
         }
+    }
+
+    #[test]
+    fn opengl_is_used_only_when_nothing_else_has_a_card() {
+        let chosen = |cards: wgpu::Backends| {
+            let mut asked = wgpu::Backends::empty();
+            let gl = only_opengl_has_a_card(|backend| {
+                asked |= backend;
+                cards.intersects(backend)
+            });
+            (gl, asked)
+        };
+        let (dx12, vulkan, gl) =
+            (wgpu::Backends::DX12, wgpu::Backends::VULKAN, wgpu::Backends::GL);
+        assert_eq!(chosen(gl), (true, dx12 | vulkan | gl));
+        assert_eq!(chosen(dx12 | gl), (false, dx12));
+        assert_eq!(chosen(vulkan | gl), (false, dx12 | vulkan));
+        assert_eq!(chosen(wgpu::Backends::empty()), (false, dx12 | vulkan | gl));
     }
 
     #[test]
