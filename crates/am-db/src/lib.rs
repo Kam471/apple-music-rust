@@ -161,6 +161,7 @@ impl Db {
             .filename(path)
             .create_if_missing(true)
             .journal_mode(sqlx::sqlite::SqliteJournalMode::Wal)
+            .busy_timeout(std::time::Duration::from_secs(5))
             .foreign_keys(true);
         let pool = SqlitePoolOptions::new()
             .max_connections(4)
@@ -1265,6 +1266,48 @@ mod tests {
             .expect("play");
         let recent = db.recent_ids("apple", 10).await.expect("recent");
         assert_eq!(recent.len(), 2);
+    }
+
+    #[tokio::test]
+    async fn each_file_connection_waits_for_a_busy_writer() {
+        let directory = tempfile::tempdir().unwrap();
+        let db = Db::open(&directory.path().join("library.db"))
+            .await
+            .unwrap();
+        let mut held = Vec::new();
+        for _ in 0..db.pool.options().get_max_connections() {
+            let mut connection = db.pool.acquire().await.unwrap();
+            let timeout: i64 = sqlx::query_scalar("PRAGMA busy_timeout")
+                .fetch_one(&mut *connection)
+                .await
+                .unwrap();
+            assert_eq!(timeout, 5_000);
+            held.push(connection);
+        }
+        drop(held);
+        db.close().await;
+    }
+
+    #[tokio::test]
+    async fn history_uses_the_same_ids_across_kinds_without_mixing_summaries() {
+        let db = Db::open_memory().await.unwrap();
+        sqlx::query(
+            "INSERT INTO plays (entity_kind, entity_id, played_at) VALUES
+             ('track', 'a', '2026-01-02'), ('album', 'a', '2026-01-05'),
+             ('track', 'b', '2026-01-04'), ('track', 'a', '2026-01-03')",
+        )
+        .execute(&db.pool)
+        .await
+        .unwrap();
+        assert_eq!(
+            db.play_stats("a").await.unwrap(),
+            (3, Some("2026-01-05".into()))
+        );
+        assert_eq!(db.recent_ids("track", 2).await.unwrap(), ["b", "a"]);
+        assert_eq!(
+            db.most_played("track", 2).await.unwrap(),
+            [("a".into(), 2), ("b".into(), 1)]
+        );
     }
 
     #[tokio::test]
