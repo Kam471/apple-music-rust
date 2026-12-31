@@ -19,6 +19,7 @@ use rust_glass::widgets::toggle::Toggle;
 
 use super::{form, GlassApp};
 use crate::downloads::format_bytes;
+use crate::library_lists::SyncStatus;
 use crate::local_editor::EditorMessage;
 use crate::theme::{colors, spacing, typography};
 use crate::{widgets, App, Appearance, Message, Screen};
@@ -52,6 +53,8 @@ const FORMATS: [(AudioFormat, &str, &str); 4] = [
         "The Dolby Atmos mix that Apple prepares for headphones.",
     ),
 ];
+/// Minutes between two updates of the library, 0 for none.
+const SYNC_MINUTES: [u32; 5] = [0, 5, 15, 30, 60];
 const STEPS: [f32; 4] = [0.01, 0.02, 0.05, 0.1];
 
 /// Rows on one surface, under a name.
@@ -423,6 +426,7 @@ impl GlassApp {
             }
             Page::Library => {
                 self.local_settings(ui, app);
+                self.sync_settings(ui, app);
                 self.storage_settings(ui, app);
             }
             Page::Integrations => {
@@ -442,11 +446,15 @@ impl GlassApp {
                 self.discord_settings(ui, app, &config, app.discord_status);
             }
             Page::Shortcuts => {
-                let (buttons, speed) = {
+                let (buttons, speed, double_click) = {
                     let config = app.services.config.lock();
-                    (config.ui.mouse_buttons, config.ui.wheel_speed)
+                    (
+                        config.ui.mouse_buttons,
+                        config.ui.wheel_speed,
+                        config.ui.double_click_songs,
+                    )
                 };
-                self.mouse_settings(ui, buttons, speed);
+                self.mouse_settings(ui, buttons, speed, double_click);
                 keyboard_shortcuts(ui);
             }
             Page::Advanced => group(ui, "", |ui| {
@@ -974,6 +982,42 @@ impl GlassApp {
             if let Some(index) = choice(ui, tr("Added Songs"), text, on, &labels) {
                 let only_here = EditorMessage::OnlyHere(index == 1);
                 self.send(Message::Editor(only_here));
+            }
+        });
+    }
+
+    fn sync_settings(&mut self, ui: &mut Ui, app: &App) {
+        if app.services.apple.read().is_none() {
+            return;
+        }
+        group(ui, tr("Sync"), |ui| {
+            let status = app.sync_status();
+            let text = match status {
+                SyncStatus::Updating => tr("Updating…").to_string(),
+                SyncStatus::Failing => {
+                    tr("Apple Music isn’t answering. Trying again shortly.").to_string()
+                }
+                SyncStatus::Waiting => tr("Waiting for the first update.").to_string(),
+                SyncStatus::Updated(elapsed) => super::account::ago(elapsed),
+            };
+            let idle = status != SyncStatus::Updating;
+            if ui.add_enabled(idle, |ui| {
+                button(ui, tr("Apple Music Library"), &text, tr("Update"))
+            }) {
+                self.send(Message::SyncNow);
+            }
+            let minutes = app.services.config.lock().library.sync_minutes;
+            // A time written by hand shows as the next one offered.
+            let on = SYNC_MINUTES.iter().position(|&each| minutes <= each);
+            let on = on.unwrap_or(SYNC_MINUTES.len() - 1);
+            let labels = SYNC_MINUTES.map(|minutes| match minutes {
+                0 => tr("Off").to_string(),
+                minutes => fill("{0} min", &[&minutes]),
+            });
+            let labels = labels.each_ref().map(String::as_str);
+            let text = tr("How often to look for songs, albums and favourites changed on other devices. They are also read when the app starts and after a change.");
+            if let Some(index) = choice(ui, tr("Update Automatically"), text, on, &labels) {
+                self.send(Message::SetSyncMinutes(SYNC_MINUTES[index]));
             }
         });
     }

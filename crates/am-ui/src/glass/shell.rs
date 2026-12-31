@@ -590,7 +590,7 @@ impl GlassApp {
                         match screen {
                             Screen::Playlist(id) => self.send(Message::PlayPlaylist {
                                 id: id.clone(),
-                                shuffle: false,
+                                shuffle: app.shuffle_by_default(id),
                             }),
                             Screen::SmartPlaylist(Some(id)) => self.play_open_smart_list(app, *id),
                             _ => {}

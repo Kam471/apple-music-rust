@@ -5,6 +5,7 @@ use am_core::Track;
 use rust_glass::icon::Icon;
 
 use crate::collections::remember;
+use crate::library_items::Membership;
 use crate::{App, Message, Task};
 
 /// Prefix of the ids under which an album is downloaded, beside the playlists.
@@ -45,9 +46,13 @@ fn songs(count: usize) -> String {
 }
 
 impl App {
-    /// Whether the album or playlist was added to the library in this session.
+    /// Whether the album or playlist is in the library, as far as is known: it
+    /// was added here, or Apple said so when its page was opened.
     pub(crate) fn added_to_library(&self, id: &str) -> bool {
-        self.library_items.added(id)
+        matches!(
+            self.library_membership(id),
+            Membership::In | Membership::Adding | Membership::Removing
+        )
     }
 
     pub(crate) fn update_collection_menu(&mut self, message: CollectionMessage) -> Task<Message> {

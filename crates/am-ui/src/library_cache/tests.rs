@@ -183,7 +183,7 @@ async fn a_warm_open_keeps_all_1852_rows_until_the_last_page() {
         .unwrap();
     assert!(matches!(msg, Message::LibraryCache(_)));
     drop(app.update(msg));
-    assert_eq!(app.detail_tracks, rows);
+    assert_eq!(*app.detail_tracks, rows);
     assert!(!app.detail_loading);
     assert!(app.now.is_none());
     let page = |a, b| {
@@ -211,7 +211,7 @@ async fn a_warm_open_keeps_all_1852_rows_until_the_last_page() {
     assert!(!app.detail_loading);
     store.idle().await;
     let (_, updated) = store.playlist(p.id.as_str()).await.unwrap();
-    assert_eq!(updated, app.detail_tracks);
+    assert_eq!(updated, *app.detail_tracks);
     app.services.engine.shutdown();
 }
 
@@ -302,7 +302,7 @@ async fn edits_failure_and_route_changes_survive_revalidation() {
     assert!(!app.detail_loading && app.error.is_none());
     let generation = begin(&mut app);
     app.playlist_edit_generation += 1;
-    app.detail_tracks.remove(1);
+    Arc::make_mut(&mut app.detail_tracks).remove(1);
     let reply = || Update::Remote {
         generation,
         edits: 0,
@@ -369,6 +369,34 @@ async fn saved_playlists_leave_with_the_account_playlist_and_are_never_cut_short
         tokio::time::sleep(Duration::from_millis(10)).await;
     }
     assert!(store.playlist(p.id.as_str()).await.is_none());
+    app.services.engine.shutdown();
+}
+
+#[tokio::test]
+async fn late_cached_favourites_fill_gaps_without_replacing_a_partial_live_answer() {
+    use crate::library_lists::{Items, List};
+    let dir = tempfile::tempdir().unwrap();
+    let mut app = fixture(dir.path(), "http://127.0.0.1:0".into()).await;
+    let mut fresh = songs(3);
+    let cached = fresh.remove(0);
+    fresh[0].title = "Renamed".into();
+    let batch = |tracks, complete| {
+        Ok(Items::Favourites(am_catalog::AppleFavourites {
+            tracks,
+            complete,
+        }))
+    };
+    app.receive(List::Favourites, batch(fresh.clone(), false));
+    let account = app.library_cache.account;
+    drop(app.update_library_cache(Update::Restore(account, Record::Favourites(songs(2)))));
+    fresh.push(cached);
+    assert_eq!(app.favourites, fresh);
+    assert!(!app.account_favourites_complete);
+
+    app.receive(List::Favourites, batch(Vec::new(), true));
+    drop(app.update_library_cache(Update::Restore(account, Record::Favourites(songs(2)))));
+    assert!(app.favourite_ids.is_empty());
+    app.library_cache.saved().await;
     app.services.engine.shutdown();
 }
 

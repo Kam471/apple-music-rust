@@ -382,6 +382,12 @@ pub struct BlockedSong {
     pub artist: String,
 }
 
+const DEFAULT_SYNC_MINUTES: u32 = 15;
+
+fn is_default_sync_minutes(minutes: &u32) -> bool {
+    *minutes == DEFAULT_SYNC_MINUTES
+}
+
 /// Library section.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
@@ -389,6 +395,10 @@ pub struct LibraryConfig {
     /// Opt out of restoring the last complete account metadata while syncing.
     #[serde(skip_serializing_if = "is_off")]
     pub disable_snapshots: bool,
+    /// Minutes between two reads of the account library while its pages are
+    /// closed. With 0 it is read at the start and after a change only.
+    #[serde(skip_serializing_if = "is_default_sync_minutes")]
+    pub sync_minutes: u32,
     pub folders: Vec<PathBuf>,
     pub watch: bool,
     pub extensions: Vec<String>,
@@ -406,6 +416,7 @@ impl Default for LibraryConfig {
         Self {
             folders: Vec::new(),
             disable_snapshots: false,
+            sync_minutes: DEFAULT_SYNC_MINUTES,
             watch: false,
             extensions: vec![
                 "flac".into(),
@@ -667,6 +678,9 @@ pub struct UiConfig {
     pub row_height: f32,
     /// Order chosen for each playlist, by playlist id, as `key:direction`.
     pub playlist_sort: std::collections::BTreeMap<String, String>,
+    /// Playlists whose main action starts a shuffled queue on this device.
+    #[serde(skip_serializing_if = "std::collections::BTreeSet::is_empty")]
+    pub shuffle_playlists: std::collections::BTreeSet<String>,
     #[serde(skip_serializing_if = "is_default")]
     pub song_sort: SongSort,
     #[serde(skip_serializing_if = "is_default")]
@@ -706,6 +720,9 @@ pub struct UiConfig {
     pub mouse_buttons: MouseButtons,
     #[serde(skip_serializing_if = "is_default")]
     pub wheel_speed: WheelSpeed,
+    /// A single mouse click focuses the song instead of starting playback.
+    #[serde(skip_serializing_if = "is_default")]
+    pub double_click_songs: bool,
     /// The window hides behind an icon next to the clock when it is closed, and
     /// when it is minimised. Written only when on, for the same reason.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
@@ -733,6 +750,7 @@ impl Default for UiConfig {
             debug: false,
             row_height: 36.0,
             playlist_sort: Default::default(),
+            shuffle_playlists: Default::default(),
             song_sort: SongSort::default(),
             album_sort: AlbumSort::default(),
             hidden_sidebar: Default::default(),
@@ -749,6 +767,7 @@ impl Default for UiConfig {
             square_covers: false,
             mouse_buttons: MouseButtons::default(),
             wheel_speed: WheelSpeed::default(),
+            double_click_songs: false,
             close_to_tray: false,
             minimise_to_tray: false,
             language: None,
@@ -1317,6 +1336,18 @@ mod tests {
     }
 
     #[test]
+    fn double_click_is_opt_in_and_round_trips() {
+        let mut config: Config = toml::from_str("[ui]").unwrap();
+        assert!(!config.ui.double_click_songs);
+        assert!(!toml::to_string(&config)
+            .unwrap()
+            .contains("double_click_songs"));
+        config.ui.double_click_songs = true;
+        let restored: Config = toml::from_str(&toml::to_string(&config).unwrap()).unwrap();
+        assert!(restored.ui.double_click_songs);
+    }
+
+    #[test]
     fn the_wheel_stays_at_normal_speed_until_changed() {
         let mut config: Config = toml::from_str("[ui]").unwrap();
         assert_eq!(config.ui.wheel_speed.multiplier(), 1.0);
@@ -1324,6 +1355,22 @@ mod tests {
         config.ui.wheel_speed = WheelSpeed::Faster;
         let loaded: Config = toml::from_str(&toml::to_string(&config).unwrap()).unwrap();
         assert_eq!(loaded.ui.wheel_speed.multiplier(), 1.5);
+    }
+
+    #[test]
+    fn only_playlists_with_a_shuffle_default_are_saved() {
+        let mut config: Config = toml::from_str("[ui]").unwrap();
+        assert!(config.ui.shuffle_playlists.is_empty());
+        assert!(!toml::to_string(&config)
+            .unwrap()
+            .contains("shuffle_playlists"));
+        config
+            .ui
+            .shuffle_playlists
+            .extend(["db:7".into(), "p.example".into()]);
+        let saved: Config = toml::from_str(&toml::to_string(&config).unwrap()).unwrap();
+        assert_eq!(saved.ui.shuffle_playlists, config.ui.shuffle_playlists);
+        assert!(saved.ui.playlist_sort.is_empty());
     }
 
     #[test]

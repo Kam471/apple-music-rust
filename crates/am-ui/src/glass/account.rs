@@ -46,7 +46,7 @@ fn country(code: &str) -> String {
 }
 
 /// How long ago something was done.
-fn ago(elapsed: std::time::Duration) -> String {
+pub(super) fn ago(elapsed: std::time::Duration) -> String {
     match elapsed.as_secs() / 60 {
         0 => tr("Updated just now").to_string(),
         1 => tr("Updated a minute ago").to_string(),
@@ -223,7 +223,7 @@ impl GlassApp {
                     let at = at - vec2(0.0, layout.size.y * 0.5);
                     ui.painter().text(at, &layout, soft);
                 });
-                if response.clicked() {
+                if super::song_click::play(ui, app, &response, track, false) {
                     self.send(Message::PlayTrack(Box::new(track.clone())));
                 }
                 self.track_menu(ui, &response, track, app);

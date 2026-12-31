@@ -74,6 +74,14 @@ pub(super) fn accessible(ui: &mut Ui, response: &Response, label: &str, enabled:
     }
 }
 
+/// What a click does, beside a control the mouse rests on. A finger leaves
+/// nothing hovering, so a touch shows none.
+pub(in crate::glass) fn hint(ui: &mut Ui, response: &Response, label: &str) {
+    if response.hovered && !ui.ctx.input.touch {
+        tooltip(ui.ctx, response.id, response.rect, label);
+    }
+}
+
 impl GlassApp {
     pub(in crate::glass) fn choose_buttons(
         &mut self,
