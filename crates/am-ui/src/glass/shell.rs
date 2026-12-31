@@ -25,13 +25,13 @@ const INDENT: f32 = 14.0;
 /// Deeper folders are drawn in line with this level, so names stay readable.
 const DEEPEST: usize = 4;
 
-enum Entry {
+enum Entry<'a> {
     Header(SidebarSection, f32),
     Item {
         icon: Icon,
         label: String,
         screen: Screen,
-        artwork: Option<am_core::Artwork>,
+        artwork: Option<&'a am_core::Artwork>,
         /// How many folders it is inside.
         depth: usize,
     },
@@ -44,7 +44,7 @@ enum Entry {
     },
 }
 
-impl Entry {
+impl<'a> Entry<'a> {
     fn item(icon: Icon, label: &str, screen: Screen) -> Self {
         Self::Item {
             icon,
@@ -55,7 +55,7 @@ impl Entry {
         }
     }
 
-    fn cover(mut self, artwork: Option<am_core::Artwork>) -> Self {
+    fn cover(mut self, artwork: Option<&'a am_core::Artwork>) -> Self {
         if let Self::Item { artwork: slot, .. } = &mut self {
             *slot = artwork;
         }
@@ -92,7 +92,7 @@ pub(super) const HIDEABLE: [(&str, &str, Screen); 15] = [
 
 /// Leaves out the hidden pages, and the names left with nothing under them.
 /// The playlists keep theirs: their rows are added by the account.
-fn without_hidden(mut entries: Vec<Entry>, hidden: &BTreeSet<String>) -> Vec<Entry> {
+fn without_hidden<'a>(mut entries: Vec<Entry<'a>>, hidden: &BTreeSet<String>) -> Vec<Entry<'a>> {
     if hidden.is_empty() {
         return entries;
     }
@@ -118,7 +118,7 @@ fn without_hidden(mut entries: Vec<Entry>, hidden: &BTreeSet<String>) -> Vec<Ent
 
 /// Reveal rows from the top. Scroll extent, highlight, painting and hit
 /// testing all use these heights, including the last partly visible row.
-fn layout(entries: &[Entry]) -> impl Iterator<Item = (&Entry, f32)> {
+fn layout<'a>(entries: &'a [Entry<'a>]) -> impl Iterator<Item = (&'a Entry<'a>, f32)> {
     entries
         .chunk_by(|_, next| !matches!(next, Entry::Header(..)))
         .flat_map(|group| {
@@ -141,7 +141,7 @@ fn selected(app: &App, screen: &Screen) -> bool {
     }
 }
 
-fn entries(ctx: &mut Context, app: &App, open: &HashSet<String>) -> Vec<Entry> {
+fn entries<'a>(ctx: &mut Context, app: &'a App, open: &HashSet<String>) -> Vec<Entry<'a>> {
     let mut header = |section| {
         let expanded = !app.collapsed_sections.contains(&section);
         let fraction = if ctx.theme.reduce_motion {
@@ -192,7 +192,7 @@ fn entries(ctx: &mut Context, app: &App, open: &HashSet<String>) -> Vec<Entry> {
             &playlist.name,
             Screen::Playlist(crate::local_playlist_id(playlist.id)),
         )
-        .cover(app.local_covers.get(&playlist.id).cloned())
+        .cover(app.local_covers.get(&playlist.id))
     }));
     // The account's playlists pinned on Apple's servers come first, in pin
     // order; the stable sort keeps every other playlist in its own order.
@@ -203,7 +203,7 @@ fn entries(ctx: &mut Context, app: &App, open: &HashSet<String>) -> Vec<Entry> {
             .position(|(id, _)| *id == playlist.id.0)
             .unwrap_or(usize::MAX)
     });
-    let row = |playlist: &am_core::Playlist, depth: usize| {
+    let row = |playlist: &'a am_core::Playlist, depth: usize| {
         let pinned = app
             .pinned_playlists
             .iter()
@@ -213,7 +213,7 @@ fn entries(ctx: &mut Context, app: &App, open: &HashSet<String>) -> Vec<Entry> {
             &playlist.name,
             Screen::Playlist(playlist.id.0.clone()),
         )
-        .cover(app.listed_playlist_art(playlist).cloned());
+        .cover(app.listed_playlist_art(playlist));
         if let Entry::Item { depth: slot, .. } = &mut entry {
             *slot = depth;
         }
@@ -243,13 +243,13 @@ fn entries(ctx: &mut Context, app: &App, open: &HashSet<String>) -> Vec<Entry> {
 }
 
 /// The folders inside `parent`, each followed by its content when it is open.
-fn push_folders(
-    entries: &mut Vec<Entry>,
-    app: &App,
+fn push_folders<'a>(
+    entries: &mut Vec<Entry<'a>>,
+    app: &'a App,
     open: &HashSet<String>,
     parent: Option<&str>,
     depth: usize,
-    row: &dyn Fn(&am_core::Playlist, usize) -> Entry,
+    row: &dyn Fn(&'a am_core::Playlist, usize) -> Entry<'a>,
 ) {
     for folder in &app.playlist_folders {
         if folder.parent.as_deref() != parent {
@@ -349,8 +349,7 @@ impl GlassApp {
         let footer = rect(0.0, height - FOOTER, SIDEBAR_WIDTH, FOOTER);
         region(ctx, "sidebar-footer", footer, |ui| {
             let account = [
-                Entry::item(Icon::User, tr("Account"), Screen::Account)
-                    .cover(app.avatar().cloned()),
+                Entry::item(Icon::User, tr("Account"), Screen::Account).cover(app.avatar()),
                 Entry::item(Icon::Gear, tr("Settings"), Screen::Settings),
             ];
             self.draw_entries(ui, app, &account);
@@ -359,7 +358,7 @@ impl GlassApp {
 
     /// Draws one column of entries, with a highlight that slides to the
     /// selected one.
-    fn draw_entries(&mut self, ui: &mut Ui, app: &App, entries: &[Entry]) {
+    fn draw_entries(&mut self, ui: &mut Ui, app: &App, entries: &[Entry<'_>]) {
         let width = ui.available_width();
         let (label, secondary, selection) = if app.dark {
             (
@@ -523,68 +522,67 @@ impl GlassApp {
                     let response = ui.interact(id, row, Sense::Press);
                     ui.ctx.focusable(response.id);
                     ui.ctx.access_label(response.id, title.as_str());
-                    let selected = selected(app, screen);
-                    if response.hovered && !selected {
-                        ui.painter()
-                            .fill(row, Corner::Radius(8.0), selection.alpha(0.45));
-                    }
-                    let tint = if selected {
-                        crate::song_tone::accent(colors::SYSTEM_BLUE)
-                    } else {
-                        secondary
-                    };
-                    if let Some(artwork) = artwork {
-                        self.request_visible_artwork(row.intersects(&ui.clip), Some(artwork));
-                    }
-                    let cover = self.listed_artwork(artwork.as_ref());
-                    let pin_pending = match screen {
-                        Screen::Playlist(pid) => app.pin_operation_pending(pid),
-                        _ => false,
-                    };
-                    if pin_pending {
-                        widgets::draw_upload_badge(
-                            ui,
-                            vec2(left + 18.0, row.center().y),
-                            widgets::UploadBadge::Uploading,
-                        );
-                    } else if let Some(image) = cover {
-                        widgets::cover(
-                            ui,
-                            rect(left + 7.0, row.center().y - 11.0, 22.0, 22.0),
-                            Some(image),
-                            // The picture of a person is round.
-                            if *screen == Screen::Account {
-                                11.0
-                            } else {
-                                5.0
-                            },
-                            app.dark,
-                        );
-                        if *icon == Icon::Pin {
-                            let pin = vec2(left + 27.0, row.center().y - 7.0);
-                            ui.painter().fill(
-                                Rect::from_center_size(pin, Vec2::splat(14.0)),
-                                Corner::Capsule,
-                                Color::black(0.55),
-                            );
-                            ui.painter().icon(pin, 10.0, Icon::Pin, Color::WHITE);
+                    if row.intersects(&ui.clip) {
+                        let selected = selected(app, screen);
+                        if response.hovered && !selected {
+                            ui.painter()
+                                .fill(row, Corner::Radius(8.0), selection.alpha(0.45));
                         }
-                    } else {
-                        ui.painter()
-                            .icon(vec2(left + 18.0, row.center().y), 16.0, *icon, tint);
-                    }
-                    widgets::text(
-                        ui,
-                        vec2(left + 36.0, row.center().y - 9.0),
-                        &widgets::fitted(title, row.max.x - left - 44.0, 14.0),
-                        14.0,
-                        if selected {
-                            Weight::Semibold
+                        let tint = if selected {
+                            crate::song_tone::accent(colors::SYSTEM_BLUE)
                         } else {
-                            Weight::Regular
-                        },
-                        label,
-                    );
+                            secondary
+                        };
+                        let cover = self.artwork(*artwork);
+                        let pin_pending = match screen {
+                            Screen::Playlist(pid) => app.pin_operation_pending(pid),
+                            _ => false,
+                        };
+                        if pin_pending {
+                            widgets::draw_upload_badge(
+                                ui,
+                                vec2(left + 18.0, row.center().y),
+                                widgets::UploadBadge::Uploading,
+                            );
+                        } else if let Some(image) = cover {
+                            widgets::cover(
+                                ui,
+                                rect(left + 7.0, row.center().y - 11.0, 22.0, 22.0),
+                                Some(image),
+                                // The picture of a person is round.
+                                if *screen == Screen::Account {
+                                    11.0
+                                } else {
+                                    5.0
+                                },
+                                app.dark,
+                            );
+                            if *icon == Icon::Pin {
+                                let pin = vec2(left + 27.0, row.center().y - 7.0);
+                                ui.painter().fill(
+                                    Rect::from_center_size(pin, Vec2::splat(14.0)),
+                                    Corner::Capsule,
+                                    Color::black(0.55),
+                                );
+                                ui.painter().icon(pin, 10.0, Icon::Pin, Color::WHITE);
+                            }
+                        } else {
+                            ui.painter()
+                                .icon(vec2(left + 18.0, row.center().y), 16.0, *icon, tint);
+                        }
+                        widgets::text(
+                            ui,
+                            vec2(left + 36.0, row.center().y - 9.0),
+                            &widgets::fitted(title, row.max.x - left - 44.0, 14.0),
+                            14.0,
+                            if selected {
+                                Weight::Semibold
+                            } else {
+                                Weight::Regular
+                            },
+                            label,
+                        );
+                    }
                     ui.focus_ring(response.id, row, Corner::Radius(8.0));
                     if response.clicked && *screen != app.screen {
                         // A playlist has to be loaded, not only shown.
@@ -596,25 +594,26 @@ impl GlassApp {
                     // Secondary click on a playlist: the menu offers to delete
                     // it, locally or on Apple's servers for account playlists.
                     if let Screen::Playlist(pid) = screen {
-                        let local = crate::collections::local_playlist_row(pid).is_some();
-                        let account = app.playlists.iter().any(|p| p.id.0 == *pid);
-                        if local || account {
-                            let menu = response.id.with("ctx");
-                            let pid = pid.clone();
-                            let pin_index =
-                                app.pinned_playlists.iter().position(|(id, _)| *id == pid);
-                            let pinned = pin_index.is_some();
-                            // The pins around this one, to move it up or down.
-                            let (prev_pin, next_pin, pin_pos) = match pin_index {
-                                Some(i) => (
-                                    i.checked_sub(1)
-                                        .and_then(|p| app.pinned_playlists.get(p).cloned()),
-                                    app.pinned_playlists.get(i + 1).cloned(),
-                                    app.pinned_playlists[i].1.clone(),
-                                ),
-                                None => (None, None, None),
-                            };
-                            context_menu(ui.ctx, &response, 220.0, |ui| {
+                        let menu = response.id.with("ctx");
+                        // Only the open menu needs membership and pin neighbours.
+                        context_menu(ui.ctx, &response, 220.0, |ui| {
+                            let local = crate::collections::local_playlist_row(pid).is_some();
+                            let account = app.playlists.iter().any(|p| p.id.0 == *pid);
+                            if local || account {
+                                let pid = pid.clone();
+                                let pin_index =
+                                    app.pinned_playlists.iter().position(|(id, _)| *id == pid);
+                                let pinned = pin_index.is_some();
+                                // The pins around this one, to move it up or down.
+                                let (prev_pin, next_pin, pin_pos) = match pin_index {
+                                    Some(i) => (
+                                        i.checked_sub(1)
+                                            .and_then(|p| app.pinned_playlists.get(p).cloned()),
+                                        app.pinned_playlists.get(i + 1).cloned(),
+                                        app.pinned_playlists[i].1.clone(),
+                                    ),
+                                    None => (None, None, None),
+                                };
                                 if ui.add(MenuItem::new(tr("Play")).icon(Icon::Play)).clicked() {
                                     self.send(Message::PlayPlaylist {
                                         id: pid.clone(),
@@ -728,8 +727,8 @@ impl GlassApp {
                                     self.track_deletion = None;
                                     ui.ctx.set_popup(menu, false);
                                 }
-                            });
-                        }
+                            }
+                        });
                     }
                 }
             }
