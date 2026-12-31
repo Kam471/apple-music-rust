@@ -151,6 +151,7 @@ type PendingArtwork = Arc<Mutex<artwork_inbox::Inbox>>;
 /// A cover ready for the renderer.
 struct DecodedArtwork {
     url: String,
+    slot: Option<tokio::sync::OwnedSemaphorePermit>,
     image: image::RgbaImage,
     backdrop: image::RgbaImage,
     color: Color,
@@ -164,58 +165,21 @@ fn decode_artwork(url: String, bytes: &[u8]) -> Option<DecodedArtwork> {
     // An upright cover fills the height of the window.
     let tall = decoded.height() * 4 > decoded.width() * 5;
     let limit = if tall { 1600 } else { ARTWORK_DETAIL_SIZE };
-    let image = if decoded.width() > limit || decoded.height() > limit {
-        decoded.thumbnail(limit, limit).to_rgba8()
-    } else {
-        decoded.to_rgba8()
-    };
     let backdrop = lyrics::backdrop(&decoded);
+    let image = if decoded.width() > limit || decoded.height() > limit {
+        decoded.thumbnail(limit, limit).into_rgba8()
+    } else {
+        decoded.into_rgba8()
+    };
     let (color, light) = crate::song_tone::analyse(&backdrop);
     Some(DecodedArtwork {
         url,
+        slot: None,
         image,
         color,
         light,
         backdrop,
     })
-}
-
-/// Decodes away from the interface thread, then asks for a frame.
-fn spawn_decode(
-    url: &str,
-    bytes: &mut Vec<u8>,
-    pending: &PendingArtwork,
-    waker: &SharedWaker,
-    input: &UnboundedSender<Message>,
-) {
-    if bytes.is_empty() {
-        return;
-    }
-    if pending.lock().suspended() {
-        // The existing empty result finishes the request without marking the
-        // picture as uploaded. A long stay in the tray needn't keep its key.
-        bytes.clear();
-        return;
-    }
-    let (url, bytes) = (url.to_owned(), bytes.to_vec());
-    let (pending, waker, input) = (pending.clone(), waker.clone(), input.clone());
-    tokio::task::spawn_blocking(move || {
-        if pending.lock().defer(&url) {
-            return;
-        }
-        let Some(artwork) = decode_artwork(url.clone(), &bytes) else {
-            // A download with invalid pixels was marked loaded but will
-            // never produce a texture eviction. Keep the UI retry delay.
-            let _ = input.send(Message::ArtworksEvicted(vec![url]));
-            return;
-        };
-        if !pending.lock().push(artwork) {
-            return;
-        }
-        if let Some(waker) = waker.lock().clone() {
-            waker.wake();
-        }
-    });
 }
 
 /// The timeline moves under a pixel in this time, so ticks that stay within
@@ -258,16 +222,26 @@ fn dispatch_message(
     input: &UnboundedSender<Message>,
     waker: &SharedWaker,
     pending_artwork: &PendingArtwork,
-    mut message: Message,
+    message: Message,
 ) {
-    match &mut message {
-        Message::ArtworkLoaded { url, bytes } => {
-            spawn_decode(url, bytes, pending_artwork, waker, input);
+    // Hand the bytes to the decoders once. Only a finished picture needs
+    // a frame, not the arrival of every compressed response.
+    let received = |url: String, bytes| {
+        let dropped = artwork_inbox::submit(&url, bytes, pending_artwork, waker, input);
+        let mut app = app.lock();
+        let accepted = dropped.is_some();
+        for key in dropped.into_iter().flatten() {
+            app.artwork_loaded.remove(&key);
         }
+        app.artwork_received(url, accepted);
+    };
+    match message {
+        Message::ArtworkLoaded { url, bytes } => return received(url, bytes),
         Message::ArtworksLoaded(artworks) => {
             for (url, bytes) in artworks {
-                spawn_decode(url, bytes, pending_artwork, waker, input);
+                received(url, bytes);
             }
+            return;
         }
         _ => {}
     }
@@ -659,7 +633,10 @@ impl GlassApp {
             }
             self.forget_artwork_requests(urls);
         }
-        let pending = std::mem::take(&mut self.pending_artwork.lock().ready);
+        let (pending, skipped) = self.pending_artwork.lock().take_frame();
+        if skipped {
+            self.retry_missing_artwork();
+        }
         for artwork in pending {
             if self.covers.contains(&artwork.url) {
                 continue;
