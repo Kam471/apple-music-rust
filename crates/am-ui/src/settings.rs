@@ -30,6 +30,7 @@ pub struct Listening {
     pub songs: usize,
     pub listened_ms: u64,
     pub finished: i64,
+    pub skipped: i64,
     pub most_played: Vec<(Track, i64)>,
 }
 
@@ -79,8 +80,11 @@ async fn listening(db: am_db::Db, today: NaiveDate) -> Result<[Listening; 3], St
         Some(month..month + Months::new(1)),
     ];
     let mut views: [Listening; 3] = Default::default();
+    let skips = am_db::listening::skips(&db, KIND, today)
+        .await
+        .map_err(|e| e.to_string())?;
     let mut tracks = HashMap::new();
-    for (view, dates) in views.iter_mut().zip(periods) {
+    for ((view, dates), skipped) in views.iter_mut().zip(periods).zip(skips) {
         let summary = db
             .play_summary(KIND, dates, MOST_PLAYED)
             .await
@@ -89,6 +93,7 @@ async fn listening(db: am_db::Db, today: NaiveDate) -> Result<[Listening; 3], St
         view.songs = summary.unique;
         view.listened_ms = summary.listened_ms;
         view.finished = summary.finished;
+        view.skipped = skipped;
         // Each remaining period is a subset of this one.
         if summary.plays == 0 {
             break;

@@ -3748,13 +3748,23 @@ impl App {
             Message::Next => {
                 self.cancel_restore();
                 self.skipped = 0;
-                if self.should_refill_station() {
-                    return self.refill_station();
+                let request = if self.should_refill_station() {
+                    self.refill_station()
+                } else {
+                    let previous = self.queue_index;
+                    if let Some(next) = self.advance() {
+                        // Next in a one-song repeat queue just restarts it.
+                        if previous != self.queue_index {
+                            self.listening_time.skip();
+                        }
+                        return self.play(next);
+                    }
+                    self.queue_ended()
+                };
+                if let Some(station) = self.station.as_ref().filter(|s| s.play_when_loaded) {
+                    self.listening_time.wait_for_next(station.generation);
                 }
-                if let Some(next) = self.advance() {
-                    return self.play(next);
-                }
-                return self.queue_ended();
+                return request;
             }
             Message::Previous => {
                 self.skipped = 0;

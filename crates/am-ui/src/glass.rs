@@ -5084,6 +5084,7 @@ pub(crate) mod preview_tests {
                 songs: 173,
                 listened_ms: 0,
                 finished: 0,
+                skipped: 0,
                 most_played: (0..5).map(|n| (track(n), 42 - n as i64 * 7)).collect(),
             }));
         }
