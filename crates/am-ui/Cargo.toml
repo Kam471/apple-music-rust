@@ -44,6 +44,10 @@ zeroize.workspace = true
 # The rasterizer rust-glass draws its icons with, for the sidebar logo.
 zeno = "0.3"
 
+[target.'cfg(target_os = "android")'.dependencies]
+jni = "0.21"
+ndk-context = "0.1"
+
 # The one rust-glass already uses for text, here for copied pictures.
 [target.'cfg(not(any(target_os = "android", target_os = "tvos")))'.dependencies]
 arboard = { version = "3", default-features = false, features = ["image-data"] }

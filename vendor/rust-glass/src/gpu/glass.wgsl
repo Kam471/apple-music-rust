@@ -87,9 +87,14 @@ struct VOut {
 
 // Ten vertices: a quad over the element, or, when its inside is drawn at
 // half resolution, a strip around that inside so it is not drawn twice.
+struct GlassVIn {
+    @location(0) bounds: vec4f,
+    @location(1) clip: vec4f,
+    @location(2) interior: vec4f,
+};
+
 @vertex
-fn vs(@builtin(vertex_index) vi: u32, @builtin(instance_index) ii: u32) -> VOut {
-    let g = glasses[ii];
+fn vs(@builtin(vertex_index) vi: u32, @builtin(instance_index) ii: u32, g: GlassVIn) -> VOut {
     let lo = max(g.bounds.xy, g.clip.xy);
     let hi = min(g.bounds.zw, g.clip.zw);
     var p: vec2f;
@@ -278,8 +283,7 @@ fn vibrance(c: vec3f, s: f32) -> vec3f {
 // resolution into its own texture and scaled up. The full size draw then only
 // covers the edge around it.
 @vertex
-fn vs_half(@builtin(vertex_index) vi: u32, @builtin(instance_index) ii: u32) -> VOut {
-    let g = glasses[ii];
+fn vs_half(@builtin(vertex_index) vi: u32, @builtin(instance_index) ii: u32, g: GlassVIn) -> VOut {
     // Two pixels more than the inside, for the filter that scales it up.
     let r = g.interior + vec4f(-2.0, -2.0, 2.0, 2.0);
     let p = mix(r.xy, r.zw, quad_corner(vi));

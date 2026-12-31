@@ -72,8 +72,14 @@ impl Gpu {
         // share an instance there: both would claim the window.
         #[cfg(target_os = "android")]
         {
-            let probe = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());
-            if pollster::block_on(probe.enumerate_adapters(wgpu::Backends::VULKAN)).is_empty() {
+            let probe = wgpu::Instance::new(wgpu::InstanceDescriptor {
+                backends: wgpu::Backends::VULKAN,
+                flags: wgpu::InstanceFlags::DISCARD_HAL_LABELS,
+                ..wgpu::InstanceDescriptor::new_without_display_handle()
+            });
+            let vk_adapters = pollster::block_on(probe.enumerate_adapters(wgpu::Backends::VULKAN));
+            log::info!("Android Vulkan adapters found: {}", vk_adapters.len());
+            if vk_adapters.is_empty() {
                 desc.backends = wgpu::Backends::GL;
             }
         }
@@ -113,6 +119,14 @@ impl Gpu {
             ..Default::default()
         }))
         .map_err(|e| format!("no graphics adapter: {e}"))?;
+        let info = adapter.get_info();
+        log::info!(
+            "Selected graphics adapter: {} ({:?}), driver: {} {}",
+            info.name,
+            info.backend,
+            info.driver,
+            info.driver_info
+        );
         let (device, queue) =
             Self::create_device(&adapter).map_err(|e| format!("no graphics device: {e}"))?;
         Ok(Self::with_device(instance, adapter, device, queue))
@@ -1144,7 +1158,7 @@ impl Growable {
         device.create_buffer(&wgpu::BufferDescriptor {
             label: Some(label),
             size,
-            usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
+            usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::VERTEX,
             mapped_at_creation: false,
         })
     }
@@ -1282,16 +1296,16 @@ impl Renderer {
         };
         let shape_layout = layout(
             "shape",
-            &[uniform(0, vf, false), storage(1, vf, true), sampler_entry(2, fr), storage(3, vf, true)],
+            &[uniform(0, vf, false), storage(1, fr, true), sampler_entry(2, fr), storage(3, fr, true)],
         );
         let glass_layout = layout(
             "glass",
             &[
                 uniform(0, vf, false),
-                storage(1, vf, true),
+                storage(1, fr, true),
                 sampler_entry(2, fr),
-                storage(3, vf, true),
-                storage(4, vf, true),
+                storage(3, fr, true),
+                storage(4, fr, true),
             ],
         );
         let atlas_layout = layout("atlas", &[texture(0, fr), texture(1, fr)]);
@@ -1317,14 +1331,15 @@ impl Renderer {
             })
         };
         let premultiplied = wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING;
-        let pipe = |label: &str,
-                    layout: &wgpu::PipelineLayout,
-                    m: &wgpu::ShaderModule,
-                    (vs, fs): (&str, &str),
-                    topo,
-                    format,
-                    blend,
-                    constants: &[(&str, f64)]| {
+        let pipe_with_buffers = |label: &str,
+                                 layout: &wgpu::PipelineLayout,
+                                 m: &wgpu::ShaderModule,
+                                 (vs, fs): (&str, &str),
+                                 topo,
+                                 format,
+                                 blend,
+                                 constants: &[(&str, f64)],
+                                 buffers: &[Option<wgpu::VertexBufferLayout<'_>>]| {
             device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
                 label: Some(label),
                 layout: Some(layout),
@@ -1332,7 +1347,7 @@ impl Renderer {
                     module: m,
                     entry_point: Some(vs),
                     compilation_options: Default::default(),
-                    buffers: &[],
+                    buffers,
                 },
                 primitive: wgpu::PrimitiveState { topology: topo, ..Default::default() },
                 depth_stencil: None,
@@ -1356,8 +1371,55 @@ impl Renderer {
                 cache: None,
             })
         };
+        let pipe = |label: &str,
+                    layout: &wgpu::PipelineLayout,
+                    m: &wgpu::ShaderModule,
+                    entry: (&str, &str),
+                    topo,
+                    format,
+                    blend,
+                    constants: &[(&str, f64)]| {
+            pipe_with_buffers(label, layout, m, entry, topo, format, blend, constants, &[])
+        };
         use wgpu::PrimitiveTopology::{TriangleList, TriangleStrip};
-        let shape_pipe = pipe(
+        const SHAPE_ATTRS: [wgpu::VertexAttribute; 6] = [
+            wgpu::VertexAttribute {
+                format: wgpu::VertexFormat::Float32x4,
+                offset: std::mem::offset_of!(ShapeInst, rect) as u64,
+                shader_location: 0,
+            },
+            wgpu::VertexAttribute {
+                format: wgpu::VertexFormat::Float32x4,
+                offset: std::mem::offset_of!(ShapeInst, uv) as u64,
+                shader_location: 1,
+            },
+            wgpu::VertexAttribute {
+                format: wgpu::VertexFormat::Float32,
+                offset: std::mem::offset_of!(ShapeInst, stroke) as u64,
+                shader_location: 2,
+            },
+            wgpu::VertexAttribute {
+                format: wgpu::VertexFormat::Float32,
+                offset: std::mem::offset_of!(ShapeInst, soft) as u64,
+                shader_location: 3,
+            },
+            wgpu::VertexAttribute {
+                format: wgpu::VertexFormat::Uint32,
+                offset: std::mem::offset_of!(ShapeInst, kind) as u64,
+                shader_location: 4,
+            },
+            wgpu::VertexAttribute {
+                format: wgpu::VertexFormat::Float32x4,
+                offset: std::mem::offset_of!(ShapeInst, tilt) as u64,
+                shader_location: 5,
+            },
+        ];
+        let shape_buffers = [Some(wgpu::VertexBufferLayout {
+            array_stride: std::mem::size_of::<ShapeInst>() as u64,
+            step_mode: wgpu::VertexStepMode::Instance,
+            attributes: &SHAPE_ATTRS,
+        })];
+        let shape_pipe = pipe_with_buffers(
             "shape",
             &pipe_layout(&[Some(&shape_layout), Some(&atlas_layout), Some(&image_layout)]),
             &shape_mod,
@@ -1366,9 +1428,32 @@ impl Renderer {
             SCENE_FORMAT,
             Some(premultiplied),
             &[],
+            &shape_buffers,
         );
+        const GLASS_ATTRS: [wgpu::VertexAttribute; 3] = [
+            wgpu::VertexAttribute {
+                format: wgpu::VertexFormat::Float32x4,
+                offset: std::mem::offset_of!(GlassInst, bounds) as u64,
+                shader_location: 0,
+            },
+            wgpu::VertexAttribute {
+                format: wgpu::VertexFormat::Float32x4,
+                offset: std::mem::offset_of!(GlassInst, clip) as u64,
+                shader_location: 1,
+            },
+            wgpu::VertexAttribute {
+                format: wgpu::VertexFormat::Float32x4,
+                offset: std::mem::offset_of!(GlassInst, interior) as u64,
+                shader_location: 2,
+            },
+        ];
+        let glass_buffers = [Some(wgpu::VertexBufferLayout {
+            array_stride: std::mem::size_of::<GlassInst>() as u64,
+            step_mode: wgpu::VertexStepMode::Instance,
+            attributes: &GLASS_ATTRS,
+        })];
         let glass_pl = pipe_layout(&[Some(&glass_layout), Some(&backdrop_layout)]);
-        let glass_pipe = pipe(
+        let glass_pipe = pipe_with_buffers(
             "glass",
             &glass_pl,
             &glass_mod,
@@ -1377,8 +1462,9 @@ impl Renderer {
             SCENE_FORMAT,
             Some(premultiplied),
             &[],
+            &glass_buffers,
         );
-        let half_pipe = pipe(
+        let half_pipe = pipe_with_buffers(
             "glass half",
             &glass_pl,
             &glass_mod,
@@ -1387,6 +1473,7 @@ impl Renderer {
             HALF_FORMAT,
             None,
             &[],
+            &glass_buffers,
         );
         let blur_pl = pipe_layout(&[Some(&blur_layout)]);
         let blur_pipe =
@@ -1509,7 +1596,10 @@ impl Renderer {
             scratch: Scratch::default(),
             stats_out: Vec::new(),
             quality: Quality::Auto,
-            auto: AutoQuality::default(),
+            auto: AutoQuality {
+                step: u32::from(gpu.adapter.get_info().backend == wgpu::Backend::Gl),
+                ..AutoQuality::default()
+            },
             frame_stats: FrameStats::default(),
         };
         r.add_image(ImageId(0), 1, 1, &[255; 4]);
@@ -2389,6 +2479,7 @@ impl Renderer {
                         ..Default::default()
                     });
                     rp.set_pipeline(&self.half_pipe);
+                    rp.set_vertex_buffer(0, self.glasses.buffer.slice(..));
                     rp.set_bind_group(0, &self.glass_group, &[]);
                     if let Some(lv) = level {
                         rp.set_bind_group(1, &lv.glass_group, &[]);
@@ -2443,6 +2534,7 @@ impl Renderer {
                 {
                     mode = 1;
                     rp.set_pipeline(&self.shape_pipe);
+                    rp.set_vertex_buffer(0, self.shapes.buffer.slice(..));
                     rp.set_bind_group(0, &self.shape_group, &[]);
                     rp.set_bind_group(1, &self.atlas_group, &[]);
                     rp.set_bind_group(2, g, &[]);
@@ -2454,6 +2546,7 @@ impl Renderer {
                             if mode != 1 {
                                 mode = 1;
                                 rp.set_pipeline(&self.shape_pipe);
+                                rp.set_vertex_buffer(0, self.shapes.buffer.slice(..));
                                 rp.set_bind_group(0, &self.shape_group, &[]);
                                 rp.set_bind_group(1, &self.atlas_group, &[]);
                             }
@@ -2474,6 +2567,7 @@ impl Renderer {
                             if half != u32::MAX {
                                 if mode != 1 {
                                     rp.set_pipeline(&self.shape_pipe);
+                                    rp.set_vertex_buffer(0, self.shapes.buffer.slice(..));
                                     rp.set_bind_group(0, &self.shape_group, &[]);
                                     rp.set_bind_group(1, &self.atlas_group, &[]);
                                 }
@@ -2484,6 +2578,7 @@ impl Renderer {
                             if mode != 2 {
                                 mode = 2;
                                 rp.set_pipeline(&self.glass_pipe);
+                                rp.set_vertex_buffer(0, self.glasses.buffer.slice(..));
                                 rp.set_bind_group(0, &self.glass_group, &[]);
                                 rp.set_bind_group(1, &lv.glass_group, &[]);
                             }
