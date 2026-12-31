@@ -367,6 +367,85 @@ struct Placed {
 static ANDROID_APP: std::sync::Mutex<Option<winit::platform::android::activity::AndroidApp>> =
     std::sync::Mutex::new(None);
 
+#[cfg(target_os = "android")]
+#[derive(Debug, Clone)]
+enum AndroidImeInput {
+    Text(String),
+    Key(Key),
+}
+
+#[cfg(target_os = "android")]
+static ANDROID_IME_QUEUE: std::sync::Mutex<Vec<AndroidImeInput>> = std::sync::Mutex::new(Vec::new());
+
+#[cfg(target_os = "android")]
+static ANDROID_PROXY: std::sync::Mutex<Option<EventLoopProxy<HostEvent>>> =
+    std::sync::Mutex::new(None);
+
+/// Enqueues committed soft-keyboard text from Android `InputConnection`.
+#[cfg(target_os = "android")]
+pub fn android_commit_text(text: String) {
+    if text.is_empty() {
+        return;
+    }
+    ANDROID_IME_QUEUE
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .push(AndroidImeInput::Text(text));
+    if let Some(proxy) = ANDROID_PROXY
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .as_ref()
+    {
+        let _ = proxy.send_event(HostEvent::Wake);
+    }
+}
+
+/// Enqueues a soft-keyboard key event (e.g. Backspace=67, Enter=66) from Android.
+#[cfg(target_os = "android")]
+pub fn android_ime_key(keycode: i32) {
+    let key = match keycode {
+        67 => Key::Backspace,
+        66 => Key::Enter,
+        61 => Key::Tab,
+        112 => Key::Delete,
+        _ => return,
+    };
+    ANDROID_IME_QUEUE
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .push(AndroidImeInput::Key(key));
+    if let Some(proxy) = ANDROID_PROXY
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .as_ref()
+    {
+        let _ = proxy.send_event(HostEvent::Wake);
+    }
+}
+
+#[cfg(target_os = "android")]
+fn android_show_keyboard(show: bool) {
+    let ctx = ndk_context::android_context();
+    let Ok(vm) = (unsafe { jni::JavaVM::from_raw(ctx.vm().cast()) }) else {
+        return;
+    };
+    let Ok(mut env) = vm.attach_current_thread() else {
+        return;
+    };
+    let activity = unsafe { jni::objects::JObject::from_raw(ctx.context().cast()) };
+    if env
+        .call_method(
+            &activity,
+            "showSoftKeyboard",
+            "(Z)V",
+            &[jni::objects::JValue::Bool(jni::sys::jboolean::from(show))],
+        )
+        .is_err()
+    {
+        let _ = env.exception_clear();
+    }
+}
+
 /// Hands over the activity Android started. Call it from `android_main`, before
 /// [`run`]. May be called again when Android recreates the Activity in the same
 /// process.
@@ -403,6 +482,12 @@ pub fn run(options: Options, app: impl App + 'static) -> Result<(), String> {
         android_app.config().ui_mode_type() == UiModeType::Television
     };
     let el = builder.build().map_err(|e| e.to_string())?;
+    #[cfg(target_os = "android")]
+    {
+        *ANDROID_PROXY
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(el.create_proxy());
+    }
     #[cfg_attr(not(target_os = "android"), allow(unused_mut))]
     let mut ctx = Context::new();
     #[cfg(target_os = "android")]
@@ -759,12 +844,18 @@ impl<A: App> Host<A> {
                     if live.ime.is_none() {
                         live.window.set_ime_allowed(true);
                     }
+                    #[cfg(target_os = "android")]
+                    android_show_keyboard(true);
                     live.window.set_ime_cursor_area(
                         LogicalPosition::new(r.min.x, r.min.y),
                         LogicalSize::new(r.width().max(1.0), r.height().max(1.0)),
                     );
                 }
-                None => live.window.set_ime_allowed(false),
+                None => {
+                    live.window.set_ime_allowed(false);
+                    #[cfg(target_os = "android")]
+                    android_show_keyboard(false);
+                }
             }
             live.ime = self.ctx.ime_area;
         }
@@ -988,6 +1079,18 @@ impl<A: App> ApplicationHandler<HostEvent> for Host<A> {
         let ev = match ev {
             HostEvent::Access(ev) => ev,
             HostEvent::Wake => {
+                #[cfg(target_os = "android")]
+                {
+                    let mut q = ANDROID_IME_QUEUE
+                        .lock()
+                        .unwrap_or_else(std::sync::PoisonError::into_inner);
+                    for item in q.drain(..) {
+                        match item {
+                            AndroidImeInput::Text(t) => self.events.push(Event::Text(t)),
+                            AndroidImeInput::Key(key) => self.events.push(Event::Key(key)),
+                        }
+                    }
+                }
                 self.app.woken(&mut self.ctx);
                 self.run_commands(el);
                 self.update_suspension();
