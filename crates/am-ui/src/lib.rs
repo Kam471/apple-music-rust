@@ -1378,7 +1378,7 @@ pub struct App {
     /// A non-playing restored track must not advance the queue on its first
     /// late TrackEnded event.
     suppress_track_end: bool,
-    session_saved: Option<session::SessionState>,
+    autosave: session::Autosave,
     last_session_save: Option<std::time::Instant>,
     /// Failed tracks skipped since one last played to its end or was chosen by hand.
     skipped: u32,
@@ -1666,7 +1666,7 @@ impl App {
             pending_restore,
             startup_restore_pending: true,
             suppress_track_end: false,
-            session_saved: Some(session.clone()),
+            autosave: session::Autosave::new(session.clone()),
             last_session_save: None,
             skipped: 0,
             loading: loading::Loading::default(),
@@ -1831,10 +1831,11 @@ impl App {
     /// position. The volume remains in `config.toml`, where it was already
     /// persisted by `SetVolume`.
     pub(crate) fn save_session_state(&mut self) {
+        self.autosave.finish(true);
         let state = self.session_state().normalized();
         self.last_session_save = Some(std::time::Instant::now());
         match session::save(&self.services.paths.data_dir, &state) {
-            Ok(()) => self.session_saved = Some(state),
+            Ok(()) => self.autosave.saved = Some(state),
             Err(error) => {
                 tracing::warn!(%error, "saving the UI state failed");
                 self.error = Some(fill("Window state not saved: {0}", &[&error]));
@@ -1862,42 +1863,36 @@ impl App {
     /// Avoids a disk write on every engine position event. The close path
     /// calls `save_session_state` directly and therefore never loses the last
     /// few milliseconds.
-    pub(crate) fn save_session_state_if_changed(&mut self) {
+    fn session_write_if_changed(&mut self) -> Option<session::Write> {
         if self
             .last_session_save
             .is_some_and(|last| last.elapsed() < Duration::from_secs(2))
         {
-            return;
+            return None;
+        }
+        if !self.autosave.finish(false) {
+            return None;
         }
         // A check that found no change also starts a new interval. Otherwise
         // the next 80 ms tick would compare a paused queue all over again.
         self.last_session_save = Some(std::time::Instant::now());
         let position = self.position_ms();
         let transport = self.transport.into();
-        if let Some(saved) = &self.session_saved {
-            if self.same_session_base(saved) {
+        // Move the last snapshot into a progress write. Only a change to the
+        // underlying session needs a new copy of the queues.
+        let state = match self.autosave.saved.take() {
+            Some(mut saved) if self.same_session_base(&saved) => {
                 if saved.position_ms == position && saved.transport == transport {
-                    return;
+                    self.autosave.saved = Some(saved);
+                    return None;
                 }
-                if saved.progress_id.is_some_and(|id| {
-                    session::checkpoint(&self.services.paths.data_dir, id, position, transport)
-                }) {
-                    if let Some(saved) = &mut self.session_saved {
-                        saved.position_ms = position;
-                        saved.transport = transport;
-                    }
-                    return;
-                }
+                saved.position_ms = position;
+                saved.transport = transport;
+                saved
             }
-        }
-        let mut state = self.session_state().normalized();
-        state.allow_checkpoints();
-        match session::save(&self.services.paths.data_dir, &state) {
-            Ok(()) => self.session_saved = Some(state),
-            Err(error) => {
-                tracing::warn!(%error, "periodic saving of the UI state failed")
-            }
-        }
+            _ => self.session_state().normalized(),
+        };
+        Some(self.autosave.prepare(&self.services.paths.data_dir, state))
     }
 
     fn navigate(&mut self, screen: Screen) -> Task<Message> {
@@ -3937,7 +3932,6 @@ impl App {
             Message::Tick => {
                 self.follow_system_theme();
                 self.save_config_if_changed();
-                self.save_session_state_if_changed();
                 if self.update_due() {
                     let check = UpdateMessage::Check { asked: false };
                     return Task::batch([self.update_updater(check), Task::done(Message::Tick)]);
@@ -5001,6 +4995,12 @@ impl App {
 
     /// Sends a message through the real update loop, for tests and automation.
     pub fn dispatch(&mut self, message: Message) -> Task<Message> {
+        // Headless callers expect the state to be on disk when dispatch returns.
+        if matches!(message, Message::Tick) {
+            if let Some(write) = self.session_write_if_changed() {
+                write();
+            }
+        }
         self.update(message)
     }
 
