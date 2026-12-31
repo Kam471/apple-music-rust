@@ -112,8 +112,8 @@ impl LibraryCache {
         )
     }
 
-    /// The saved favourites wait for a page that also asks Apple for them:
-    /// until then a heart taken off on another device would stay all along.
+    /// The saved favourites wait until Apple is asked for them too: until then
+    /// a heart taken off on another device would stay all along.
     pub(crate) fn restore_favourites(&self) -> Task<Message> {
         let Some(store) = self.store.clone() else {
             return Task::none();

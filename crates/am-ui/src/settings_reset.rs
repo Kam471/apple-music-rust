@@ -29,6 +29,7 @@ impl App {
             audio,
             apple_music,
             ui,
+            library,
             ..
         } = Config::default();
         let before = self.config();
@@ -156,7 +157,10 @@ impl App {
             ]),
             Page::Library => {
                 let only_here = SessionState::default().add_only_here;
-                self.update(Message::Editor(EditorMessage::OnlyHere(only_here)))
+                Task::batch([
+                    self.update(Message::Editor(EditorMessage::OnlyHere(only_here))),
+                    self.update(Message::SetSyncMinutes(library.sync_minutes)),
+                ])
             }
             _ => Task::none(),
         }
@@ -346,6 +350,7 @@ mod tests {
             .insert("one".into(), "title:asc".into());
         assert_eq!(app.config(), expected);
         assert!(app.add_only_here);
+        let _ = app.update(Message::SetSyncMinutes(60));
         let _ = app.reset_settings(Page::Library);
         assert!(!app.add_only_here);
         assert_eq!(app.library.local_folders, ["Music"]);

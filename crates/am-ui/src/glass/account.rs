@@ -46,7 +46,7 @@ fn country(code: &str) -> String {
 }
 
 /// How long ago something was done.
-fn ago(elapsed: std::time::Duration) -> String {
+pub(super) fn ago(elapsed: std::time::Duration) -> String {
     match elapsed.as_secs() / 60 {
         0 => tr("Updated just now").to_string(),
         1 => tr("Updated a minute ago").to_string(),

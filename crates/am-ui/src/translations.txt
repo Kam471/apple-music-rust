@@ -12800,18 +12800,18 @@ pt Os ajustes padrão desta seção serão restaurados. Sua biblioteca e as pred
 ko 이 섹션의 설정을 기본값으로 복원합니다. 보관함과 저장된 프리셋은 변경되지 않습니다.
 tr Bu bölümün varsayılan ayarlarını geri yükler. Arşiviniz ve kayıtlı ön ayarlarınız değişmez.
 
-This restores Everywhere for future additions. Existing files won’t change.
-it Per le prossime aggiunte verrà ripristinata l’opzione «Ovunque». I file esistenti non cambieranno.
-zh-Hans 今后添加内容时将重新使用“所有设备”。现有文件不会更改。
-zh-Hant 日後加入內容時將重新使用「所有裝置」。現有檔案不會變更。
-ja 今後の追加先を「どこでも」に戻します。既存のファイルは変更されません。
-es Se volverá a usar «En todas partes» para lo que añadas a partir de ahora. Los archivos existentes no cambiarán.
-fr L’option « Partout » sera rétablie pour les prochains ajouts. Les fichiers existants resteront inchangés.
-de Für neue Inhalte gilt wieder „Überall“. Vorhandene Dateien bleiben unverändert.
-ru При добавлении новых файлов снова будет использоваться вариант «Везде». Существующие файлы не изменятся.
-pt A opção “Em todo lugar” será restaurada para os próximos itens adicionados. Os arquivos existentes não serão alterados.
-ko 앞으로 추가하는 항목에 ‘모든 곳’이 다시 적용됩니다. 기존 파일은 변경되지 않습니다.
-tr Gelecekteki eklemeler için Her Yerde seçeneğini geri yükler. Mevcut dosyalar değişmez.
+This restores Everywhere for future additions and the default time between updates. Existing files won’t change.
+it Per le prossime aggiunte verrà ripristinata l’opzione «Ovunque», insieme all’intervallo predefinito tra gli aggiornamenti. I file esistenti non cambieranno.
+zh-Hans 今后添加内容时将重新使用“所有设备”，并恢复默认的更新间隔。现有文件不会更改。
+zh-Hant 日後加入內容時將重新使用「所有裝置」，並回復預設的更新間隔。現有檔案不會變更。
+ja 今後の追加先を「どこでも」に、更新の間隔をデフォルトに戻します。既存のファイルは変更されません。
+es Se volverá a usar «En todas partes» para lo que añadas a partir de ahora, con el intervalo de actualización predeterminado. Los archivos existentes no cambiarán.
+fr L’option « Partout » sera rétablie pour les prochains ajouts, ainsi que l’intervalle de mise à jour par défaut. Les fichiers existants resteront inchangés.
+de Für neue Inhalte gilt wieder „Überall“, und Aktualisierungen folgen wieder dem Standardintervall. Vorhandene Dateien bleiben unverändert.
+ru При добавлении новых файлов снова будет использоваться вариант «Везде», а интервал обновления станет стандартным. Существующие файлы не изменятся.
+pt A opção “Em todo lugar” será restaurada para os próximos itens adicionados, assim como o intervalo padrão entre atualizações. Os arquivos existentes não serão alterados.
+ko 앞으로 추가하는 항목에 ‘모든 곳’이 다시 적용되고 업데이트 간격이 기본값으로 돌아갑니다. 기존 파일은 변경되지 않습니다.
+tr Gelecekteki eklemeler için Her Yerde seçeneğini ve varsayılan güncelleme aralığını geri yükler. Mevcut dosyalar değişmez.
 
 Off
 it Disattivato
@@ -13868,3 +13868,43 @@ ru Совместные треки
 pt Colaborações
 ko 협업
 tr İş Birlikleri
+
+Sync
+it Sincronizzazione
+zh-Hans 同步
+zh-Hant 同步
+ja 同期
+es Sincronización
+fr Synchronisation
+de Synchronisierung
+ru Синхронизация
+pt Sincronização
+ko 동기화
+tr Eşzamanlama
+
+Update Automatically
+it Aggiorna automaticamente
+zh-Hans 自动更新
+zh-Hant 自動更新
+ja 自動的に更新
+es Actualizar automáticamente
+fr Actualiser automatiquement
+de Automatisch aktualisieren
+ru Обновлять автоматически
+pt Atualizar automaticamente
+ko 자동으로 업데이트
+tr Otomatik Olarak Güncelle
+
+How often to look for songs, albums and favourites changed on other devices. They are also read when the app starts and after a change.
+it Ogni quanto cercare brani, album e preferiti cambiati su altri dispositivi. Vengono letti anche all’avvio dell’app e dopo una modifica.
+zh-Hans 每隔多久检查其他设备上更改的歌曲、专辑和喜爱项。应用启动时和更改后也会读取。
+zh-Hant 每隔多久檢查其他裝置上更改的歌曲、專輯和喜好項目。App 啟動時和更改後也會讀取。
+ja ほかのデバイスで変更された曲、アルバム、お気に入りを確認する間隔です。アプリの起動時と変更後にも読み込みます。
+es Cada cuánto buscar canciones, álbumes y favoritos cambiados en otros dispositivos. También se leen al abrir la app y después de un cambio.
+fr Fréquence de recherche des morceaux, albums et favoris modifiés sur d’autres appareils. Ils sont aussi lus au démarrage de l’app et après une modification.
+de Wie oft nach Titeln, Alben und Favoriten gesucht wird, die auf anderen Geräten geändert wurden. Sie werden auch beim Start der App und nach einer Änderung gelesen.
+ru Как часто искать песни, альбомы и избранное, изменённые на других устройствах. Они также читаются при запуске приложения и после изменения.
+pt Com que frequência procurar músicas, álbuns e favoritos alterados em outros dispositivos. Eles também são lidos ao abrir o app e depois de uma alteração.
+ko 다른 기기에서 변경된 노래, 앨범, 즐겨찾기를 확인하는 간격입니다. 앱을 시작할 때와 변경한 후에도 읽습니다.
+en-US How often to look for songs, albums and favorites changed on other devices. They are also read when the app starts and after a change.
+tr Diğer aygıtlarda değiştirilen şarkıların, albümlerin ve favorilerin ne sıklıkta aranacağı. Uygulama başladığında ve bir değişiklikten sonra da okunurlar.

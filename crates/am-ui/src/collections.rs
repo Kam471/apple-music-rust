@@ -570,6 +570,9 @@ impl App {
                 } else {
                     self.favourite_ids.remove(&track.id.0);
                 }
+                if apple_rating {
+                    self.library_lists.favourite_changed();
+                }
                 // The favourites last read from Apple still hold a song that is
                 // being removed, and would bring its heart back.
                 let mut removed = Vec::new();
