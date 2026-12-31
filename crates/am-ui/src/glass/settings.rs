@@ -174,6 +174,28 @@ pub(super) fn choice(
     })
 }
 
+/// Let longer labels borrow space from shorter ones in compact layouts.
+fn transition_choice<T: Copy + PartialEq>(
+    ui: &mut Ui,
+    title: &str,
+    text: &str,
+    current: T,
+    options: [(T, &str); 3],
+) -> Option<T> {
+    let index = options.iter().position(|(v, _)| *v == current)?;
+    let labels = options.map(|(_, label)| label);
+    row(ui, title, text, 300.0, |ui, width| {
+        let mut selected = index;
+        let control = Segmented::new(&mut selected, &labels).width(width);
+        ui.add(if width < 300.0 {
+            control.fit()
+        } else {
+            control
+        });
+        (selected != index).then_some(options[selected].0)
+    })
+}
+
 pub(super) fn switch(ui: &mut Ui, title: &str, text: &str, on: bool) -> bool {
     switch_enabled(ui, title, text, on, true)
 }
@@ -769,33 +791,34 @@ impl GlassApp {
 
     fn playback_settings(&mut self, ui: &mut Ui, app: &App, config: &am_config::Config) {
         group(ui, "", |ui| {
-            let transitions = [Transition::None, Transition::Fade, Transition::AutoMix];
             let chosen = config.audio.transition;
-            let on = transitions.iter().position(|entry| *entry == chosen);
-            let on = on.unwrap_or(0);
+            let direct = config.audio.output_mode.is_exclusive();
             let text = match chosen {
                 Transition::None => tr("Songs follow one another with no transition."),
-                Transition::Fade => {
-                    tr("With the fade, a song fades out while the next one starts.")
+                _ if direct => {
+                    tr("Bit-perfect playback bypasses transitions. Your choice is saved.")
                 }
-                Transition::AutoMix => tr(
-                    "AutoMix finds the right spots in both songs and blends them like a \
-                     DJ, with bass swaps, filters, loops and reverb, matching tempo and \
-                     key. Albums played in order stay as they are.",
-                ),
+                Transition::Fade => tr("Fades out one song as the next begins."),
+                Transition::AutoMix => {
+                    tr("Blends to the beat when possible, except on albums played in order.")
+                }
             };
-            let labels = [tr("None|transition"), tr("Fade"), "AutoMix"];
-            if let Some(index) = choice(ui, tr("Transition Between Songs"), text, on, &labels) {
-                self.send(Message::SetTransition(transitions[index]));
+            let options = [
+                (Transition::None, tr("Off")),
+                (Transition::Fade, tr("Crossfade")),
+                (Transition::AutoMix, "AutoMix"),
+            ];
+            if let Some(mode) = transition_choice(ui, tr("Song Transitions"), text, chosen, options)
+            {
+                self.send(Message::SetTransition(mode));
             }
             match chosen {
                 Transition::None => {}
                 Transition::Fade => self.fade_length(ui, config.audio.fade_secs),
                 Transition::AutoMix => self.mix_length(ui, config.audio.mix_length),
             }
-            let gapless_enabled =
-                config.audio.output_mode.is_exclusive() || chosen == Transition::None;
-            let text = tr("Plays consecutive songs without silence when Transition is None.");
+            let gapless_enabled = direct || chosen == Transition::None;
+            let text = tr("No extra pause when transitions are off.");
             if switch_enabled(
                 ui,
                 tr("Gapless Playback"),
@@ -906,17 +929,19 @@ impl GlassApp {
 
     /// How long the passages of AutoMix are.
     fn mix_length(&mut self, ui: &mut Ui, chosen: MixLength) {
-        let lengths = [MixLength::Short, MixLength::Medium, MixLength::Long];
-        let on = lengths.iter().position(|length| *length == chosen);
         let text = match chosen {
-            MixLength::Short => tr("About 10 seconds: a quick change to the next song."),
-            MixLength::Medium => tr("About 20 seconds: time to hear both songs well."),
-            MixLength::Long => tr("About 30 seconds: the two songs stay together longer."),
+            MixLength::Short => tr("Keeps the overlap brief."),
+            MixLength::Medium => tr("Adjusts the length to suit both songs."),
+            MixLength::Long => tr("Lets both songs play together longer."),
         };
-        let labels = [tr("Short"), tr("Medium"), tr("Long")];
-        let on = on.unwrap_or_default();
-        if let Some(index) = choice(ui, tr("Mix Length"), text, on, &labels) {
-            self.send(Message::SetMixLength(lengths[index]));
+        // Medium is the saved default. The planner picks the duration for each pair.
+        let options = [
+            (MixLength::Short, tr("Short")),
+            (MixLength::Medium, tr("Automatic")),
+            (MixLength::Long, tr("Long")),
+        ];
+        if let Some(length) = transition_choice(ui, tr("Mix Length"), text, chosen, options) {
+            self.send(Message::SetMixLength(length));
         }
     }
 

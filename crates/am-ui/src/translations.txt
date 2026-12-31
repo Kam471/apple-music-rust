@@ -7830,57 +7830,57 @@ pt Formato das músicas
 ko 노래 포맷
 tr Şarkı Biçimi
 
-With the fade, a song fades out while the next one starts.
-it Con la dissolvenza una canzone sfuma mentre inizia la successiva.
-zh-Hans 使用淡入淡出时，一首歌曲渐弱，同时下一首开始。
-zh-Hant 使用淡入淡出時，一首歌曲漸弱，同時下一首開始。
-ja フェードでは、曲が小さくなりながら次の曲が始まります。
-es Con el fundido, una canción se apaga mientras empieza la siguiente.
-fr Avec le fondu, un morceau s’estompe pendant que le suivant commence.
-de Beim Überblenden wird ein Titel leiser, während der nächste beginnt.
-ru С затуханием одна песня стихает, пока начинается следующая.
-pt Com o fade, uma música some enquanto a próxima começa.
-ko 페이드를 사용하면 노래가 작아지는 동안 다음 노래가 시작됩니다.
-tr Yumuşak geçişte bir şarkının sesi azalırken sonraki şarkı başlar.
+Fades out one song as the next begins.
+it Sfuma una canzone mentre inizia la successiva.
+zh-Hans 上一首歌逐渐淡出，下一首歌同时开始播放。
+zh-Hant 上一首歌逐漸淡出，下一首歌同時開始播放。
+ja 次の曲が始まると、前の曲がフェードアウトします。
+es Una canción se desvanece al empezar la siguiente.
+fr Le volume du morceau diminue au début du suivant.
+de Blendet einen Titel aus, während der nächste beginnt.
+ru Громкость песни плавно снижается, когда начинается следующая.
+pt O volume de uma música diminui enquanto a próxima começa.
+ko 다음 노래가 시작되면 이전 노래의 소리가 서서히 작아집니다.
+tr Sonraki şarkı başlarken öncekinin sesi yavaşça azalır.
 
-None|transition
-it Nessuna
-zh-Hans 无
-zh-Hant 無
-ja なし
-es Ninguna
-fr Aucune
-de Keiner
-ru Нет
-pt Nenhuma
-ko 없음
-tr Yok
+Bit-perfect playback bypasses transitions. Your choice is saved.
+it La riproduzione bit-perfect esclude le transizioni. La scelta resta salvata.
+zh-Hans 比特完美播放会跳过过渡。你的选择会保留。
+zh-Hant 位元完美播放會略過過場。你的選擇會保留。
+ja ビットパーフェクト再生中はトランジションが無効になります。設定は保存されます。
+es La reproducción bit-perfect omite las transiciones. Tu elección se guarda.
+fr La lecture bit-perfect désactive les transitions. Votre choix est conservé.
+de Bei bitgenauer Wiedergabe entfallen Übergänge. Deine Auswahl bleibt gespeichert.
+ru В режиме Bit-perfect переходы отключены. Ваш выбор сохраняется.
+pt A reprodução bit-perfect ignora as transições. Sua escolha fica salva.
+ko 비트 퍼펙트 재생 중에는 전환이 꺼집니다. 선택한 설정은 유지됩니다.
+tr Bit-perfect çalma sırasında geçişler uygulanmaz. Seçiminiz kaydedilir.
 
-Fade
+Crossfade
 it Dissolvenza
-zh-Hans 淡入淡出
-zh-Hant 淡入淡出
-ja フェード
+zh-Hans 交叉渐变
+zh-Hant 交叉淡化
+ja クロスフェード
 es Fundido
 fr Fondu
 de Überblenden
-ru Затухание
-pt Fade
-ko 페이드
-tr Yumuşak Geçiş
+ru Переход
+pt Transição
+ko 크로스페이드
+tr Çapraz Geçiş
 
-Transition Between Songs
-it Transizione tra le canzoni
-zh-Hans 歌曲之间的过渡
-zh-Hant 歌曲之間的過場
-ja 曲間のつなぎ
-es Transición entre canciones
-fr Transition entre les morceaux
-de Übergang zwischen Titeln
-ru Переход между песнями
-pt Transição entre as músicas
-ko 노래 간 전환
-tr Şarkılar Arası Geçiş
+Song Transitions
+it Transizioni tra brani
+zh-Hans 歌曲过渡
+zh-Hant 歌曲過場
+ja 曲のトランジション
+es Transiciones entre canciones
+fr Transitions entre les morceaux
+de Titelübergänge
+ru Переходы между песнями
+pt Transições entre músicas
+ko 노래 전환
+tr Şarkı Geçişleri
 
 When the queue ends, it goes on with songs that resemble it.
 it Finita la coda, continua con canzoni che le somigliano.
@@ -10213,18 +10213,18 @@ pt Compatível · até 480p
 ko 호환 · 최대 480p
 tr Uyumlu · 480p'ye kadar
 
-AutoMix finds the right spots in both songs and blends them like a DJ, with bass swaps, filters, loops and reverb, matching tempo and key. Albums played in order stay as they are.
-it AutoMix trova i punti giusti delle due canzoni e le unisce come un DJ, con bassi, filtri, loop e riverbero, seguendo il tempo e la tonalità. Gli album in ordine restano come sono.
-zh-Hans AutoMix 会找到两首歌的合适位置，像 DJ 一样用低音切换、滤波、循环和混响衔接，并匹配节奏与调性。按顺序播放的专辑保持原样。
-zh-Hant AutoMix 會找到兩首歌的合適位置，像 DJ 一樣用低音切換、濾波、循環和殘響銜接，並配合節奏與調性。依序播放的專輯維持原樣。
-ja AutoMixが2曲の最適なポイントを見つけ、低音の入れ替え、フィルター、ループ、リバーブでDJのようにつなぎ、テンポとキーも合わせます。順番に再生するアルバムはそのままです。
-es AutoMix encuentra los puntos justos de las dos canciones y las une como un DJ, con graves, filtros, bucles y reverberación, siguiendo el tempo y la tonalidad. Los álbumes en orden no cambian.
-fr AutoMix trouve les bons endroits des deux morceaux et les enchaîne comme un DJ, avec basses, filtres, boucles et réverbération, en suivant le tempo et la tonalité. Les albums lus dans l’ordre restent tels quels.
-de AutoMix findet die passenden Stellen beider Titel und verbindet sie wie ein DJ, mit Bass, Filtern, Loops und Hall, im richtigen Tempo und in der richtigen Tonart. Alben in Reihenfolge bleiben unverändert.
-ru AutoMix находит нужные места двух песен и сводит их, как диджей: бас, фильтры, лупы и реверберация, с учетом темпа и тональности. Альбомы по порядку остаются без изменений.
-pt O AutoMix encontra os pontos certos das duas músicas e une-as como um DJ, com graves, filtros, loops e reverberação, seguindo o andamento e o tom. Álbuns em ordem ficam como são.
-ko AutoMix가 두 곡의 알맞은 지점을 찾아 저음 전환, 필터, 루프, 리버브로 DJ처럼 이어 주고 템포와 조성도 맞춥니다. 순서대로 듣는 앨범은 그대로 둡니다.
-tr AutoMix, iki şarkıda uygun geçiş noktalarını bulur; tempo ve tonlarını eşleştirerek bas geçişleri, filtreler, döngüler ve yankıyla DJ tarzı bir miks oluşturur. Sıralı çalınan albümlere uygulanmaz.
+Blends to the beat when possible, except on albums played in order.
+it Quando è possibile, unisce i brani a tempo. Gli album ascoltati in ordine restano invariati.
+zh-Hans 尽可能根据节拍混合歌曲。按顺序播放专辑时不混音。
+zh-Hant 盡可能依照節拍混合歌曲。按順序播放專輯時不混音。
+ja 可能な場合はビートに合わせて曲をつなぎます。アルバムを曲順どおりに再生するときはミックスしません。
+es Mezcla las canciones al ritmo cuando es posible. Los álbumes que se reproducen en orden se mantienen intactos.
+fr Enchaîne les morceaux en rythme si possible. Les albums écoutés dans l’ordre restent inchangés.
+de Mischt Titel nach Möglichkeit im Takt. Alben in Originalreihenfolge bleiben unverändert.
+ru По возможности сводит песни в такт. При воспроизведении альбома по порядку песни не смешиваются.
+pt Combina as músicas no ritmo quando possível. Os álbuns reproduzidos em ordem permanecem inalterados.
+ko 가능하면 박자에 맞춰 노래를 연결합니다. 앨범을 순서대로 재생할 때는 믹스하지 않습니다.
+tr Mümkün olduğunda şarkıları ritme göre birleştirir. Sırayla çalınan albümler değişmeden kalır.
 
 Mix Length
 it Durata del mix
@@ -10252,18 +10252,18 @@ pt Curta
 ko 짧게
 tr Kısa
 
-Medium
-it Media
-zh-Hans 中
-zh-Hant 中
-ja 普通
-es Media
-fr Moyenne
-de Mittel
-ru Средний
-pt Média
-ko 보통
-tr Orta
+Automatic
+it Automatica
+zh-Hans 自动
+zh-Hant 自動
+ja 自動
+es Automática
+fr Automatique
+de Automatisch
+ru Авто
+pt Automática
+ko 자동
+tr Otomatik
 
 Long
 it Lunga
@@ -10278,44 +10278,44 @@ pt Longa
 ko 길게
 tr Uzun
 
-About 10 seconds: a quick change to the next song.
-it Circa 10 secondi: si passa subito alla canzone dopo.
-zh-Hans 约 10 秒：快速切换到下一首歌。
-zh-Hant 約 10 秒：快速切換到下一首歌。
-ja 約10秒。すぐに次の曲へ切り替わります。
-es Unos 10 segundos: se pasa enseguida a la siguiente canción.
-fr Environ 10 secondes : on passe vite au morceau suivant.
-de Etwa 10 Sekunden: ein schneller Wechsel zum nächsten Titel.
-ru Около 10 секунд: быстрый переход к следующей песне.
-pt Cerca de 10 segundos: passa logo para a próxima música.
-ko 약 10초: 다음 곡으로 빠르게 넘어갑니다.
-tr Yaklaşık 10 saniye: sonraki şarkıya hızlı geçiş.
+Keeps the overlap brief.
+it Sovrappone i brani per poco tempo.
+zh-Hans 缩短两首歌重叠播放的时间。
+zh-Hant 縮短兩首歌重疊播放的時間。
+ja 曲が重なる時間を短くします。
+es Superpone las canciones brevemente.
+fr Superpose brièvement les morceaux.
+de Die Titel überlappen sich nur kurz.
+ru Песни звучат вместе недолго.
+pt Sobrepõe as músicas por um instante.
+ko 두 노래를 짧게 겹쳐 재생합니다.
+tr Şarkılar kısa bir süre birlikte çalar.
 
-About 20 seconds: time to hear both songs well.
-it Circa 20 secondi: il tempo di sentire bene entrambe le canzoni.
-zh-Hans 约 20 秒：足以听清两首歌。
-zh-Hant 約 20 秒：足以聽清兩首歌。
-ja 約20秒。両方の曲をしっかり楽しめます。
-es Unos 20 segundos: el tiempo de oír bien las dos canciones.
-fr Environ 20 secondes : le temps de bien entendre les deux morceaux.
-de Etwa 20 Sekunden: genug Zeit, beide Titel gut zu hören.
-ru Около 20 секунд: хватает, чтобы хорошо расслышать обе песни.
-pt Cerca de 20 segundos: o tempo de ouvir bem as duas músicas.
-ko 약 20초: 두 곡을 모두 충분히 들을 수 있습니다.
-tr Yaklaşık 20 saniye: iki şarkıyı da rahatça duymak için.
+Adjusts the length to suit both songs.
+it Adatta la durata ai due brani.
+zh-Hans 根据两首歌自动调整混音时长。
+zh-Hant 依照兩首歌自動調整混音時間。
+ja 両方の曲に合わせて長さを調整します。
+es Ajusta la duración en función de ambas canciones.
+fr Adapte la durée aux deux morceaux.
+de Passt die Dauer an beide Titel an.
+ru Подбирает длительность с учётом обеих песен.
+pt Ajusta a duração de acordo com as duas músicas.
+ko 두 노래에 맞게 길이를 조절합니다.
+tr Süreyi her iki şarkıya göre ayarlar.
 
-About 30 seconds: the two songs stay together longer.
-it Circa 30 secondi: le due canzoni restano insieme a lungo.
-zh-Hans 约 30 秒：两首歌重叠的时间更长。
-zh-Hant 約 30 秒：兩首歌重疊的時間更長。
-ja 約30秒。2曲がより長く重なります。
-es Unos 30 segundos: las dos canciones suenan juntas más tiempo.
-fr Environ 30 secondes : les deux morceaux restent ensemble plus longtemps.
-de Etwa 30 Sekunden: beide Titel laufen länger zusammen.
-ru Около 30 секунд: две песни дольше звучат вместе.
-pt Cerca de 30 segundos: as duas músicas ficam juntas por mais tempo.
-ko 약 30초: 두 곡이 더 오래 함께 재생됩니다.
-tr Yaklaşık 30 saniye: iki şarkı daha uzun süre birlikte çalar.
+Lets both songs play together longer.
+it Lascia suonare i due brani insieme più a lungo.
+zh-Hans 延长两首歌重叠播放的时间。
+zh-Hant 延長兩首歌重疊播放的時間。
+ja 曲が重なる時間を長くします。
+es Deja que ambas canciones suenen juntas más tiempo.
+fr Superpose les deux morceaux plus longtemps.
+de Beide Titel sind länger zusammen zu hören.
+ru Обе песни дольше звучат вместе.
+pt Deixa as duas músicas tocarem juntas por mais tempo.
+ko 두 노래를 더 오래 겹쳐 재생합니다.
+tr İki şarkı daha uzun süre birlikte çalar.
 
 Cover of “{0}” on all your devices
 it Copertina di «{0}» su tutti i dispositivi
@@ -13752,18 +13752,18 @@ pt Reprodução contínua
 ko 끊김 없는 재생
 tr Kesintisiz Çalma
 
-Plays consecutive songs without silence when Transition is None.
-it Riproduce i brani consecutivi senza silenzi quando Transizione è Nessuna.
-zh-Hans 当过渡设为“无”时，连续播放歌曲且不留静音间隔。
-zh-Hant 當過渡設為「無」時，連續播放歌曲且不留靜音間隔。
-ja トランジションが「なし」のときに、曲間を無音なしで連続再生します。
-es Reproduce canciones consecutivas sin silencio cuando Transición es Ninguna.
-fr Enchaîne les morceaux consécutifs sans silence lorsque Transition est réglée sur Aucune.
-de Spielt aufeinanderfolgende Titel ohne Pause ab, wenn der Übergang auf „Ohne“ steht.
-ru Воспроизводит подряд идущие песни без тишины, когда переход выключен.
-pt Reproduz músicas consecutivas sem silêncio quando Transição está em Nenhuma.
-ko 전환이 없음으로 설정된 경우 연속된 노래를 무음 없이 재생합니다.
-tr Geçiş Yok seçildiğinde art arda gelen şarkıları arada sessizlik olmadan çalar.
+No extra pause when transitions are off.
+it Riproduce i brani senza pause quando le transizioni sono disattivate.
+zh-Hans 关闭歌曲过渡时无缝播放。
+zh-Hant 關閉歌曲過場時無縫播放。
+ja トランジションがオフのときに曲間を空けずに再生します。
+es Reproduce canciones sin pausas cuando las transiciones están desactivadas.
+fr Enchaîne les morceaux sans pause quand les transitions sont désactivées.
+de Spielt Titel ohne Pause ab, wenn Übergänge deaktiviert sind.
+ru Воспроизводит песни без пауз, если переходы отключены.
+pt Reproduz músicas sem pausas quando as transições estão desativadas.
+ko 노래 전환이 꺼져 있을 때 곡 사이에 끊김 없이 재생합니다.
+tr Geçişler kapalıyken şarkıları ara vermeden çalar.
 
 Preload Next Songs
 it Precarica i brani successivi
