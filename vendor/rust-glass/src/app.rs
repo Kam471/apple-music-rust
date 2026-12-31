@@ -320,6 +320,8 @@ struct Host<A: App> {
     live: Option<Live>,
     proxy: EventLoopProxy<HostEvent>,
     events: Vec<Event>,
+    // Key events can arrive before the UI consumes the next frame of events.
+    modifiers: Modifiers,
     start: Instant,
     last: Instant,
     next_frame: Option<Instant>,
@@ -408,6 +410,7 @@ pub fn run(options: Options, app: impl App + 'static) -> Result<(), String> {
         live: None,
         proxy: el.create_proxy(),
         events: Vec::new(),
+        modifiers: Modifiers::default(),
         start,
         last: Instant::now(),
         next_frame: None,
@@ -1122,15 +1125,16 @@ impl<A: App> ApplicationHandler<HostEvent> for Host<A> {
             }
             WindowEvent::ModifiersChanged(m) => {
                 let s = m.state();
-                self.events.push(Event::Modifiers(Modifiers {
+                self.modifiers = Modifiers {
                     shift: s.shift_key(),
                     ctrl: s.control_key(),
                     alt: s.alt_key(),
                     command: if cfg!(target_os = "macos") { s.super_key() } else { s.control_key() },
-                }));
+                };
+                self.events.push(Event::Modifiers(self.modifiers));
             }
             WindowEvent::KeyboardInput { event, .. } if event.state == ElementState::Pressed => {
-                let m = self.ctx.input.modifiers;
+                let m = self.modifiers;
                 if let Some(k) = self.key(&event.logical_key) {
                     if k == Key::Char('v') && m.command {
                         if self.clipboard.is_none() {
@@ -1166,6 +1170,10 @@ impl<A: App> ApplicationHandler<HostEvent> for Host<A> {
                 if f {
                     self.occluded = false;
                     self.minimized = false;
+                } else {
+                    // Key releases delivered to another window must not stick.
+                    self.modifiers = Modifiers::default();
+                    self.events.push(Event::Modifiers(self.modifiers));
                 }
                 self.events.push(Event::Focus(f));
             }
