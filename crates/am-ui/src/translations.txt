@@ -2924,6 +2924,58 @@ pt Este mês
 ko 이번 달
 tr Bu Ay
 
+Last 7 Days on This PC
+it Ultimi 7 giorni su questo PC
+zh-Hans 此电脑上最近 7 天的播放
+zh-Hant 此電腦上最近 7 天的播放
+ja このPCでの過去7日間
+es Últimos 7 días en este PC
+fr Les 7 derniers jours sur ce PC
+de Letzte 7 Tage auf diesem PC
+ru Последние 7 дней на этом ПК
+pt Últimos 7 dias neste PC
+ko 이 PC에서 최근 7일
+tr Bu Bilgisayarda Son 7 Gün
+
+Previous 7 days · {0}
+it 7 giorni precedenti · {0}
+zh-Hans 此前 7 天 · {0}
+zh-Hant 前 7 天 · {0}
+ja その前の7日間 · {0}
+es 7 días anteriores · {0}
+fr 7 jours précédents · {0}
+de 7 Tage zuvor · {0}
+ru Предыдущие 7 дней · {0}
+pt 7 dias anteriores · {0}
+ko 이전 7일 · {0}
+tr Önceki 7 gün · {0}
+
+Play Highlights
+it Ascolta il meglio
+zh-Hans 播放精选
+zh-Hant 播放精選
+ja ハイライトを再生
+es Oír lo mejor
+fr Écouter le top
+de Highlights hören
+ru Слушать лучшее
+pt Ouvir destaques
+ko 하이라이트 재생
+tr Öne Çıkanları Çal
+
+Each day's top song, without repeats.
+it Il brano più ascoltato di ogni giorno, senza ripetizioni.
+zh-Hans 每天播放次数最多的歌曲，不重复播放。
+zh-Hant 每天播放次數最多的歌曲，不重複播放。
+ja 各日の再生回数が最も多い曲を、重複なしで再生します。
+es La canción más escuchada de cada día, sin repeticiones.
+fr Le morceau le plus écouté de chaque jour, sans doublons.
+de Der meistgespielte Titel jedes Tages, ohne Wiederholungen.
+ru Самые прослушиваемые песни каждого дня без повторов.
+pt A música mais ouvida de cada dia, sem repetições.
+ko 하루에 가장 많이 들은 곡을 중복 없이 재생합니다.
+tr Her günün en çok çalınan parçası, tekrarsız.
+
 Most Played on This PC
 it I più ascoltati su questo PC
 zh-Hans 这台电脑上播放最多

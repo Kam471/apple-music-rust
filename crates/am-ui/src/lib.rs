@@ -83,7 +83,7 @@ pub(crate) use collections::{
 };
 pub(crate) use playlist_cover::CoverMessage;
 pub use session::SidebarSection;
-pub use settings::{Listening, Storage};
+pub use settings::{Listening, ListeningReport, Storage};
 
 pub use task::Task;
 pub use update::{clean_up as clean_up_update, take_restart, UpdateMessage};
@@ -769,7 +769,12 @@ pub enum Message {
     OpenLogs,
     ClearHistory,
     LoadListening,
-    ListeningLoaded(Result<[Listening; 3], String>),
+    PlayHighlights(u64),
+    ListeningLoaded {
+        request: u64,
+        result: Result<Box<ListeningReport>, String>,
+    },
+    HistoryCleared(Result<Box<Collections>, String>),
     Scanned(Result<String, String>),
     ImportFolder,
     FolderPicked(Option<PathBuf>),
@@ -1481,6 +1486,8 @@ pub struct App {
     /// Room taken on the disk, once measured.
     pub(crate) storage: Option<Storage>,
     pub(crate) listening: Option<[Listening; 3]>,
+    pub(crate) listening_week: Option<Box<am_db::listening::Week>>,
+    listening_request: u64,
     /// What `config.toml` last received, to write it only when a setting changes.
     saved_config: Config,
     discord_status: discord::Status,
@@ -1769,6 +1776,8 @@ impl App {
             new_playlist: NewPlaylist::default(),
             storage: None,
             listening: None,
+            listening_week: None,
+            listening_request: 0,
             updater: Default::default(),
             data_move: None,
             discord_status: discord::Status::default(),
@@ -1968,7 +1977,7 @@ impl App {
             Screen::Account => Task::batch([
                 Task::done(Message::LoadAvatar),
                 Task::done(Message::LoadCollections),
-                Task::done(Message::LoadListening),
+                self.update_settings(Message::LoadListening),
             ]),
             Screen::NewPlaylist => {
                 self.new_playlist.folder = None;
@@ -2097,6 +2106,7 @@ impl App {
 
     /// Drops what was read from the account: it is another one, or none.
     fn forget_account_library(&mut self) {
+        self.clear_listening();
         self.library_cache.leave();
         self.cover_uploads.clear();
         self.pinned_songs.clear();
@@ -4053,7 +4063,9 @@ impl App {
             | Message::OpenLogs
             | Message::ClearHistory
             | Message::LoadListening
-            | Message::ListeningLoaded(_)) => return self.update_settings(message),
+            | Message::PlayHighlights(_)
+            | Message::ListeningLoaded { .. }
+            | Message::HistoryCleared(_)) => return self.update_settings(message),
             Message::Scanned(result) => match result {
                 Ok(text) => {
                     self.status = Some(text);
