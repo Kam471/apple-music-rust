@@ -1328,7 +1328,9 @@ pub struct App {
     /// Playlist with a pin, unpin or move operation still running.
     pin_pending: HashSet<String>,
     library: LibrarySnapshot,
-    detail_tracks: Vec<Track>,
+    /// The playlist view watches this allocation. Use Arc::make_mut for
+    /// in-place edits so even a metadata-only change invalidates its order.
+    detail_tracks: Arc<Vec<Track>>,
     detail_title: String,
     /// The open album: artist, formats and the facts of its page.
     detail_album: Option<Album>,
@@ -1636,7 +1638,7 @@ impl App {
             account_sync_changed: false,
             pin_pending: HashSet::new(),
             library: LibrarySnapshot::default(),
-            detail_tracks: Vec::new(),
+            detail_tracks: Arc::default(),
             detail_title: String::new(),
             detail_album: None,
             library_items: Default::default(),
@@ -1999,7 +2001,7 @@ impl App {
         self.library_cache.opening = None;
         self.detail_generation += 1;
         self.detail_owner = None;
-        self.detail_tracks.clear();
+        Arc::make_mut(&mut self.detail_tracks).clear();
         self.detail_playlist = None;
         self.detail_album = None;
         self.detail_artwork = None;
@@ -2316,7 +2318,7 @@ impl App {
         self.detail_from_home = from_home;
         self.detail_next = None;
         self.detail_loading = true;
-        self.detail_tracks.clear();
+        Arc::make_mut(&mut self.detail_tracks).clear();
         self.replace_detail(Some(id.clone()));
         self.detail_artwork = None;
         self.error = None;
@@ -2382,7 +2384,7 @@ impl App {
             || tracks.len() > shown
             || tracks
                 .iter()
-                .zip(self.detail_tracks.iter_mut())
+                .zip(Arc::make_mut(&mut self.detail_tracks).iter_mut())
                 .any(|(remote, local)| {
                     if remote.id != local.id {
                         return true;
@@ -2473,7 +2475,7 @@ impl App {
                 } else {
                     self.detail_title.clone()
                 };
-                self.detail_tracks.clear();
+                Arc::make_mut(&mut self.detail_tracks).clear();
                 self.detail_loading = false;
                 self.detail_playlist = None;
                 self.status = Some(fill("Playlist removed by another device: {0}", &[&title]));
@@ -3244,7 +3246,7 @@ impl App {
             } => self.artist_favourited(name, favourite, result),
             Message::OpenAlbum(id) => {
                 self.detail_loading = true;
-                self.detail_tracks.clear();
+                Arc::make_mut(&mut self.detail_tracks).clear();
                 self.replace_detail(None);
                 self.detail_title.clear();
                 self.detail_album = None;
@@ -3311,7 +3313,7 @@ impl App {
                         self.freshen(&mut tracks);
                         self.detail_loading = false;
                         self.detail_title = album.title.clone();
-                        self.detail_tracks = tracks;
+                        self.detail_tracks = Arc::new(tracks);
                         self.detail_artwork = album.artwork.clone();
                         let task = self.load_artwork(album.artwork.as_ref());
                         self.detail_album = Some(album);
@@ -3345,7 +3347,7 @@ impl App {
                         self.replace_detail(Some(id.clone()));
                         let generation = self.detail_generation;
                         self.detail_title = playlist.name.clone();
-                        self.detail_tracks = tracks;
+                        self.detail_tracks = Arc::new(tracks);
                         self.detail_total = playlist.track_count;
                         self.detail_next = next.clone();
                         self.detail_artwork = playlist.artwork.clone();
@@ -3435,7 +3437,7 @@ impl App {
                             "playlist page added"
                         );
                         self.detail_next = next.clone();
-                        self.detail_tracks.extend(tracks);
+                        Arc::make_mut(&mut self.detail_tracks).extend(tracks);
                         self.detail_loading = next.is_some();
                         if let Some(next) = next {
                             return Task::done(Message::LoadPlaylistPage {
@@ -5843,7 +5845,7 @@ mod account_sync_tests {
             if case == "leave" {
                 assert!(app.detail_tracks.is_empty());
             } else {
-                assert_eq!(app.detail_tracks, old);
+                assert_eq!(*app.detail_tracks, old);
             }
             assert!(app.error.is_none());
         }
@@ -6161,7 +6163,7 @@ mod account_sync_tests {
             drop(app.dispatch(result));
         }
         assert_eq!(
-            app.detail_tracks,
+            *app.detail_tracks,
             [song(1, "l.saved"), song(7, "l.saved"), encore]
         );
         assert_eq!(app.detail_album.as_ref().unwrap().track_count, Some(3));

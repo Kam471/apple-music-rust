@@ -1,5 +1,7 @@
 //! Adding and removing the tracks of a playlist from the menu of a track.
 
+use std::sync::Arc;
+
 use crate::lang::{fill, tr};
 use am_core::Track;
 use rust_glass::icon::Icon;
@@ -191,8 +193,9 @@ impl App {
                     && to < self.detail_tracks.len()
                     && from != to
                 {
-                    let track = self.detail_tracks.remove(from);
-                    self.detail_tracks.insert(to, track);
+                    let rows = Arc::make_mut(&mut self.detail_tracks);
+                    let track = rows.remove(from);
+                    rows.insert(to, track);
                 }
                 if let Some(row) = local {
                     let db = self.services.catalog.db().clone();
@@ -270,7 +273,7 @@ impl App {
                 self.notify(Icon::Check, status);
                 // Apple takes a while to show the change: update the page here.
                 if matches!(&self.screen, Screen::Playlist(id) if *id == playlist) {
-                    self.detail_tracks.retain(|t| t.id.0 != track_id);
+                    Arc::make_mut(&mut self.detail_tracks).retain(|t| t.id.0 != track_id);
                     self.detail_total = u32::try_from(self.detail_tracks.len()).ok();
                 }
                 if let Some(row) = local_playlist_row(&playlist) {

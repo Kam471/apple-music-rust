@@ -676,6 +676,9 @@ impl GlassApp {
     }
 
     fn sync_nav(&mut self, screen: &Screen) {
+        if !matches!(screen, Screen::Playlist(_)) {
+            self.playlist_view.release_closed();
+        }
         if !matches!(screen, Screen::SmartPlaylist(_)) {
             self.smart_page = None;
         }
@@ -2707,7 +2710,7 @@ pub(crate) mod preview_tests {
             state.dark = false;
             state.screen = Screen::Album("preview-album".into());
             state.detail_title = "Music, Fashion, Film".into();
-            state.detail_tracks = state.library.tracks.clone();
+            state.detail_tracks = Arc::new(state.library.tracks.clone());
             state.detail_artwork = Some(artwork());
         }
         render(&mut app, 390, 844, "compact-album");
@@ -2744,7 +2747,7 @@ pub(crate) mod preview_tests {
             let mut state = app.app.lock();
             state.screen = Screen::Playlist("db:1".into());
             state.detail_title = "Summer Trip".into();
-            state.detail_tracks = state.library.tracks.clone();
+            state.detail_tracks = Arc::new(state.library.tracks.clone());
             state.detail_artwork = Some(artwork());
             state.detail_loading = false;
             state.detail_playlist = Some(am_core::Playlist {
@@ -3407,7 +3410,7 @@ pub(crate) mod preview_tests {
             state.history.push(Screen::Home);
             state.screen = Screen::Album("album-preview".into());
             state.detail_title = "2026 Megamix: Powered by AutoMix (DJ Mix)".into();
-            state.detail_tracks = (0..21).map(track).collect();
+            state.detail_tracks = Arc::new((0..21).map(track).collect());
             state.detail_artwork = Some(artwork());
             state.detail_album = Some(am_core::Album {
                 id: am_core::Id::new("album-preview"),
@@ -3442,7 +3445,10 @@ pub(crate) mod preview_tests {
                 album.release_date = Some(day.to_string());
                 album.about.description = None;
             }
-            for (index, track) in state.detail_tracks.iter_mut().enumerate() {
+            for (index, track) in Arc::make_mut(&mut state.detail_tracks)
+                .iter_mut()
+                .enumerate()
+            {
                 track.info.unavailable = index != 1 && index != 3;
             }
         }
@@ -3450,14 +3456,14 @@ pub(crate) mod preview_tests {
         render(&mut app, 390, 844, "album-coming-compact");
         {
             let mut state = app.app.lock();
-            state.detail_tracks = (0..21).map(track).collect();
+            state.detail_tracks = Arc::new((0..21).map(track).collect());
             if let Some(album) = state.detail_album.as_mut() {
                 album.release_date = Some("2026-12-18".into());
             }
         }
         {
             let mut state = app.app.lock();
-            state.detail_tracks.truncate(4);
+            Arc::make_mut(&mut state.detail_tracks).truncate(4);
             let video = |index: u32| am_applemusic::home::HomeItem {
                 kind: am_applemusic::home::ItemKind::Link,
                 id: format!("https://music.apple.com/it/music-video/x/{index}"),
@@ -3476,7 +3482,7 @@ pub(crate) mod preview_tests {
             let mut state = app.app.lock();
             state.mixing = None;
             state.upcoming_song = None;
-            state.detail_tracks = (0..21).map(track).collect();
+            state.detail_tracks = Arc::new((0..21).map(track).collect());
         }
         app.app.lock().dark = false;
         render(&mut app, 1207, 787, "album-light");
@@ -3539,7 +3545,7 @@ pub(crate) mod preview_tests {
         {
             let mut state = app.app.lock();
             state.screen = Screen::Playlist("db:2".into());
-            for track in &mut state.detail_tracks {
+            for track in Arc::make_mut(&mut state.detail_tracks) {
                 track.artwork = None;
             }
         }
@@ -4105,7 +4111,7 @@ pub(crate) mod preview_tests {
         let (mut state, _) = App::new(services.clone());
         state.screen = Screen::Playlist("db:1".into());
         state.detail_title = "Summer Trip".into();
-        state.detail_tracks = (0..30).map(track).collect();
+        state.detail_tracks = Arc::new((0..30).map(track).collect());
         state.detail_loading = false;
         state.detail_playlist = Some(am_core::Playlist {
             id: am_core::Id::new("db:1"),

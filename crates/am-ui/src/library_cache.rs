@@ -239,7 +239,7 @@ impl App {
             && (p.id.as_str().starts_with("p.")
                 || self.playlists.iter().any(|item| item.id == p.id))
         {
-            store.save(Record::Playlist(p.clone(), self.detail_tracks.clone()));
+            store.save(Record::Playlist(p.clone(), self.detail_tracks.to_vec()));
         }
     }
 
@@ -371,7 +371,7 @@ impl App {
                 self.detail_total = p.track_count;
                 let artwork = self.load_artwork(p.artwork.as_ref());
                 self.detail_artwork = p.artwork.clone();
-                self.detail_tracks = tracks;
+                self.detail_tracks = Arc::new(tracks);
                 self.detail_playlist = Some(p);
                 self.detail_next = None;
                 self.detail_loading = false;
@@ -401,7 +401,7 @@ impl App {
                         Err(_) => return Task::none(),
                         Ok((list, songs, None))
                             if self.detail_playlist.as_ref() == Some(list)
-                                && &self.detail_tracks == songs =>
+                                && self.detail_tracks.as_ref() == songs =>
                         {
                             return Task::none();
                         }
@@ -441,7 +441,7 @@ impl App {
             return Task::none();
         }
         let tracks = if shuffle {
-            self.detail_tracks.clone()
+            self.detail_tracks.to_vec()
         } else {
             crate::playlist_view::sorted(&self.detail_tracks, self.playlist_sort(&id))
         };

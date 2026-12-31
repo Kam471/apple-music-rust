@@ -300,7 +300,7 @@ impl App {
         if let Screen::Artist(name) = &self.screen {
             if !self.artists.pages.contains_key(name) && self.artists.loading.as_ref() != Some(name)
             {
-                self.detail_tracks = self.tracks_of_artist(&name.clone());
+                self.detail_tracks = self.tracks_of_artist(&name.clone()).into();
             }
         }
     }
