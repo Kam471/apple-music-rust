@@ -344,13 +344,16 @@ impl GlassApp {
             ui.in_rect("rule-match", bar, |ui| {
                 let mut mode = usize::from(*any);
                 let labels = [tr("Match All"), tr("Match Any")];
-                let fits = labels.iter().all(|label| {
-                    ui.layout_text(label, &TextStyle::new(12.8).weight(Weight::Semibold))
-                        .size
-                        .x
-                        + 12.0
-                        <= bar.width() / 2.0
-                });
+                // The top-level choices are always visible and keyboard reachable.
+                // Nested headers share space with their add and remove buttons.
+                let fits = !grouped
+                    || labels.iter().all(|label| {
+                        ui.layout_text(label, &TextStyle::new(12.8).weight(Weight::Semibold))
+                            .size
+                            .x
+                            + 12.0
+                            <= bar.width() / 2.0
+                    });
                 if fits {
                     ui.add(
                         rust_glass::widgets::segmented::Segmented::new(&mut mode, &labels)
