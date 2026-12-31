@@ -18,6 +18,7 @@ am-meta.workspace = true
 am-applemusic.workspace = true
 am-cloudsync.workspace = true
 am-auth.workspace = true
+am-connect.workspace = true
 am-platform.workspace = true
 am-output.workspace = true
 chrono.workspace = true

@@ -151,6 +151,9 @@ impl GlassApp {
             if show.effects {
                 self.effects_button(ui, app, "bar");
             }
+            if show.connect {
+                self.connect_button(ui, app, "bar");
+            }
             if show.queue && glyph_button(ui, Icon::Layers, 17.0, tr("Queue")) {
                 self.toggle_queue(app);
             }
@@ -244,6 +247,9 @@ impl GlassApp {
             }
             if show.effects {
                 self.effects_button(ui, app, "bar");
+            }
+            if show.connect {
+                self.connect_button(ui, app, "bar-narrow");
             }
             if show.queue && glyph_button(ui, Icon::Layers, 17.0, tr("Queue")) {
                 self.toggle_queue(app);

@@ -70,3 +70,14 @@ playlist_sort = {}
 [ui.immersive]
 # Fills the monitor as soon as the immersive player opens.
 # fullscreen = true
+
+[connect]
+# Spotify Connect-style multi-device discovery, remote control, and handoff.
+enabled = true
+# Optional friendly name shown to other devices (defaults to hostname).
+# device_name = "Living Room PC"
+lan_discovery = true
+# 0 chooses an ephemeral port automatically.
+port = 0
+# Optional self-hosted am-connect-relay WebSocket URL for control outside Wi-Fi.
+# relay_url = "wss://connect.example.com"
