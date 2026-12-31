@@ -2935,6 +2935,59 @@ pub(crate) mod preview_tests {
 
     #[tokio::test]
     #[ignore = "requires a GPU; writes visual previews under target/ui-previews"]
+    async fn a_favourite_has_a_red_heart_that_says_what_it_does() {
+        use rust_glass::input::Event;
+        let services = services().await;
+        for (screen, dark, name) in [
+            (Screen::Home, true, "player"),
+            (Screen::Home, false, "player-light"),
+            (Screen::Lyrics, true, "lyrics"),
+        ] {
+            let mut app = preview_app(services.clone());
+            let mut host = Headless::new(1280, 800, 1.0).expect("GPU headless renderer");
+            host.ctx.set_accessibility(true);
+            app.setup(&mut host.ctx);
+            let id = {
+                let mut state = app.app.lock();
+                state.dark = dark;
+                state.screen = screen;
+                state.now.as_ref().expect("song").id.0.clone()
+            };
+            for favourite in [false, true] {
+                let label = if favourite {
+                    app.app.lock().favourite_ids.insert(id.clone());
+                    tr("Remove from Favourites")
+                } else {
+                    app.app.lock().favourite_ids.remove(&id);
+                    tr("Add to Favourites")
+                };
+                host.step(&mut app, 1.0 / 60.0, &[Event::PointerMoved(vec2(5.0, 5.0))]);
+                host.settle(&mut app, 0.5);
+                let nodes = host.ctx.access_nodes();
+                let node = nodes.iter().find(|node| node.label == label);
+                let player = node.unwrap_or_else(|| panic!("no heart in {name}")).rect;
+                // The lyrics page has one of its own, at the top.
+                let center = if name == "lyrics" {
+                    vec2(1181.0, 70.0)
+                } else {
+                    player.center()
+                };
+                let pixels = host.pixels();
+                let at = (center.y as usize * 1280 + center.x as usize) * 4;
+                let [red, green, blue] = [0, 1, 2].map(|n| i32::from(pixels[at + n]));
+                let lit = red > green + 90 && red > blue + 90;
+                assert_eq!(lit, favourite, "{name}: {red} {green} {blue}");
+                host.step(&mut app, 1.0 / 60.0, &[Event::PointerMoved(center)]);
+                host.settle(&mut app, 1.0);
+                assert!(host.pixels() != pixels, "no text over the heart in {name}");
+                save_preview(&host, 1280, 800, &format!("heart-{name}-{favourite}"));
+            }
+        }
+        services.engine.shutdown();
+    }
+
+    #[tokio::test]
+    #[ignore = "requires a GPU; writes visual previews under target/ui-previews"]
     async fn render_lyrics_page_previews() {
         let mut app = preview_app(services().await);
         {
