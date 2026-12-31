@@ -53,15 +53,15 @@ pub(super) fn playlist_share_button(
     page: super::album::Page,
     origin: Vec2,
 ) -> bool {
-    use super::album::{round, BUTTON};
+    use super::album::{navigation, BUTTON};
     let Some(id) = playlist_share_id(&app.screen, app.detail_playlist.as_ref()) else {
         return false;
     };
     let right = origin.x + ui.available_width();
     let row = rect(right - BUTTON, origin.y, BUTTON, BUTTON);
-    let share = ui.row_in_rect("playlist-share", row, |ui| round(ui, page, tr("Share")));
-    ui.painter()
-        .icon(share.rect.center(), 21.0, Icon::Share, page.ink);
+    let share = ui.row_in_rect("playlist-share", row, |ui| {
+        navigation::button(ui, page, Icon::Share, tr("Share"), None)
+    });
     if share.clicked() {
         copy_link(ui, playlist_link(app, id));
     }
