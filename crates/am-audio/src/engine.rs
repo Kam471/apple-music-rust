@@ -2420,6 +2420,7 @@ fn ensure_sink(ctl: &mut Control, quality: &SourceQuality, events: &Sender<Event
         OutputError::DeviceBusy => Limitation::DeviceBusy,
         OutputError::FormatRejected(_) => Limitation::FormatUnsupported,
         OutputError::ExclusiveForbidden => Limitation::ExclusiveForbidden,
+        OutputError::Bluetooth => Limitation::Bluetooth,
         OutputError::NoExclusiveBackend => Limitation::NoExclusiveBackend,
         _ => Limitation::NotExclusive,
     };
