@@ -669,6 +669,7 @@ pub enum Message {
     },
     /// The song after the current one is ready to begin over its end.
     NextSongOpened {
+        request: loading::Wanted,
         id: String,
         result: Result<(), String>,
         source: SourceSlot,
@@ -679,6 +680,7 @@ pub enum Message {
     /// AutoMix listened to two songs and chose how to pass from the one to the
     /// other.
     MixChosen {
+        request: loading::Wanted,
         from: String,
         id: String,
         result: Result<(), String>,
@@ -686,6 +688,7 @@ pub enum Message {
     },
     /// The mix of the current song with the next one is ready, or failed.
     MixMade {
+        request: loading::Wanted,
         from: String,
         id: String,
         result: Result<(), String>,
@@ -3652,9 +3655,15 @@ impl App {
                 }
                 return played;
             }
-            Message::NextSongOpened { id, result, source } => {
-                self.next_song_opened(id, result, source)
-            }
+            // A response may already be in the dispatcher when its job
+            // is cancelled. Matching only song IDs would accept an old plan.
+            Message::NextSongOpened { request, .. }
+            | Message::MixChosen { request, .. }
+            | Message::MixMade { request, .. }
+                if request.is_over() => {}
+            Message::NextSongOpened {
+                id, result, source, ..
+            } => self.next_song_opened(id, result, source),
             Message::TrackRefused { track, retry_after } => {
                 return self.wait_for_apple(*track, retry_after);
             }
@@ -4022,12 +4031,14 @@ impl App {
                 id,
                 result,
                 mix,
+                ..
             } => return self.mix_made(&from, id, result, &mix),
             Message::MixChosen {
                 from,
                 id,
                 result,
                 choice,
+                ..
             } => return self.mix_chosen(&from, &id, result, &choice),
             Message::FormatOpened {
                 id,
