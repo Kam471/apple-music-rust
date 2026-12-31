@@ -271,6 +271,8 @@ pub struct Metrics {
     pub sidebar: bool,
     pub content_x: f32,
     pub content_width: f32,
+    /// Width used for discrete column counts while a side pane moves.
+    pub(crate) grid_width: f32,
     pub player_x: f32,
     pub player_y: f32,
     pub player_width: f32,
@@ -313,6 +315,7 @@ impl Metrics {
             sidebar,
             content_x,
             content_width,
+            grid_width: content_width,
             player_x,
             player_y,
             player_width,
@@ -323,9 +326,9 @@ impl Metrics {
     }
 
     pub fn genre_columns(self) -> usize {
-        if self.content_width >= 1080.0 {
+        if self.grid_width >= 1080.0 {
             4
-        } else if self.content_width >= 640.0 {
+        } else if self.grid_width >= 640.0 {
             3
         } else {
             2
@@ -333,11 +336,11 @@ impl Metrics {
     }
 
     pub fn album_columns(self) -> usize {
-        if self.content_width >= 1180.0 {
+        if self.grid_width >= 1180.0 {
             5
-        } else if self.content_width >= 900.0 {
+        } else if self.grid_width >= 900.0 {
             4
-        } else if self.content_width >= 560.0 {
+        } else if self.grid_width >= 560.0 {
             3
         } else {
             2

@@ -79,9 +79,16 @@ fn results(ui: &mut Ui, query: &str, app: &App) -> Vec<Hit> {
 
 impl Hit {
     fn available(self, app: &App, config: &am_config::Config) -> bool {
+        if cfg!(target_os = "android")
+            && (self.page == Page::Shortcuts
+                || matches!(self.key, Some("Volume Step" | "Open in Full Screen")))
+        {
+            return false;
+        }
         let Some(key) = self.key else { return true };
         match key {
             "Open links in this app" => cfg!(windows),
+            "Window Buttons" => !cfg!(any(target_os = "android", target_os = "tvos")),
             "Window Corners" => {
                 cfg!(windows) && config.ui.window_buttons != am_config::WindowButtons::System
             }
@@ -132,6 +139,7 @@ fn find(query: &str) -> Vec<Hit> {
                 "Window Buttons",
                 "Window Corners",
                 "Square Covers",
+                "Queue in Sidebar",
                 "Sidebar",
                 "Font",
                 "Emoji",
@@ -234,6 +242,7 @@ fn find(query: &str) -> Vec<Hit> {
                 "App Size" => "scale zoom dpi",
                 "Design" => "glass frosted solid",
                 "Square Covers" => "album playlist artwork cover art wide header",
+                "Queue in Sidebar" => "up next playing next history side panel dock right",
                 "Player Controls" => "player bar buttons icons show hide heart favorite favourite volume effects audio quality next previous shuffle repeat lyrics queue",
                 "Sleep Timer" => "sleep stop bedtime",
                 "Speed and pitch" => "slowed sped up",
@@ -541,6 +550,11 @@ impl GlassApp {
                                         ui.spacing = 0.;
                                         group(ui, "", |ui| {
                                             for &entry in section {
+                                                if cfg!(target_os = "android")
+                                                    && entry == Page::Shortcuts
+                                                {
+                                                    continue;
+                                                }
                                                 let hit = Hit {
                                                     page: entry,
                                                     key: None,
@@ -695,6 +709,7 @@ mod tests {
             ("schermo intero", Page::Immersive, "Open in Full Screen"),
             ("fullscreen", Page::Immersive, "Open in Full Screen"),
             ("album artwork", Page::Appearance, "Square Covers"),
+            ("side panel", Page::Appearance, "Queue in Sidebar"),
             ("barra laterale", Page::Appearance, "Sidebar"),
             ("hide pages", Page::Appearance, "Sidebar"),
             ("tray", Page::General, "Keep Running When Closed"),

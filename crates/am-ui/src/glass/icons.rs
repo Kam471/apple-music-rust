@@ -116,6 +116,18 @@ impl Icon {
     }
 
     pub(super) fn draw_width(&self, ui: &mut Ui, center: Vec2, color: Color, width: f32) {
+        let (area, image) = self.image(ui, center, width);
+        ui.painter().image(
+            area,
+            Corner::Radius(0.0),
+            image,
+            rect(0.0, 0.0, 1.0, 1.0),
+            color,
+        );
+    }
+
+    /// The same pixel-aligned symbol for a painter on a tilted plane.
+    pub(super) fn image(&self, ui: &mut Ui, center: Vec2, width: f32) -> (Rect, ImageId) {
         let density = ui.ctx.pixels_per_point.max(0.5);
         let wanted = (width * density).round().max(1.0) as u32;
         let key = crate::glyphs::image_key(("player-icon", self.name, wanted));
@@ -132,13 +144,7 @@ impl Icon {
         let corner = center - size * 0.5;
         let x = (corner.x * density).round() / density;
         let y = (corner.y * density).round() / density;
-        ui.painter().image(
-            rect(x, y, size.x, size.y),
-            Corner::Radius(0.0),
-            image,
-            rect(0.0, 0.0, 1.0, 1.0),
-            color,
-        );
+        (rect(x, y, size.x, size.y), image)
     }
 }
 

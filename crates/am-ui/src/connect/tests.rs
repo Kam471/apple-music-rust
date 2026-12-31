@@ -138,6 +138,8 @@ async fn nothing_listens_until_it_is_switched_on_and_after_it_is_off() {
 async fn the_queue_here_comes_back_after_controlling_another_device() {
     let (mut a, mut b) = (started().await, started().await);
     plays(&mut a, 1..4, 1);
+    let entries = a.app.queue_entries.restored(&a.app.queue, None);
+    a.app.queue_entries = entries.clone();
     a.app.position_ms = 60_000;
     a.app.volume = 0.3;
     a.app.shuffle = true;
@@ -157,6 +159,7 @@ async fn the_queue_here_comes_back_after_controlling_another_device() {
     let saved = a.app.session_state();
     assert_eq!(saved.queue.len(), 3);
     assert_eq!((saved.queue_index, saved.position_ms), (1, 60_000));
+    assert_eq!(saved.queue_entries, entries);
 
     // The controls act there and not here.
     a.send(Message::SetVolume(0.5));
@@ -181,6 +184,7 @@ async fn the_queue_here_comes_back_after_controlling_another_device() {
 
     a.act(ConnectAction::StopControl);
     assert_eq!(a.app.queue.len(), 3);
+    assert_eq!(a.app.queue_entries, entries);
     assert_eq!((a.app.queue_index, a.app.position_ms), (1, 60_000));
     assert_eq!((a.app.volume, a.app.shuffle), (0.3, true));
     assert_eq!(a.app.now.as_ref(), a.app.queue.get(1));

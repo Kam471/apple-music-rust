@@ -564,6 +564,14 @@ impl GlassApp {
             if switch(ui, tr("Square Covers"), text, config.ui.square_covers) {
                 self.send(Message::SetSquareCovers(!config.ui.square_covers));
             }
+            if switch(
+                ui,
+                tr("Queue in Sidebar"),
+                tr("Open the queue beside the current page in wide windows."),
+                config.ui.queue_sidebar,
+            ) {
+                self.send(Message::SetQueueSidebar(!config.ui.queue_sidebar));
+            }
             self.font_settings(ui, config);
         });
         self.sidebar_settings(ui, config);
@@ -630,27 +638,30 @@ impl GlassApp {
                 self.send(Message::SetGlassClarity(clarities[index]));
             }
         }
-        let mut styles = vec![WindowButtons::Mac, WindowButtons::Windows];
-        let mut labels = vec!["macOS", "Windows"];
-        // The Mac keeps its own frame under the content.
-        if !cfg!(target_os = "macos") {
-            styles.push(WindowButtons::System);
-            labels.push(tr("System"));
-        }
-        let chosen = config.ui.window_buttons;
-        let on = styles.iter().position(|style| *style == chosen);
-        let text = tr("System uses the title bar and buttons of your computer.");
-        let text = if cfg!(target_os = "macos") { "" } else { text };
-        if let Some(index) = choice(ui, tr("Window Buttons"), text, on.unwrap_or(0), &labels) {
-            self.send(Message::SetWindowButtons(styles[index]));
-        }
-        // Elsewhere, and with its own frame, the system shapes the window.
-        if cfg!(windows) && chosen != WindowButtons::System {
-            let all = [Corners::Round, Corners::Soft, Corners::Square];
-            let on = all.iter().position(|corners| *corners == config.ui.corners);
-            let labels = [tr("Round"), tr("Soft"), tr("Square")];
-            if let Some(index) = choice(ui, tr("Window Corners"), "", on.unwrap_or(0), &labels) {
-                self.send(Message::SetCorners(all[index]));
+        if !cfg!(any(target_os = "android", target_os = "tvos")) {
+            let mut styles = vec![WindowButtons::Mac, WindowButtons::Windows];
+            let mut labels = vec!["macOS", "Windows"];
+            // The Mac keeps its own frame under the content.
+            if !cfg!(target_os = "macos") {
+                styles.push(WindowButtons::System);
+                labels.push(tr("System"));
+            }
+            let chosen = config.ui.window_buttons;
+            let on = styles.iter().position(|style| *style == chosen);
+            let text = tr("System uses the title bar and buttons of your computer.");
+            let text = if cfg!(target_os = "macos") { "" } else { text };
+            if let Some(index) = choice(ui, tr("Window Buttons"), text, on.unwrap_or(0), &labels) {
+                self.send(Message::SetWindowButtons(styles[index]));
+            }
+            // Elsewhere, and with its own frame, the system shapes the window.
+            if cfg!(windows) && chosen != WindowButtons::System {
+                let all = [Corners::Round, Corners::Soft, Corners::Square];
+                let on = all.iter().position(|corners| *corners == config.ui.corners);
+                let labels = [tr("Round"), tr("Soft"), tr("Square")];
+                if let Some(index) = choice(ui, tr("Window Corners"), "", on.unwrap_or(0), &labels)
+                {
+                    self.send(Message::SetCorners(all[index]));
+                }
             }
         }
     }
@@ -675,6 +686,9 @@ impl GlassApp {
             (tr("Covers in the Middle"), &mut new.covers),
             (tr("Lyrics in the Middle"), &mut new.lyrics),
         ] {
+            if cfg!(target_os = "android") && name == tr("Open in Full Screen") {
+                continue;
+            }
             if switch(ui, name, "", *on) {
                 *on = !*on;
             }
@@ -960,16 +974,19 @@ impl GlassApp {
             let (title, text) = verdict(app.path(), app.transport);
             row(ui, title, &text, 0.0, |_, _| ());
         }
-        let step = config.audio.volume_step;
-        let on = (0..STEPS.len())
-            .min_by(|a, b| {
-                let far = |index: &usize| (STEPS[*index] - step).abs();
-                far(a).total_cmp(&far(b))
-            })
-            .unwrap_or(0);
-        let text = tr("How much it changes with the wheel and with the + and − keys.");
-        if let Some(index) = choice(ui, tr("Volume Step"), text, on, &["1%", "2%", "5%", "10%"]) {
-            self.send(Message::SetVolumeStep(STEPS[index]));
+        if !cfg!(target_os = "android") {
+            let step = config.audio.volume_step;
+            let on = (0..STEPS.len())
+                .min_by(|a, b| {
+                    let far = |index: &usize| (STEPS[*index] - step).abs();
+                    far(a).total_cmp(&far(b))
+                })
+                .unwrap_or(0);
+            let text = tr("How much it changes with the wheel and with the + and − keys.");
+            if let Some(index) = choice(ui, tr("Volume Step"), text, on, &["1%", "2%", "5%", "10%"])
+            {
+                self.send(Message::SetVolumeStep(STEPS[index]));
+            }
         }
     }
 
@@ -1087,7 +1104,7 @@ impl GlassApp {
             let text = if app.history_mode == Off {
                 tr("New plays won’t be saved here. Sharing settings are unchanged.")
             } else {
-                tr("Detailed also saves listening time and songs finished on this PC.")
+                tr("Detailed also saves listening time, songs finished and skips with Next on this PC.")
             };
             let labels = [tr("Off"), tr("Plays"), tr("Detailed")];
             if let Some(index) = choice(ui, tr("Listening History"), text, selected, &labels) {

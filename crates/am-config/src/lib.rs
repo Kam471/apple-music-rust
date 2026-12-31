@@ -716,6 +716,9 @@ pub struct UiConfig {
     /// Show artwork beside album and playlist titles in wide windows.
     #[serde(skip_serializing_if = "is_default")]
     pub square_covers: bool,
+    /// Open Up Next beside the current page when the window has room.
+    #[serde(skip_serializing_if = "is_default")]
+    pub queue_sidebar: bool,
     #[serde(skip_serializing_if = "is_default")]
     pub mouse_buttons: MouseButtons,
     #[serde(skip_serializing_if = "is_default")]
@@ -765,6 +768,7 @@ impl Default for UiConfig {
             window_buttons: WindowButtons::default(),
             corners: Corners::default(),
             square_covers: false,
+            queue_sidebar: false,
             mouse_buttons: MouseButtons::default(),
             wheel_speed: WheelSpeed::default(),
             double_click_songs: false,

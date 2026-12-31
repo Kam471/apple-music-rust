@@ -75,6 +75,7 @@ pub(crate) enum Pairing {
 #[derive(Debug, Clone)]
 pub(crate) struct Aside {
     pub queue: Vec<Track>,
+    pub queue_entries: crate::queue::Entries,
     pub queue_index: usize,
     pub unshuffled: Option<Vec<Track>>,
     pub shuffle: bool,
@@ -596,6 +597,7 @@ impl App {
                 self.scrubbing = None;
                 let aside = Aside {
                     queue: std::mem::take(&mut self.queue),
+                    queue_entries: std::mem::take(&mut self.queue_entries),
                     queue_index: self.queue_index,
                     unshuffled: self.unshuffled.take(),
                     shuffle: self.shuffle,
@@ -629,6 +631,7 @@ impl App {
 
     fn clear_shown(&mut self) {
         self.queue.clear();
+        self.queue_entries = Default::default();
         self.queue_index = 0;
         self.unshuffled = None;
         self.queue_source = None;
@@ -654,6 +657,7 @@ impl App {
         self.clear_shown();
         let aside = *remote.aside;
         self.queue = aside.queue;
+        self.queue_entries = aside.queue_entries;
         self.queue_index = aside.queue_index;
         self.unshuffled = aside.unshuffled;
         self.shuffle = aside.shuffle;
@@ -763,6 +767,8 @@ impl App {
             remote.offset = snapshot.queue_offset;
         }
         self.queue = snapshot.queue;
+        // The copies of a song are numbered again for the queue that arrived.
+        self.queue_entries = Default::default();
         self.queue_source = snapshot.queue_source;
         self.unshuffled = None;
         self.show_remote_progress(snapshot.progress)
@@ -1048,6 +1054,7 @@ impl App {
         self.scrubbing = None;
         self.unshuffled = progress.shuffle.then(|| queue.clone());
         self.queue = queue;
+        self.queue_entries = Default::default();
         self.queue_index = index;
         self.shuffle = progress.shuffle;
         self.repeat = to_repeat(progress.repeat);

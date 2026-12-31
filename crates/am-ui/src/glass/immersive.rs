@@ -14,6 +14,7 @@ use rust_glass::prelude::*;
 use rust_glass::Tilt;
 
 use super::lyrics::INTERLUDE;
+use super::player::modes::{self, Mode};
 use super::{clock, GlassApp};
 use crate::chrome::TITLE_BAR;
 use crate::theme;
@@ -282,6 +283,16 @@ impl GlassApp {
             return;
         };
         let screen = ctx.screen;
+        #[cfg(target_os = "android")]
+        if ctx.input.released
+            && ctx.input.pointer.is_some_and(|p| {
+                let delta = p - ctx.input.press_origin;
+                delta.y > 80.0 && delta.y > delta.x.abs() * 1.5
+            })
+        {
+            self.big_player.open = false;
+        }
+
         let area = screen.translate(vec2(0.0, screen.height() * (1.0 - shown)));
         let playing = app.transport == am_audio::Transport::Playing;
         let moving = !ctx.theme.reduce_motion;
@@ -425,15 +436,43 @@ impl GlassApp {
         } else {
             tr("Full Screen")
         };
-        if round_button(ui, buttons - vec2(40.0, 0.0), Icon::ChevronsUpDown, name) {
+        if !cfg!(target_os = "android")
+            && round_button(ui, buttons - vec2(40.0, 0.0), Icon::ChevronsUpDown, name)
+        {
             let full = !self.big_player.fullscreen;
             self.big_player.immersive.screen.set(full);
             ui.ctx.request_repaint();
         }
-        let options = buttons - vec2(if queue_button { 120.0 } else { 80.0 }, 0.0);
+        #[cfg(target_os = "android")]
+        for (offset, icon, label, page) in [
+            (40.0, Icon::Layers, "Queue", crate::Screen::Queue),
+            (80.0, Icon::Music, "Lyrics", crate::Screen::Lyrics),
+        ] {
+            if round_button(ui, buttons - vec2(offset, 0.0), icon, tr(label)) {
+                self.big_player.open = false;
+                self.send(Message::Navigate(page));
+            }
+        }
+        let options = buttons
+            - vec2(
+                if queue_button || cfg!(target_os = "android") {
+                    120.0
+                } else {
+                    80.0
+                },
+                0.0,
+            );
         if round_button(ui, options, Icon::Sliders, tr("Customize the Player")) {
             ui.ctx.toggle_popup(options_id());
         }
+        #[cfg(target_os = "android")]
+        ui.row_in_rect(
+            "phone-player-effects",
+            rect(buttons.x - 176.0, buttons.y - 22.0, 44.0, 44.0),
+            |ui| {
+                self.effects_button(ui, app, "phone-immersive");
+            },
+        );
         self.immersive_bar(ctx, app, bar, show);
         let width = 372.0_f32.min(area.width() - 32.0);
         // As dark as the bar: the words are white, and the video may not be.
@@ -689,7 +728,7 @@ impl GlassApp {
             };
             let y = first + row as f32 * ROW;
             let area = place(rect(-5.0, y - 4.0, WIDTH, ROW - 1.0));
-            let id = ui.make_id(("queue-row", row));
+            let id = ui.make_id(("queue-row", index, track.id.0.as_str()));
             let response = ui.interact(id, column.bounds(area), Sense::Click);
             ui.ctx.access_label(response.id, &track.title);
             // The card shades the first row, and the last one fades away.
@@ -727,7 +766,7 @@ impl GlassApp {
                 self.send(Message::PlayQueued(index));
             }
             if response.secondary_clicked || ui.ctx.popup_open(response.id.with("ctx")) {
-                self.track_menu(ui, &response, track, app);
+                self.track_menu_at(ui, &response, track, app, Some(index));
             }
         }
 
@@ -859,33 +898,29 @@ impl GlassApp {
         if response.clicked {
             self.send(Message::CycleRepeat);
         }
-        let active = app.repeat != crate::Repeat::Off;
-        let ink = if active {
-            readable_ink(song_pair().0)
+        let mode = Mode::Repeat(app.repeat);
+        let centre = button.center() - vec2(0.0, mode.lift(ui.ctx, id) * unit);
+        let (area, image) = mode.icon().image(ui, centre, 28.0 * unit);
+        let mut painter = tilted(ui, tilt);
+        let ink = if mode.active() {
+            let (fill, glyph) = modes::selected(true);
+            let corner = Corner::Radius(7.0 * unit);
+            painter.fill(button, corner, fill.fade(shown));
+            painter.stroke(button, corner, unit, glyph.alpha(0.24 * shown));
+            glyph
         } else {
+            let lit = if response.hovered { 0.24 } else { 0.13 };
+            painter.fill(button, Corner::Capsule, Color::black(0.3 * shown));
+            painter.fill(button, Corner::Capsule, Color::white(lit * shown));
             Color::WHITE
         };
-        let lit = if response.hovered { 0.24 } else { 0.13 };
-        let centre = button.center();
-        let mut painter = tilted(ui, tilt);
-        painter.fill(button, Corner::Capsule, Color::black(0.3 * shown));
-        painter.fill(button, Corner::Capsule, Color::white(lit * shown));
-        let ink = ink.alpha(0.95 * shown);
-        // Open at the top, where the arrow head is.
-        let radius = 4.6 * unit;
-        painter.arc(
-            centre,
-            radius + 0.7 * unit,
-            1.4 * unit,
-            -0.55,
-            5.35,
-            ink,
-            ink,
+        painter.image(
+            area,
+            Corner::Radius(0.0),
+            image,
+            rect(0.0, 0.0, 1.0, 1.0),
+            ink.fade(shown),
         );
-        let tip = centre + vec2(2.2 * unit, -radius);
-        for y in [-2.7, 2.7] {
-            painter.line(tip, tip + vec2(-2.8, y) * unit, 1.4 * unit, ink);
-        }
     }
 
     /// The current song on a slab of glass lit from below, `thick` from 0 to 1.
