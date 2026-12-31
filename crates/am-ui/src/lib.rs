@@ -4056,17 +4056,11 @@ impl App {
             Message::FolderPicked(None) => {}
             Message::PrefetchArtworks(artworks) => return self.prefetch_artworks(artworks),
             Message::ArtworkLoaded { url, bytes } => {
-                self.artwork_pending.remove(&url);
-                if !bytes.is_empty() {
-                    self.artwork_loaded.insert(url);
-                }
+                self.artwork_received(url, !bytes.is_empty());
             }
             Message::ArtworksLoaded(items) => {
                 for (url, bytes) in items {
-                    self.artwork_pending.remove(&url);
-                    if !bytes.is_empty() {
-                        self.artwork_loaded.insert(url);
-                    }
+                    self.artwork_received(url, !bytes.is_empty());
                 }
             }
             Message::LoadClip(song, slot) => {
@@ -4950,6 +4944,13 @@ impl App {
 
     fn room_for_tall_cover(&self) -> bool {
         self.tall_covers.len() < TALL_COVERS_KEPT || !self.tall_cover_order.is_empty()
+    }
+
+    fn artwork_received(&mut self, url: String, accepted: bool) {
+        self.artwork_pending.remove(&url);
+        if accepted {
+            self.artwork_loaded.insert(url);
+        }
     }
 
     /// Starts loading artwork in the background; already-cached urls are skipped.
