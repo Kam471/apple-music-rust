@@ -558,6 +558,14 @@ impl GlassApp {
             if switch(ui, tr("Square Covers"), text, config.ui.square_covers) {
                 self.send(Message::SetSquareCovers(!config.ui.square_covers));
             }
+            if switch(
+                ui,
+                tr("Queue in Sidebar"),
+                tr("Open the queue beside the current page in wide windows."),
+                config.ui.queue_sidebar,
+            ) {
+                self.send(Message::SetQueueSidebar(!config.ui.queue_sidebar));
+            }
             self.font_settings(ui, config);
         });
         self.sidebar_settings(ui, config);

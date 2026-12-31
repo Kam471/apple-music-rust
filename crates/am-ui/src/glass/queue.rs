@@ -11,6 +11,31 @@ use crate::theme::{colors, spacing, Metrics};
 use crate::track_drag::{insertion, line_y, TrackDrag, SLOP};
 use crate::{widgets, App, Message, Repeat, Screen};
 
+mod sidebar;
+pub(super) use sidebar::Sidebar;
+
+/// The sidebar lays out only the visible rows. Include the rows above
+/// them, except the one already picked up.
+fn queue_insertion(
+    rows: &[(usize, Rect)],
+    from: usize,
+    pointer: Vec2,
+    count: usize,
+) -> Option<usize> {
+    let first = rows.first()?.0;
+    let offset = first - usize::from(from < first);
+    let local = insertion(rows, from, pointer, count)?;
+    Some((offset + local).min(count.saturating_sub(1)))
+}
+
+/// Space activates the focused control just once, without also toggling playback.
+fn queue_focus(ui: &mut Ui, id: Id) {
+    ui.focusable(id);
+    if ui.ctx.shows_focus(id) {
+        ui.ctx.input.take_key(rust_glass::input::Key::Space);
+    }
+}
+
 /// Width from which the cover stands beside the songs.
 const BESIDE: f32 = 700.0;
 const ROW: f32 = 60.0;
@@ -35,7 +60,7 @@ impl GlassApp {
     pub(super) fn toggle_queue(&mut self, app: &App) {
         if app.screen == Screen::Queue {
             self.leave_queue(app);
-        } else {
+        } else if !self.queue_sidebar.toggle() {
             self.send(Message::Navigate(Screen::Queue));
         }
     }
@@ -196,8 +221,10 @@ impl GlassApp {
         let pill = rect(line.max.x - width, line.min.y - 2.0, width, line.height());
         let id = ui.make_id("queue-clear");
         let response = ui.interact(id, pill, Sense::Click);
-        ui.ctx.focusable(id);
-        ui.ctx.access_label(id, tr("Clear Queue"));
+        queue_focus(ui, id);
+        if let Some(node) = ui.access(id, rust_glass::accessibility::Role::Button, pill) {
+            node.label(tr("Clear Queue"));
+        }
         if response.hovered {
             ui.ctx.cursor = rust_glass::context::Cursor::Pointer;
             tooltip(ui.ctx, id, pill, tr("Clear Queue"));
@@ -274,8 +301,13 @@ impl GlassApp {
             let pill = rect(x, area.min.y, wide, PILL);
             let id = ui.make_id(("queue-mode", index));
             let response = ui.interact(id, pill, Sense::Click);
-            ui.ctx.focusable(id);
-            ui.ctx.access_label(id, name);
+            queue_focus(ui, id);
+            if let Some(node) = ui.access(id, rust_glass::accessibility::Role::Button, pill) {
+                node.label(name);
+                if index < 3 {
+                    node.toggled(active);
+                }
+            }
             if response.hovered {
                 ui.ctx.cursor = rust_glass::context::Cursor::Pointer;
                 tooltip(ui.ctx, id, pill, name);
@@ -378,9 +410,11 @@ impl GlassApp {
             } else {
                 None
             };
-            ui.ctx.focusable(id);
-            ui.ctx
-                .access_label(id, format!("{}, {}", track.title, track.artist));
+            queue_focus(ui, id);
+            if let Some(node) = ui.access(id, rust_glass::accessibility::Role::Button, area) {
+                node.label(format!("{}, {}", track.title, track.artist));
+                node.disabled |= track.info.unavailable;
+            }
             let carried = self
                 .track_drag
                 .as_ref()
@@ -472,7 +506,7 @@ impl GlassApp {
             self.track_drag = None;
             return;
         };
-        let land = insertion(&self.drag_rows, drag.from, pointer, self.drag_rows.len());
+        let land = queue_insertion(&self.drag_rows, drag.from, pointer, app.upcoming().len());
         if ui.ctx.input.released {
             self.track_drag = None;
             if let Some(to) = land.filter(|to| *to != drag.from) {
@@ -483,7 +517,9 @@ impl GlassApp {
             }
             return;
         }
-        let Some((_, place)) = self.drag_rows.get(drag.from).copied() else {
+        // The carried row can have scrolled out of sight. Every queue row
+        // shares the same horizontal bounds.
+        let Some((_, place)) = self.drag_rows.first().copied() else {
             return;
         };
         // Above every row, on a plate of glass under the pointer.
@@ -503,7 +539,20 @@ impl GlassApp {
         lifted.painter().glass(&glass);
         self.queue_row(&mut lifted, app, at, track);
         let target = land.unwrap_or(drag.from);
-        if let Some(y) = line_y(&self.drag_rows, drag.from, target) {
+        let line = line_y(&self.drag_rows, drag.from, target).or_else(|| {
+            let (first, top) = self.drag_rows.first()?;
+            let (last, bottom) = self.drag_rows.last()?;
+            if target == drag.from {
+                None
+            } else if target < *first {
+                Some(top.min.y)
+            } else if target > *last {
+                Some(bottom.max.y)
+            } else {
+                None
+            }
+        });
+        if let Some(y) = line {
             let accent = crate::song_tone::accent(colors::SYSTEM_BLUE);
             let line = rect(place.min.x, y - 1.5, place.width(), 3.0);
             // Over the plate, which would hide it.

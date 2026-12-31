@@ -875,6 +875,7 @@ pub enum Message {
     },
     SetCorners(am_config::Corners),
     SetSquareCovers(bool),
+    SetQueueSidebar(bool),
     SetImmersive(am_config::ImmersiveConfig),
     /// Jumps to a place of the queue, which stays as it is.
     PlayQueued(usize),
@@ -3914,6 +3915,7 @@ impl App {
             }
             Message::SetCorners(corners) => self.services.config.lock().ui.corners = corners,
             Message::SetSquareCovers(on) => self.services.config.lock().ui.square_covers = on,
+            Message::SetQueueSidebar(on) => self.services.config.lock().ui.queue_sidebar = on,
             Message::SetImmersive(shown) => self.services.config.lock().ui.immersive = shown,
             Message::ToggleSidebarSection(section) => {
                 if !self.collapsed_sections.remove(&section) {
