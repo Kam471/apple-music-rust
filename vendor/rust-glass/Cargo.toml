@@ -88,6 +88,11 @@ version = "0.30.13"
 [dependencies.zeno]
 version = "0.3.3"
 
+# Old cards on Windows have only OpenGL.
+[target.'cfg(target_os = "windows")'.dependencies.wgpu]
+version = "30"
+features = ["gles"]
+
 # Android has no desktop OpenGL and needs a way for winit to start.
 [target.'cfg(target_os = "android")'.dependencies.winit]
 version = "0.30.13"
