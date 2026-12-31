@@ -19,6 +19,7 @@ use crate::theme::{colors, spacing, Metrics, SIDEBAR_WIDTH};
 use crate::widgets;
 use crate::{glyphs, App, Message};
 
+pub(super) mod navigation;
 mod square;
 
 /// Metadata and actions share the same placement in both layouts.
@@ -328,9 +329,9 @@ impl GlassApp {
         let listed = matches!(app.screen, crate::Screen::DownloadedGroup(_));
         if app.can_go_back() || listed {
             let row = rect(origin.x, origin.y, BUTTON, BUTTON);
-            let back = ui.row_in_rect("album-back", row, |ui| round(ui, page, tr("Back")));
-            ui.painter()
-                .icon(back.rect.center(), 22.0, Icon::ChevronLeft, page.ink);
+            let back = ui.row_in_rect("album-back", row, |ui| {
+                navigation::button(ui, page, Icon::ChevronLeft, tr("Back"), None)
+            });
             if back.clicked() {
                 self.send(if app.can_go_back() {
                     Message::Back
