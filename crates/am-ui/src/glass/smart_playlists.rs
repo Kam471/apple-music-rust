@@ -41,6 +41,33 @@ impl Page {
 }
 
 impl GlassApp {
+    pub(super) fn play_open_smart_list(&mut self, app: &App, id: u64) {
+        let Some(page) = self.smart_page.as_mut().filter(|page| {
+            page.id == Some(id)
+                && page.login == app.library_cache.login
+                && page.revision == app.smart.revision
+                && page.draft.is_none()
+                && !page.deleting
+        }) else {
+            return;
+        };
+        if let Some(list) = app.smart.lists.iter().find(|p| p.id == id) {
+            let (order, _) = page.matches.rows(app, &list.rules);
+            let tracks = queue(app, order);
+            self.play_smart_rows(app, tracks);
+        }
+    }
+
+    fn play_smart_rows(&self, app: &App, tracks: Vec<am_core::Track>) {
+        let Some(start) = tracks.iter().position(crate::queue::playable) else {
+            return;
+        };
+        if app.shuffle {
+            self.send(Message::ToggleShuffle);
+        }
+        self.send(Message::PlayTracks { tracks, start });
+    }
+
     pub(super) fn draw_smart_playlist(&mut self, ui: &mut Ui, app: &App, id: Option<u64>) {
         let login = app.library_cache.login;
         let revision = app.smart.revision;
@@ -91,13 +118,7 @@ impl GlassApp {
                         )
                         .clicked()
                     {
-                        if app.shuffle {
-                            self.send(Message::ToggleShuffle);
-                        }
-                        self.send(Message::PlayTracks {
-                            tracks: queue(app, order),
-                            start: 0,
-                        });
+                        self.play_smart_rows(app, queue(app, order));
                     }
                     if ui
                         .add(
