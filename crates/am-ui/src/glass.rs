@@ -1329,7 +1329,7 @@ impl GlassApp {
                 use crate::preferences::Page;
                 name = fill("Reset {0}?", &[&page.title()]);
                 let text = match page {
-                    Page::Library => tr("This restores Everywhere for future additions. Existing files won’t change."),
+                    Page::Library => tr("This restores Everywhere for future additions and the default time between updates. Existing files won’t change."),
                     Page::Quality => tr("Resetting audio quality can briefly interrupt playback."),
                     _ => tr("Restore the default settings in this section. Your library and saved presets won’t change."),
                 };

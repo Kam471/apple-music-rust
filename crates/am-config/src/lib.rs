@@ -382,6 +382,12 @@ pub struct BlockedSong {
     pub artist: String,
 }
 
+const DEFAULT_SYNC_MINUTES: u32 = 15;
+
+fn is_default_sync_minutes(minutes: &u32) -> bool {
+    *minutes == DEFAULT_SYNC_MINUTES
+}
+
 /// Library section.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
@@ -389,6 +395,10 @@ pub struct LibraryConfig {
     /// Opt out of restoring the last complete account metadata while syncing.
     #[serde(skip_serializing_if = "is_off")]
     pub disable_snapshots: bool,
+    /// Minutes between two reads of the account library while its pages are
+    /// closed. With 0 it is read at the start and after a change only.
+    #[serde(skip_serializing_if = "is_default_sync_minutes")]
+    pub sync_minutes: u32,
     pub folders: Vec<PathBuf>,
     pub watch: bool,
     pub extensions: Vec<String>,
@@ -406,6 +416,7 @@ impl Default for LibraryConfig {
         Self {
             folders: Vec::new(),
             disable_snapshots: false,
+            sync_minutes: DEFAULT_SYNC_MINUTES,
             watch: false,
             extensions: vec![
                 "flac".into(),

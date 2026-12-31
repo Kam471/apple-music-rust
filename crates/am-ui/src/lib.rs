@@ -535,6 +535,10 @@ pub enum Message {
     OpenLibraryPage,
     LibraryListRead(Box<library_lists::ListRead>),
     SyncAccount,
+    /// Reads the whole library of the account, whatever the page.
+    SyncNow,
+    /// Minutes between two automatic reads of it, 0 for none.
+    SetSyncMinutes(u32),
     /// One step of the DAAP change listener has finished.
     DaapWatchStep {
         generation: u64,
@@ -1952,6 +1956,12 @@ impl App {
             Screen::DownloadedGroup(id) => Task::batch([
                 Task::done(Message::LoadDownloads),
                 self.load_group_details(id),
+                self.look_up_library(
+                    "albums",
+                    id.strip_prefix(collection_menu::ALBUM_DOWNLOAD)
+                        .unwrap_or_default()
+                        .to_string(),
+                ),
             ]),
             Screen::Stations => Task::done(Message::LoadNativeStations),
             Screen::Settings => self.load_preferences(),
@@ -2807,6 +2817,10 @@ impl App {
                 let rest = self.start_account_sync().unwrap_or_else(Task::none);
                 return Task::batch([lists, rest]);
             }
+            Message::SyncNow => return self.sync_now(),
+            Message::SetSyncMinutes(minutes) => {
+                self.services.config.lock().library.sync_minutes = minutes;
+            }
             Message::OpenLibraryPage => return self.open_library_page(),
             Message::LibraryListRead(read) => return self.library_list_read(*read),
             Message::RetryLibraryLink => {
@@ -3235,7 +3249,10 @@ impl App {
                 self.error = Some(tr("The album of this song is not available.").into());
             }
             Message::OpenArtistPage { id, name } => return self.open_artist_page(id, name),
-            Message::ArtistLoaded { name, result } => self.artist_loaded(name, result),
+            Message::ArtistLoaded { name, result } => {
+                self.artist_loaded(name.clone(), result);
+                return self.look_up_release(&name);
+            }
             Message::ArtistRow { artist, row, first } => {
                 self.artists.first.insert((artist, row), first);
             }
@@ -3263,6 +3280,7 @@ impl App {
                 return Task::batch([
                     self.navigate(Screen::Album(id.clone())),
                     self.load_album_videos(&id),
+                    self.look_up_library("albums", id.clone()),
                     Task::perform(
                         async move {
                             if am_catalog::is_local(&id) {

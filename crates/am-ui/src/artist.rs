@@ -3,7 +3,7 @@
 use crate::lang::fill;
 use std::collections::HashMap;
 
-use am_applemusic::artist::ArtistPage;
+use am_applemusic::artist::{ArtistPage, CardLink};
 use rust_glass::icon::Icon;
 
 use crate::{App, Message, Screen, Task};
@@ -75,7 +75,7 @@ impl App {
         let navigate = self.navigate(Screen::Artist(name.clone()));
         if self.artists.pages.contains_key(&name) {
             self.artists.touch(&name);
-            return navigate;
+            return Task::batch([navigate, self.look_up_release(&name)]);
         }
         self.artists.loading = Some(name.clone());
         let catalog = self.services.catalog.clone_refs();
@@ -92,6 +92,17 @@ impl App {
             },
         );
         Task::batch([navigate, load])
+    }
+
+    /// Asks Apple whether the release on the card of an artist's page is in the
+    /// library already.
+    pub(crate) fn look_up_release(&mut self, name: &str) -> Task<Message> {
+        let page = self.artists.pages.get(name);
+        let release = page.and_then(|page| page.featured.as_ref());
+        match release.map(|release| release.card.link.clone()) {
+            Some(CardLink::Album(id)) => self.look_up_library("albums", id),
+            _ => Task::none(),
+        }
     }
 
     pub(crate) fn artist_loaded(&mut self, name: String, result: Result<Box<ArtistPage>, String>) {

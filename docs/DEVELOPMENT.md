@@ -159,6 +159,7 @@ logged. Unknown keys are rejected, so a typo doesn't go unnoticed. The schema is
 | Key | Default | Meaning |
 |---|---|---|
 | `disable_snapshots` | `false` | skip the local library snapshot |
+| `sync_minutes` | `15` | minutes between two reads of the account library while its pages are closed; 0 reads it at the start and after a change only |
 | `folders` | `[]` | folders to scan |
 | `watch` | `false` | watches them for changes |
 | `extensions` | the common audio ones | files to import |
