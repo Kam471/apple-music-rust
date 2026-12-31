@@ -1238,6 +1238,7 @@ fn parse_codec(s: &str) -> Result<Codec, DbError> {
         "aac" => Codec::Aac,
         "ac3" => Codec::Ac3,
         "ec3" => Codec::Ec3,
+        "mp3" => Codec::Mp3,
         "pcm" => Codec::Pcm,
         "vorbis" => Codec::Vorbis,
         "opus" => Codec::Opus,
@@ -1368,6 +1369,48 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(rows, [(0, false)]);
+    }
+
+    #[tokio::test]
+    async fn every_codec_round_trips_through_local_tracks() {
+        let db = Db::open_memory().await.expect("db");
+        for codec in [
+            Codec::Flac,
+            Codec::Alac,
+            Codec::Aac,
+            Codec::Ac3,
+            Codec::Ec3,
+            Codec::Mp3,
+            Codec::Pcm,
+            Codec::Vorbis,
+            Codec::Opus,
+        ] {
+            let mut track = sample_track(&format!("/music/{}.audio", codec.as_str()));
+            track.codec = codec;
+            db.upsert_local_track(&track).await.expect("insert");
+        }
+        let mut got: Vec<_> = db
+            .list_local_tracks()
+            .await
+            .expect("list")
+            .into_iter()
+            .map(|t| t.codec)
+            .collect();
+        got.sort_by_key(|c| c.as_str());
+        assert_eq!(
+            got,
+            vec![
+                Codec::Aac,
+                Codec::Ac3,
+                Codec::Alac,
+                Codec::Ec3,
+                Codec::Flac,
+                Codec::Mp3,
+                Codec::Opus,
+                Codec::Pcm,
+                Codec::Vorbis,
+            ]
+        );
     }
 
     #[tokio::test]
