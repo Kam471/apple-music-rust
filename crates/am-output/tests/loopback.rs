@@ -198,17 +198,38 @@ fn passes(kind: SampleKind, rate: u32) {
 
     let tape = Tape::default();
     let recorder = record(&input, format, tape.clone());
-    let until = |done: &dyn Fn(&[i32]) -> bool| {
-        let limit = Instant::now() + Duration::from_secs(5);
+    let until = |limit, done: &dyn Fn(&[i32]) -> bool| {
         while !done(&tape.lock().expect("tape")) && Instant::now() < limit {
             std::thread::sleep(Duration::from_millis(50));
         }
     };
     // The recorder takes a while to begin.
-    until(&|tape| tape.len() > 2 * FRAMES / 10);
+    let wait = Duration::from_secs(5);
+    let opened_at = Instant::now();
+    #[cfg(target_os = "macos")]
+    let recorder = {
+        // BlackHole can accept a new rate but never deliver an input callback.
+        // Reopen only an empty recorder, once, within the original setup budget.
+        // The exclusive output stays open and playback has not started.
+        until(opened_at + Duration::from_secs(2), &|tape| !tape.is_empty());
+        if tape.lock().expect("tape").is_empty() {
+            println!("no input callbacks at {rate} Hz, reopening the recorder");
+            drop(recorder);
+            record(&input, format, tape.clone())
+        } else {
+            recorder
+        }
+    };
+    let pre_roll = 2 * FRAMES / 10;
+    until(opened_at + wait, &|tape| tape.len() > pre_roll);
     let silence = tape.lock().expect("tape").len();
+    #[cfg(target_os = "macos")]
+    assert!(
+        silence > pre_roll,
+        "recorder not ready at {rate} Hz: {silence} samples before playback"
+    );
     sink.start().expect("start");
-    until(&|tape| {
+    until(Instant::now() + wait, &|tape| {
         let begin = tape.iter().position(|sample| *sample != 0);
         begin.is_some_and(|begin| tape.len() >= begin + song.len())
     });
