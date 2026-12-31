@@ -7752,6 +7752,19 @@ pt Automático
 ko 자동
 tr Otomatik
 
+Auto follows your Mac.
+it Automatico segue quello del Mac.
+zh-Hans “自动”会跟随 Mac。
+zh-Hant 「自動」會跟隨 Mac。
+ja 「自動」はMacの設定に従います。
+es Automático sigue a tu Mac.
+fr Automatique suit votre Mac.
+de „Automatisch“ folgt deinem Mac.
+ru «Авто» следует настройке Mac.
+pt Automático segue o Mac.
+ko ‘자동’은 Mac 설정을 따릅니다.
+tr Otomatik tema Mac ayarlarına göre değişir.
+
 Auto follows Windows.
 it Automatico segue quello di Windows.
 zh-Hans “自动”会跟随 Windows。
