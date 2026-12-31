@@ -726,7 +726,7 @@ impl GlassApp {
             };
             let y = first + row as f32 * ROW;
             let area = place(rect(-5.0, y - 4.0, WIDTH, ROW - 1.0));
-            let id = ui.make_id(("queue-row", row));
+            let id = ui.make_id(("queue-row", index, track.id.0.as_str()));
             let response = ui.interact(id, column.bounds(area), Sense::Click);
             ui.ctx.access_label(response.id, &track.title);
             // The card shades the first row, and the last one fades away.
@@ -764,7 +764,7 @@ impl GlassApp {
                 self.send(Message::PlayQueued(index));
             }
             if response.secondary_clicked || ui.ctx.popup_open(response.id.with("ctx")) {
-                self.track_menu(ui, &response, track, app);
+                self.track_menu_at(ui, &response, track, app, Some(index));
             }
         }
 

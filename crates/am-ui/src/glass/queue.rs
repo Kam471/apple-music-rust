@@ -342,11 +342,12 @@ impl GlassApp {
 
     /// `tracks` of the queue, the first of which is the upcoming one `first`.
     fn queue_rows(&mut self, ui: &mut Ui, app: &App, first: usize, tracks: &[am_core::Track]) {
-        for (index, track) in tracks.iter().enumerate() {
-            let place = first + index;
+        for (offset, track) in tracks.iter().enumerate() {
+            let place = first + offset;
             let area = ui.allocate(vec2(ui.available_width(), ROW));
             self.drag_rows.push((place, area));
-            let id = ui.make_id(("queue-row", place, track.id.0.as_str()));
+            let index = app.queue_index + 1 + place;
+            let id = ui.make_id(("queue-row", index, track.id.0.as_str()));
             let menu = ui.ctx.popup_open(id.with("ctx"));
             if !area.expand(192.0).intersects(&ui.clip) && !ui.ctx.accessibility() && !menu {
                 continue;
@@ -404,10 +405,10 @@ impl GlassApp {
                         target: place,
                     });
                 } else if super::song_click::play(ui, app, &response, track, false) {
-                    self.send(Message::PlayQueued(app.queue_index + 1 + place));
+                    self.send(Message::PlayQueued(index));
                 }
             }
-            self.track_menu(ui, &response, track, app);
+            self.track_menu_at(ui, &response, track, app, Some(index));
         }
     }
 
