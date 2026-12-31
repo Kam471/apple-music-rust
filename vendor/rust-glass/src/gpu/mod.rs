@@ -1596,7 +1596,10 @@ impl Renderer {
             scratch: Scratch::default(),
             stats_out: Vec::new(),
             quality: Quality::Auto,
-            auto: AutoQuality::default(),
+            auto: AutoQuality {
+                step: u32::from(gpu.adapter.get_info().backend == wgpu::Backend::Gl),
+                ..AutoQuality::default()
+            },
             frame_stats: FrameStats::default(),
         };
         r.add_image(ImageId(0), 1, 1, &[255; 4]);
