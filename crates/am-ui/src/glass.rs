@@ -334,6 +334,8 @@ async fn dispatch_loop(
         Duration::from_millis(80),
     );
 
+    let engine = app.lock().services.engine.clone();
+    engine.request_progress();
     loop {
         tokio::select! {
             _ = &mut shutdown => {
@@ -368,6 +370,7 @@ async fn dispatch_loop(
             }
             _ = ticks.tick() => {
                 dispatch_message(&app, &input, &waker, &pending_artwork, Message::Tick);
+                engine.request_progress();
             }
         }
         // Here rather than in a frame: a minimised window draws none.
