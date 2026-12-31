@@ -114,20 +114,13 @@ impl App {
         // After a searched song only the similar ones are the app's choice.
         let chosen_by_app = station.seed.is_some().then(|| station.similar.clone());
         let blocked = self.services.config.lock().library.blocked.clone();
-        let first = (self.queue_index + 1).min(self.queue.len());
         let gone = |track: &Track| {
             chosen_by_app
                 .as_ref()
                 .is_none_or(|ids| ids.contains(&track.id.0))
                 && stops(&blocked, track)
         };
-        let upcoming = self.queue.split_off(first);
-        self.queue
-            .extend(upcoming.into_iter().filter(|track| !gone(track)));
-        if let Some(original) = self.unshuffled.as_mut() {
-            let queue = &self.queue;
-            original.retain(|track| !gone(track) || queue.iter().any(|q| q.id == track.id));
-        }
+        self.drop_upcoming_where(gone);
         self.sync_preloader();
     }
 
