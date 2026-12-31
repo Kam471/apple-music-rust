@@ -586,7 +586,18 @@ impl GlassApp {
                         label,
                     );
                     ui.focus_ring(response.id, row, Corner::Radius(8.0));
-                    if response.clicked && *screen != app.screen {
+                    // The first press opens the page immediately. Require the same
+                    // selected row on the second press in case the sidebar moved.
+                    if response.double_clicked && !ui.ctx.input.touch && *screen == app.screen {
+                        match screen {
+                            Screen::Playlist(id) => self.send(Message::PlayPlaylist {
+                                id: id.clone(),
+                                shuffle: false,
+                            }),
+                            Screen::SmartPlaylist(Some(id)) => self.play_open_smart_list(app, *id),
+                            _ => {}
+                        }
+                    } else if response.clicked && *screen != app.screen {
                         // A playlist has to be loaded, not only shown.
                         self.send(match screen {
                             Screen::Playlist(id) => Message::OpenPlaylist(id.clone()),
