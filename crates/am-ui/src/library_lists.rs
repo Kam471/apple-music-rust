@@ -7,7 +7,7 @@
 use std::time::{Duration, Instant};
 
 use am_catalog::{AppleFavourites, LibraryAlbum};
-use am_core::{Artwork, Track};
+use am_core::Track;
 use tokio::sync::oneshot;
 
 use crate::{App, Message, SyncScope, Task};
@@ -246,9 +246,9 @@ impl App {
             Ok(items) => {
                 state.fresh = true;
                 state.retry_at = None;
-                let artworks = self.show_list(items);
-                self.account_sync_changed = failing || !known || artworks.is_some();
-                self.prefetch_artworks(artworks.unwrap_or_default())
+                let changed = self.show_list(items);
+                self.account_sync_changed = failing || !known || changed;
+                Task::none()
             }
             Err(error) => {
                 tracing::warn!(%error, ?list, "account list not read; keeping the previous one");
@@ -268,10 +268,9 @@ impl App {
         }));
     }
 
-    /// Puts a list in place of the one there is. Gives its covers, or `None`
-    /// when nothing changed.
-    fn show_list(&mut self, items: Items) -> Option<Vec<Artwork>> {
-        let covers = |tracks: &[Track]| tracks.iter().filter_map(|t| t.artwork.clone()).collect();
+    /// Keep the complete metadata. Rows and cards request their own covers
+    /// as they become visible. Report whether the window needs another frame.
+    fn show_list(&mut self, items: Items) -> bool {
         match items {
             Items::Songs(mut tracks) => {
                 tracing::info!(songs = tracks.len(), "cloud library read");
@@ -281,23 +280,22 @@ impl App {
                 let changed = self.library.account_tracks != tracks;
                 self.library_cache.remember_songs(&tracks, changed);
                 if !changed {
-                    return None;
+                    return false;
                 }
                 self.library.account_tracks = tracks;
                 self.rebuild_library_tracks();
-                Some(covers(&self.library.account_tracks))
+                true
             }
             Items::Albums(albums) => {
                 tracing::info!(albums = albums.len(), "cloud albums read");
                 let changed = self.library.account_albums.as_ref() != Some(&albums);
                 self.library_cache.remember_albums(&albums, changed);
                 if !changed {
-                    return None;
+                    return false;
                 }
                 self.library.account_albums = Some(albums);
                 self.rebuild_library_albums();
-                // The pages ask for the covers of the albums they draw.
-                Some(Vec::new())
+                true
             }
             Items::Favourites(AppleFavourites {
                 mut tracks,
@@ -319,11 +317,11 @@ impl App {
                     self.library_cache.remember_favourites(&tracks, changed);
                 }
                 if !changed {
-                    return None;
+                    return false;
                 }
                 self.account_favourites = Some(tracks);
                 self.rebuild_favourites();
-                Some(covers(&self.favourites))
+                true
             }
         }
     }
