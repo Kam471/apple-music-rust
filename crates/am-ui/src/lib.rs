@@ -708,6 +708,7 @@ pub enum Message {
         track: Box<Track>,
         error: String,
     },
+    Play,
     TogglePlay,
     Pause,
     Next,
@@ -2517,6 +2518,7 @@ impl App {
                     | Message::PlayRadio(_)
                     | Message::Next
                     | Message::Previous
+                    | Message::Play
                     | Message::TogglePlay
                     | Message::Pause
             )
@@ -2525,7 +2527,7 @@ impl App {
         }
         match message {
             // The media keys still arrive while the app is closed off.
-            Message::TogglePlay | Message::Next | Message::Previous
+            Message::Play | Message::TogglePlay | Message::Next | Message::Previous
                 if self.library_link.blocked() => {}
             Message::Navigate(Screen::Settings) => return self.open_settings(None, None),
             Message::OpenSettings(page, target) => return self.open_settings(Some(page), target),
@@ -3694,6 +3696,11 @@ impl App {
                 if self.now.as_ref().is_some_and(|now| now.id == track.id) {
                     self.cancel_restore();
                     return self.skip_failed(&error);
+                }
+            }
+            Message::Play => {
+                if self.transport != Transport::Playing {
+                    return self.update(Message::TogglePlay);
                 }
             }
             // The keys that stop the music stop the video in front of it.
@@ -5393,6 +5400,11 @@ pub use links::open_from_outside;
 pub fn run(services: Arc<Services>, link: Option<String>) -> Result<(), String> {
     glass::run(services, link)
 }
+
+#[cfg(target_os = "android")]
+pub use glass::{run_android_ui, start_android_session, AndroidSession};
+#[cfg(target_os = "android")]
+pub use media_session::android as android_media;
 
 // Accessors used by the glass frontend.
 #[allow(dead_code)]

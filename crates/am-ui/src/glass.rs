@@ -2043,6 +2043,15 @@ impl AppTrait for GlassApp {
         #[cfg(any(target_os = "linux", target_os = "macos"))]
         self.handle_window_input(ctx, phone::back_inset(&app, metrics, self.window_buttons));
         let lyrics = matches!(app.screen, Screen::Lyrics);
+        #[cfg(target_os = "android")]
+        {
+            let awake = lyrics || self.big_player.open;
+            let key = Id::new("android-screen-awake");
+            if ctx.get::<Option<bool>>(key) != Some(awake) {
+                am_platform::keep_screen_awake(awake);
+                ctx.set(key, Some(awake));
+            }
+        }
         self.draw_window_buttons(ctx, app.dark || lyrics);
         let (left, right) = shell::title_insets(self.window_buttons);
         let left = left.max(phone::back_inset(&app, metrics, self.window_buttons));
@@ -2233,6 +2242,186 @@ pub fn run(services: Arc<Services>, link: Option<String>) -> Result<(), String> 
     result
 }
 
+/// Long-lived Android UI + playback dispatcher session that survives
+/// `MainActivity` destruction and recreation.
+#[cfg(target_os = "android")]
+pub struct AndroidSession {
+    app: SharedApp,
+    input: UnboundedSender<Message>,
+    waker: SharedWaker,
+    pending_artwork: PendingArtwork,
+    shutdown: Mutex<Option<oneshot::Sender<()>>>,
+    dispatcher: Mutex<Option<std::thread::JoinHandle<()>>>,
+}
+
+#[cfg(target_os = "android")]
+impl AndroidSession {
+    pub fn send(&self, message: Message) {
+        let _ = self.input.send(message);
+    }
+
+    pub fn set_ducked(&self, ducked: bool) {
+        let app = self.app.lock();
+        let volume = app.config().audio.volume;
+        let effective = if ducked { volume * 0.25 } else { volume };
+        app.services.engine.set_volume(effective);
+    }
+
+    pub fn shutdown(&self) {
+        if let Some(tx) = self.shutdown.lock().take() {
+            let _ = tx.send(());
+        }
+        if let Some(handle) = self.dispatcher.lock().take() {
+            let _ = handle.join();
+        }
+        let mut app = self.app.lock();
+        app.save_config_if_changed();
+        app.save_session_state();
+        app.services.engine.shutdown();
+    }
+}
+
+/// Starts the background `App` + `dispatch_loop` once per Android process.
+#[cfg(target_os = "android")]
+pub fn start_android_session(
+    services: Arc<Services>,
+    link: Option<String>,
+) -> Result<AndroidSession, String> {
+    let (mut app, initial_task) = App::new(services);
+    app.data_move = crate::data_move::question(&app.services.paths);
+    let shared_app = Arc::new(Mutex::new(app));
+    let (input, receiver) = tokio::sync::mpsc::unbounded_channel();
+    let waker = Arc::new(Mutex::new(None));
+    let pending_artwork = PendingArtwork::default();
+    let initial_task = Task::batch([
+        initial_task,
+        Task::done(Message::LoadPlaylists),
+        Task::done(Message::LoadCollections),
+        Task::done(Message::Update(crate::UpdateMessage::Check {
+            asked: false,
+        })),
+        link.map_or_else(Task::none, |link| Task::done(Message::OutsideLink(link))),
+    ]);
+    crate::links::listen(input.clone());
+    crate::media_session::android::install_sender(input.clone());
+
+    let dispatcher_app = shared_app.clone();
+    let dispatcher_input = input.clone();
+    let dispatcher_waker = waker.clone();
+    let dispatcher_artwork = pending_artwork.clone();
+    let (shutdown, shutdown_receiver) = oneshot::channel();
+    let runtime = tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(2)
+        .enable_all()
+        .build()
+        .map_err(|error| error.to_string())?;
+
+    let dispatcher = std::thread::Builder::new()
+        .name("apple-music-async-ui".into())
+        .spawn(move || {
+            runtime.block_on(dispatch_loop(
+                dispatcher_app,
+                dispatcher_input,
+                receiver,
+                dispatcher_waker,
+                dispatcher_artwork,
+                initial_task,
+                shutdown_receiver,
+            ));
+        })
+        .map_err(|error| error.to_string())?;
+
+    Ok(AndroidSession {
+        app: shared_app,
+        input,
+        waker,
+        pending_artwork,
+        shutdown: Mutex::new(Some(shutdown)),
+        dispatcher: Mutex::new(Some(dispatcher)),
+    })
+}
+
+/// Attaches a `rust-glass` window to an already-running [`AndroidSession`].
+/// Returns when the Android `Activity` is destroyed, leaving the audio engine
+/// and dispatcher running.
+#[cfg(target_os = "android")]
+pub fn run_android_ui(session: &AndroidSession, link: Option<String>) -> Result<(), String> {
+    if let Some(link) = link {
+        let _ = session.input.send(Message::OutsideLink(link));
+    }
+    let chosen = session.app.lock().config().ui.window_buttons;
+    let window_buttons = shell::window_style(chosen);
+    let options = Options {
+        title: "Apple Music".into(),
+        size: (1440.0, 900.0),
+        decorations: true,
+        content_under_title_bar: false,
+        title_bar_follows_theme: true,
+        shrink_to_fit: true,
+        min_size: Some((390.0, 600.0)),
+        icon: crate::app_icon::load(),
+        low_power: true,
+        ..Options::default()
+    };
+    tracing::info!("starting Android UI event loop");
+    let result = rust_glass::run(
+        options,
+        GlassApp {
+            app: session.app.clone(),
+            input: session.input.clone(),
+            waker: session.waker.clone(),
+            pending_artwork: session.pending_artwork.clone(),
+            lyrics_view: Default::default(),
+            glow: Default::default(),
+            covers: Default::default(),
+            artwork_requested: Default::default(),
+            window: None,
+            window_maximized: false,
+            window_buttons,
+            last_window_size: None,
+            window_points: vec2(1440.0, 900.0),
+            fonts: crate::fonts::Fonts::default(),
+            chosen_zoom: 1.0,
+            seeking: false,
+            nav_index: 0,
+            library_tab: 0,
+            text_editing: false,
+            lastfm_form: None,
+            links_requested: Default::default(),
+            playlist_view: Default::default(),
+            library_tools: Default::default(),
+            smart_page: None,
+            open_folders: Default::default(),
+            big_player: Default::default(),
+            card_motion: Default::default(),
+            drag_reorder: None,
+            track_drag: None,
+            drag_rows: Vec::new(),
+            on_screen: None,
+            left_at: Vec::new(),
+            playlist_deletion: None,
+            folder_question: None,
+            folder_fresh: false,
+            confirm: None,
+            track_deletion: None,
+            properties: None,
+            welcome: Default::default(),
+            web_signin: None,
+            video: Default::default(),
+            sound: Default::default(),
+            turn: Default::default(),
+        },
+    );
+    *session.waker.lock() = None;
+    {
+        let mut app = session.app.lock();
+        app.save_config_if_changed();
+        app.save_session_state();
+    }
+    tracing::info!(?result, "Android UI event loop returned");
+    result
+}
+
 #[cfg(test)]
 pub(crate) mod preview_tests {
     mod artists;
@@ -2272,6 +2461,7 @@ pub(crate) mod preview_tests {
             is_favourite: false,
             info: am_core::TrackInfo {
                 added_at: None,
+                library_added_order: None,
                 unavailable: false,
                 explicit: index % 3 == 1,
                 genre: Some("Electronic".into()),

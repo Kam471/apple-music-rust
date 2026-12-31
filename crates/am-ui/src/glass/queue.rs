@@ -352,6 +352,16 @@ impl GlassApp {
                 continue;
             }
             let response = ui.interact(id, area, Sense::Click);
+            let touch = ui.ctx.input.touch;
+            let grip_response = if touch {
+                Some(ui.interact(
+                    id.with("grip"),
+                    rect(area.max.x - 44.0, area.min.y, 44.0, area.height()),
+                    Sense::Drag,
+                ))
+            } else {
+                None
+            };
             ui.ctx.focusable(id);
             ui.ctx
                 .access_label(id, format!("{}, {}", track.title, track.artist));
@@ -380,7 +390,12 @@ impl GlassApp {
                 let moved = response
                     .pointer
                     .is_some_and(|at| (at - ui.ctx.input.press_origin).length() > SLOP);
-                if response.held && ui.ctx.dragged_id().is_none() && moved {
+                let on_grip = grip_response.as_ref().is_some_and(|r| r.held);
+                if (response.held || on_grip)
+                    && (touch || ui.ctx.dragged_id().is_none())
+                    && moved
+                    && (!touch || on_grip)
+                {
                     self.track_drag = Some(TrackDrag {
                         playlist: page_key(app),
                         from: place,
