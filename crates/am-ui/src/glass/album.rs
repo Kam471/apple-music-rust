@@ -10,6 +10,7 @@ use rust_glass::accessibility::Role;
 use rust_glass::paint::Feather;
 use rust_glass::prelude::*;
 
+use super::collection_menu::playlist_share_button;
 use super::playlists::{length, long_date, month_name, plain_text, track_count};
 use super::{icons, GlassApp};
 use crate::chrome::TITLE_BAR;
@@ -266,6 +267,7 @@ impl GlassApp {
         );
 
         self.page_back(ui, app, page, origin);
+        playlist_share_button(ui, app, page, origin);
 
         // Title, artist and facts start where the cover is gone.
         let mut y = origin.y - ABOVE + side * MELTED;

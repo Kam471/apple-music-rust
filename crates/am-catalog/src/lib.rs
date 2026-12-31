@@ -678,6 +678,7 @@ impl Catalog {
                         curator: Some(item.subtitle.clone()),
                         modified: None,
                         copyright: None,
+                        share_id: None,
                         editable: false,
                     }),
                     _ => {}
@@ -2105,6 +2106,7 @@ fn playlist_from_resource(resource: &am_applemusic::PlaylistResource) -> am_core
             .clone()
             .or_else(|| resource.attributes.date_added.clone()),
         copyright: resource.attributes.copyright.clone(),
+        share_id: resource.public_catalog_id().map(str::to_owned),
         editable: resource.attributes.can_edit,
     }
 }
@@ -2800,6 +2802,35 @@ mod tests {
         let requests = server.await.expect("requests");
         assert!(requests[0].starts_with("GET /v1/me/library/albums?limit=100&offset=0 "));
         assert!(requests[1].starts_with("GET /v1/me/library/albums?limit=100&offset=100 "));
+    }
+
+    #[test]
+    fn only_a_public_library_playlist_can_supply_a_share_id() {
+        let mut response = serde_json::json!({
+            "id": "p.saved",
+            "attributes": {
+                "hasCatalog": true, "isPublic": true,
+                "playParams": {"id":"p.saved", "globalId":"pl.u-example"}
+            }
+        });
+        let share = |value: &serde_json::Value| {
+            let playlist = serde_json::from_value(value.clone()).unwrap();
+            playlist_from_resource(&playlist).share_id
+        };
+        assert_eq!(share(&response).as_deref(), Some("pl.u-example"));
+        for flag in ["isPublic", "hasCatalog"] {
+            let mut private = response.clone();
+            private["attributes"][flag] = false.into();
+            assert_eq!(share(&private), None);
+            private["attributes"].as_object_mut().unwrap().remove(flag);
+            assert_eq!(share(&private), None);
+        }
+        response["attributes"]["playParams"]["globalId"] = "pl.bad/other".into();
+        assert_eq!(share(&response), None);
+        response["relationships"] = serde_json::json!({"catalog":{"data":[{"id":"pl.related"}]}});
+        assert_eq!(share(&response).as_deref(), Some("pl.related"));
+        response["attributes"]["isPublic"] = false.into();
+        assert_eq!(share(&response), None);
     }
 
     #[tokio::test]
