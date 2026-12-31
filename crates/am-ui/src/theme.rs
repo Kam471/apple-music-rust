@@ -14,6 +14,8 @@ pub mod colors {
 
     pub const SYSTEM_BLUE: Color = Color::hex(0x007AFF);
     pub const DANGER: Color = Color::hex(0xFF3B30);
+    /// The heart of a favourite: red whatever the cover of the song.
+    pub const FAVOURITE: Color = Color::hex(0xFF3B30);
 
     pub const GLASS_LIGHT: Color = Color::rgba(1.0, 1.0, 1.0, 0.55);
     pub const GLASS_DARK: Color = Color::rgba(30.0 / 255.0, 30.0 / 255.0, 32.0 / 255.0, 0.45);

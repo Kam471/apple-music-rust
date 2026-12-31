@@ -17,7 +17,7 @@ use rust_glass::Painter;
 
 use super::GlassApp;
 use crate::chrome::TITLE_BAR;
-use crate::theme::{Metrics, SIDEBAR_WIDTH};
+use crate::theme::{colors, Metrics, SIDEBAR_WIDTH};
 use crate::widgets;
 use crate::{App, Message};
 
@@ -773,7 +773,13 @@ impl GlassApp {
             }
             let fill = Color::white(if button.hovered { 0.24 } else { 0.14 });
             ui.painter().fill(place, Corner::Capsule, fill);
-            let ink = Color::white(if lit { 1.0 } else { 0.55 });
+            let ink = match icon {
+                Icon::Heart if lit => colors::FAVOURITE,
+                _ => Color::white(if lit { 1.0 } else { 0.55 }),
+            };
+            if icon == Icon::Heart {
+                super::player::controls::hint(ui, &button, name);
+            }
             ui.painter().icon(place.center(), 19.0, icon, ink);
             ui.focus_ring(button.id, place, Corner::Capsule);
             if icon == Icon::Heart {
