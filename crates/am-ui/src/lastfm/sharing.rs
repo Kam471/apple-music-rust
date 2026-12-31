@@ -69,6 +69,8 @@ impl LastFm {
                 profile.timing = timing;
                 self.play.timing = timing;
             }
+            // Resume future actions only. Never replay old Love or Unlove requests.
+            Action::RetryLove => profile.love_unavailable = false,
             Action::SyncFavourites => {
                 profile.sync_favourites = !profile.sync_favourites;
                 if !profile.sync_favourites {
@@ -158,6 +160,7 @@ impl LastFm {
         if !self.sharing()
             || (song.local && !profile.local)
             || profile.excludes(&song)
+            || profile.love_unavailable
             || (apple && !profile.sync_favourites)
         {
             return None;
@@ -205,6 +208,25 @@ impl LastFm {
             }
             false
         });
+    }
+
+    /// A Pro restriction on ratings doesn't revoke authorization for playback.
+    /// Drop only ratings and their in-flight Apple lookups.
+    pub(super) fn pause_love(&mut self) {
+        let Some(profile) = &mut self.profile else {
+            return;
+        };
+        profile.love_unavailable = true;
+        self.ratings.clear();
+        self.pending_favourites.clear();
+        self.play.love_checked = true;
+        self.play.rating_read = None;
+        self.play.waiting_for_favourites = false;
+        self.error = None;
+        self.feedback = Some(tr(
+            "Last.fm Love is unavailable. Scrobbling is still available.",
+        ));
+        self.save();
     }
 
     pub(super) fn rating_answer(&mut self, id: u64, success: bool) {

@@ -4,6 +4,9 @@
 //! on, plus a media-session hook that a future SMTC/MPRIS backend can implement without
 //! the player learning about either.
 
+#[cfg(windows)]
+pub mod secret;
+
 use std::sync::Arc;
 
 use thiserror::Error;

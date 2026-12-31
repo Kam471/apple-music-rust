@@ -2,10 +2,12 @@
 //!
 //! A session is the developer token plus the account cookie, stored together so a
 //! restart does not ask for the cookie again. The file lives in the app data directory
-//! and is written with owner-only permissions where the platform supports it.
+//! and only its owner can read it: Windows encrypts it for the current user, the other
+//! systems give it owner-only permissions.
 //!
 //! Secrets are never logged: [`Session::redacted`] is what diagnostics print.
 
+use std::io::Write as _;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
 
@@ -109,19 +111,40 @@ impl SessionStore {
     }
 
     pub fn load(&self) -> Option<Session> {
-        let text = std::fs::read_to_string(&self.path).ok()?;
-        serde_json::from_str(&text).ok()
+        let bytes = std::fs::read(&self.path).ok()?;
+        #[cfg(windows)]
+        let bytes = if is_plain(&bytes) {
+            bytes
+        } else {
+            am_platform::secret::unprotect(bytes)
+                .inspect_err(|error| tracing::warn!(%error, "the saved session can't be read"))
+                .ok()?
+        };
+        serde_json::from_slice(&bytes).ok()
+    }
+
+    /// Encrypts a session saved in clear by an earlier version. Called at the start,
+    /// before anything else can save a newer one.
+    #[cfg(windows)]
+    pub fn seal(&self) -> Result<()> {
+        if std::fs::read(&self.path).is_ok_and(|bytes| is_plain(&bytes)) {
+            if let Some(session) = self.load() {
+                self.save(&session)?;
+            }
+        }
+        Ok(())
     }
 
     pub fn save(&self, session: &Session) -> Result<()> {
-        if let Some(parent) = self.path.parent() {
-            std::fs::create_dir_all(parent)?;
-        }
-        let text = serde_json::to_string_pretty(session).map_err(AppleError::from)?;
-        let tmp = self.path.with_extension("json.tmp");
-        std::fs::write(&tmp, text)?;
-        restrict(&tmp);
-        std::fs::rename(&tmp, &self.path)?;
+        let dir = self.path.parent().unwrap_or(Path::new("."));
+        std::fs::create_dir_all(dir)?;
+        let bytes = serde_json::to_vec_pretty(session).map_err(AppleError::from)?;
+        #[cfg(windows)]
+        let bytes = am_platform::secret::protect(bytes)?;
+        // A new file with mode 0600 on Unix, even before the first write.
+        let mut tmp = tempfile::NamedTempFile::new_in(dir)?;
+        tmp.write_all(&bytes)?;
+        tmp.persist(&self.path).map_err(|error| error.error)?;
         Ok(())
     }
 
@@ -134,16 +157,10 @@ impl SessionStore {
     }
 }
 
-/// Best-effort owner-only permissions.
-#[cfg(unix)]
-fn restrict(path: &Path) {
-    use std::os::unix::fs::PermissionsExt;
-    let _ = std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600));
-}
-
-#[cfg(not(unix))]
-fn restrict(_path: &Path) {
-    // NTFS inherits the user profile ACL, which is already owner-scoped.
+/// Whether a session file is the JSON of the versions that didn't encrypt it.
+#[cfg(windows)]
+fn is_plain(bytes: &[u8]) -> bool {
+    bytes.starts_with(b"{")
 }
 
 #[cfg(test)]
@@ -163,6 +180,35 @@ mod tests {
         assert_eq!(loaded.user_token, "media-token-value");
         store.clear().expect("clear");
         assert!(store.load().is_none());
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_session_in_clear_is_read_and_then_encrypted() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let store = SessionStore::new(dir.path().join("session.json"));
+        std::fs::write(store.path(), serde_json::to_vec(&session()).unwrap()).unwrap();
+        assert_eq!(store.load(), Some(session()));
+
+        store.seal().expect("seal");
+        let saved = std::fs::read(store.path()).unwrap();
+        let secret = b"media-token-value";
+        assert!(!saved.windows(secret.len()).any(|part| part == secret));
+        assert_eq!(store.load(), Some(session()));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn only_the_owner_reads_the_session() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().expect("tempdir");
+        let store = SessionStore::new(dir.path().join("session.json"));
+        store.save(&session()).expect("save");
+        let mode = std::fs::metadata(store.path())
+            .unwrap()
+            .permissions()
+            .mode();
+        assert_eq!(mode & 0o777, 0o600);
     }
 
     #[test]

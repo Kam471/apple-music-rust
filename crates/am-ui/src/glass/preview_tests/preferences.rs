@@ -267,3 +267,57 @@ async fn settings_selection_stays_with_the_detail_on_neutral_artwork() {
     }
     services.engine.shutdown();
 }
+
+/// Run the layout itself so CI also checks headers without a graphics device.
+#[tokio::test]
+async fn compact_settings_headings_use_the_space_beside_back() {
+    use crate::preferences::Page;
+    use rust_glass::accessibility::Role;
+    let services = services().await;
+    let mut app = preview_app(services.clone());
+    for width in [320.0, 390.0] {
+        let mut ctx = Context::new();
+        ctx.set_accessibility(true);
+        app.setup(&mut ctx);
+        ctx.theme.reduce_motion = true;
+        let mut time = 0.0;
+        for language in crate::glass::LANGUAGES {
+            crate::lang::tests::only_here(language.tag);
+            for page in Page::CATEGORIES {
+                {
+                    let mut state = app.app.lock();
+                    state.screen = Screen::Settings;
+                    drop(state.open_settings(Some(page), None));
+                }
+                time += 1.0 / 60.0;
+                ctx.begin_frame(vec2(width, 620.0), 1.0, time, &[]);
+                app.update(&mut ctx, &rust_glass::FrameInfo::default());
+                ctx.end_frame();
+                let nodes = ctx.access_nodes();
+                let back = nodes.iter().find(|n| n.label == tr("Back")).unwrap().rect;
+                let title = nodes
+                    .iter()
+                    .find(|n| n.role == Role::Heading && n.label == page.title())
+                    .unwrap()
+                    .rect;
+                let edge = width - spacing::XL;
+                assert!(
+                    title.min.x >= back.max.x && title.max.x <= edge + 0.5,
+                    "{} at {width}: {title:?}",
+                    page.title()
+                );
+                assert!(title.max.y <= back.min.y + 70.0);
+                let style = TextStyle::new(23.0)
+                    .weight(Weight::Bold)
+                    .wrap(edge - title.min.x);
+                let uncut = ctx.text.layout(page.title(), &style).size;
+                assert!(
+                    (title.size() - uncut).length() < 0.5,
+                    "{} at {width}",
+                    page.title()
+                );
+            }
+        }
+    }
+    services.engine.shutdown();
+}

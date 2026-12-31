@@ -234,7 +234,7 @@ fn keyboard_shortcuts(ui: &mut Ui) {
     } else {
         "Ctrl"
     };
-    group(ui, tr("Playback"), |ui| {
+    group(ui, tr("Keyboard Shortcuts"), |ui| {
         shortcut(
             ui,
             &format!("{} / {}", tr("Play"), tr("Pause")),
@@ -249,6 +249,7 @@ fn keyboard_shortcuts(ui: &mut Ui) {
         shortcut(ui, tr("Repeat"), "R");
     });
     group(ui, tr("General"), |ui| {
+        shortcut(ui, tr("Show Current Song"), &format!("{command} + L"));
         shortcut(ui, tr("Search"), &format!("{command} + F"));
         shortcut(ui, tr("Open Settings"), &format!("{command} + ,"));
         shortcut(ui, tr("Back"), "Esc");

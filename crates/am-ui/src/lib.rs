@@ -1721,6 +1721,7 @@ impl App {
             queue_index: self.queue_index,
             current_track: self.now.clone(),
             position_ms: self.position_ms(),
+            progress_id: None,
             shuffle: self.shuffle,
             unshuffled: self.unshuffled.clone(),
             repeat: self.repeat,
@@ -1747,6 +1748,23 @@ impl App {
         }
     }
 
+    /// Compare the live queues by reference before making an owned copy.
+    /// Do the small comparisons first, so a changed route or song is cheap.
+    fn same_session_base(&self, state: &session::SessionState) -> bool {
+        state.window_size == session::window_size(self.window_size)
+            && state.screen == self.screen
+            && state.collapsed_sections == self.collapsed_sections
+            && state.queue_index == session::queue_index(self.queue_index, self.queue.len())
+            && state.shuffle == self.shuffle
+            && state.repeat == self.repeat
+            && state.add_only_here == self.add_only_here
+            && state.queue_source == self.queue_source
+            && state.current_track == self.now
+            && state.station == self.station
+            && state.queue == self.queue
+            && state.unshuffled == self.unshuffled
+    }
+
     /// Avoids a disk write on every engine position event. The close path
     /// calls `save_session_state` directly and therefore never loses the last
     /// few milliseconds.
@@ -1757,11 +1775,29 @@ impl App {
         {
             return;
         }
-        let state = self.session_state().normalized();
-        if self.session_saved.as_ref() == Some(&state) {
-            return;
-        }
+        // A check that found no change also starts a new interval. Otherwise
+        // the next 80 ms tick would compare a paused queue all over again.
         self.last_session_save = Some(std::time::Instant::now());
+        let position = self.position_ms();
+        let transport = self.transport.into();
+        if let Some(saved) = &self.session_saved {
+            if self.same_session_base(saved) {
+                if saved.position_ms == position && saved.transport == transport {
+                    return;
+                }
+                if saved.progress_id.is_some_and(|id| {
+                    session::checkpoint(&self.services.paths.data_dir, id, position, transport)
+                }) {
+                    if let Some(saved) = &mut self.session_saved {
+                        saved.position_ms = position;
+                        saved.transport = transport;
+                    }
+                    return;
+                }
+            }
+        }
+        let mut state = self.session_state().normalized();
+        state.allow_checkpoints();
         match session::save(&self.services.paths.data_dir, &state) {
             Ok(()) => self.session_saved = Some(state),
             Err(error) => {
@@ -5432,7 +5468,7 @@ mod account_sync_tests {
     use super::*;
     use crate::library_lists::{Items, List};
 
-    fn track(id: &str, title: &str, duration_ms: u64) -> Track {
+    pub(super) fn track(id: &str, title: &str, duration_ms: u64) -> Track {
         Track {
             id: am_core::Id::new(id),
             title: title.into(),

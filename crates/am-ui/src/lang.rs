@@ -232,7 +232,10 @@ pub(crate) mod tests {
         assert_eq!(selected(Some("en-GB")), "en-GB");
         assert_eq!(selected(Some("en-US")), "en-US");
         assert_eq!(selected(Some("de-DE")), "de-DE");
+        let love = "Love songs on Last.fm when you favourite them or play a favourite. Removing a favourite won’t unlove it.";
         only_here("en-US");
+        assert_eq!(tr("Love Favourites"), "Love Favorites");
+        assert_eq!(tr(love), love.replace("favourite", "favorite"));
         assert_eq!(tr("Favourites"), "Favorites");
         assert_eq!(tr("Remove from Favourites"), "Remove from Favorites");
         assert_eq!(tr("No Favourites"), "No Favorites");
@@ -243,6 +246,8 @@ pub(crate) mod tests {
         );
         assert_eq!(tr("Station not found."), "Station not found.");
         only_here("en-GB");
+        assert_eq!(tr("Love Favourites"), "Love Favourites");
+        assert_eq!(tr(love), love);
         assert_eq!(tr("Favourites"), "Favourites");
         assert_eq!(tr("Add to Favourites"), "Add to Favourites");
     }

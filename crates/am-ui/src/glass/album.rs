@@ -590,6 +590,7 @@ impl GlassApp {
         let named = tracks.iter().any(|t| Some(t.artist.as_str()) != artist);
         let height = if named { TALL_ROW } else { SHORT_ROW };
         let discs = tracks.iter().any(|t| t.disc_number.unwrap_or(1) > 1);
+        let reveal = super::locate::target(ui.ctx, app, tracks);
         let mut disc = None;
         let spacing = std::mem::replace(&mut ui.spacing, 0.0);
         line(ui, page, 0.0);
@@ -601,7 +602,16 @@ impl GlassApp {
                 let at = area.min + vec2(0.0, 16.0);
                 widgets::text(ui, at, &title, 15.0, Weight::Bold, page.ink);
             }
-            self.album_track(ui, app, page, tracks, index, height, named);
+            self.album_track(
+                ui,
+                app,
+                page,
+                tracks,
+                index,
+                height,
+                named,
+                reveal == Some(index),
+            );
             if index + 1 < tracks.len() {
                 line(ui, page, TITLES);
             }
@@ -619,14 +629,21 @@ impl GlassApp {
         index: usize,
         height: f32,
         named: bool,
+        reveal: bool,
     ) {
         let track = &tracks[index];
         let width = ui.available_width();
         let mut row = ui.allocate_response(vec2(width, height), Sense::Click);
+        if reveal {
+            super::locate::found(ui.ctx, row.id);
+        }
         let menu_open = ui.ctx.popup_open(row.id.with("ctx"));
         // A row far from the screen only takes its space. The margin keeps the
         // next rows reachable with the keyboard.
         if !row.rect.expand(192.0).intersects(&ui.clip) && !ui.ctx.accessibility() {
+            if row.focused {
+                ui.focusable(row.id);
+            }
             if menu_open {
                 self.track_menu(ui, &row, track, app);
             }

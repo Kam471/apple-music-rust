@@ -18,8 +18,8 @@ use crate::{widgets, App, Message, Screen};
 pub(super) const TABS: [(Icon, &str, Screen); 5] = [
     (Icon::Home, "Home", Screen::Home),
     (Icon::Grid, "New", Screen::Browse),
-    (Icon::Wifi, "Radio", Screen::Radio),
-    (Icon::Music, "Library", Screen::Library),
+    (Icon::Radio, "Radio", Screen::Radio),
+    (Icon::MusicLibrary, "Library", Screen::Library),
     (Icon::Search, "Search", Screen::Search),
 ];
 

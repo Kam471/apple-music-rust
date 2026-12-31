@@ -228,12 +228,14 @@ impl GlassApp {
                 .filter(|song| !profile.excludes(song))
             {
                 let (title, artist) = song.display();
-                if let Some(index) = buttons(ui, title, artist, [tr("Love"), tr("Unlove")]) {
-                    self.send(Message::LastFm(service.love_action(
-                        &track.id,
-                        song.clone(),
-                        index == 0,
-                    )));
+                if !profile.love_unavailable {
+                    if let Some(index) = buttons(ui, title, artist, [tr("Love"), tr("Unlove")]) {
+                        self.send(Message::LastFm(service.love_action(
+                            &track.id,
+                            song.clone(),
+                            index == 0,
+                        )));
+                    }
                 }
                 if let Some(index) = buttons(
                     ui,
@@ -295,7 +297,16 @@ impl GlassApp {
         if switch(ui, tr("Clean Up Titles"), text, profile.cleanup) {
             self.send(Message::LastFm(Action::Cleanup));
         }
-        self.lastfm_love_switch(ui, profile.sync_favourites);
+        if profile.love_unavailable {
+            let text = tr(
+                "Love needs Pro on the app owner’s account. Try again to enable future ratings.",
+            );
+            if button(ui, tr("Love Favourites"), text, tr("Try Again")) {
+                self.send(Message::LastFm(Action::RetryLove));
+            }
+        } else {
+            self.lastfm_love_switch(ui, profile.sync_favourites);
+        }
     }
 
     fn lastfm_exclude(&mut self, profile: &Profile, rule: Exclusion) {
@@ -368,21 +379,23 @@ impl GlassApp {
                 }
             }
             if current && !profile.excludes(&song) {
-                for (label, love) in [(tr("Love"), true), (tr("Unlove"), false)] {
-                    if ui
-                        .add(MenuItem::new(label).icon(if love {
-                            Icon::Heart
-                        } else {
-                            Icon::Minus
-                        }))
-                        .clicked()
-                    {
-                        self.send(Message::LastFm(service.love_action(
-                            &track.id,
-                            song.clone(),
-                            love,
-                        )));
-                        close(ui);
+                if !profile.love_unavailable {
+                    for (label, love) in [(tr("Love"), true), (tr("Unlove"), false)] {
+                        if ui
+                            .add(MenuItem::new(label).icon(if love {
+                                Icon::Heart
+                            } else {
+                                Icon::Minus
+                            }))
+                            .clicked()
+                        {
+                            self.send(Message::LastFm(service.love_action(
+                                &track.id,
+                                song.clone(),
+                                love,
+                            )));
+                            close(ui);
+                        }
                     }
                 }
                 if let Some(action) = service.skip_action() {

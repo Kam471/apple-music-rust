@@ -2,6 +2,8 @@
 //! music video behind a tall clock, the queue, the words being sung and a thin
 //! glass bar.
 
+mod compact;
+
 use crate::lang::{fill, tr};
 use std::time::Duration;
 
@@ -239,6 +241,17 @@ pub(super) fn controls_width(area: Rect) -> f32 {
     (area.width() - 32.0).min((content * 0.46).max(900.0))
 }
 
+const COMPACT_WIDTH: f32 = 560.0;
+
+/// Panel height and clearance from the bottom edge of the window.
+pub(super) fn controls_size(width: f32) -> (f32, f32) {
+    if width < COMPACT_WIDTH {
+        (136.0, 20.0)
+    } else {
+        (72.0, 34.0)
+    }
+}
+
 fn round_area(centre: Vec2) -> Rect {
     Rect::from_center_size(centre, vec2(32.0, 32.0))
 }
@@ -325,11 +338,11 @@ impl GlassApp {
             draw_clock(ui, area.center().x, clock_top, clock_height);
         }
 
-        let bar_height = 72.0;
+        let (bar_height, gap) = controls_size(area.width());
         let bar_width = controls_width(area);
         let bar = rect(
             area.center().x - bar_width * 0.5,
-            area.max.y - bar_height - 34.0,
+            area.max.y - bar_height - gap,
             bar_width,
             bar_height,
         );
@@ -1029,10 +1042,20 @@ impl GlassApp {
         } else {
             (single, 0)
         };
-        let side = (stage.height() * 0.62)
-            .min(stage.width() * 0.34)
-            .clamp(60.0, 420.0);
-        let centre = vec2(stage.center().x, stage.min.y + stage.height() * 0.44);
+        let compact = stage.width() < COMPACT_WIDTH;
+        let (side, centre) = if compact {
+            // The caption is in the transport, even when lyrics take over.
+            let side = (stage.height() * 0.84).min(stage.width() * 0.68);
+            (side, stage.center())
+        } else {
+            let side = (stage.height() * 0.62)
+                .min(stage.width() * 0.34)
+                .clamp(60.0, 420.0);
+            (
+                side,
+                vec2(stage.center().x, stage.min.y + stage.height() * 0.44),
+            )
+        };
         let middle = ui
             .ctx
             .animate(Id::new("cover-flow"), current as f32, Tuning::new(0.5, 0.9));
@@ -1059,11 +1082,41 @@ impl GlassApp {
             if !active || index == current {
                 continue;
             }
-            let response = ui.interact(ui.make_id(("cover-flow", index)), turned, Sense::Click);
-            ui.ctx.access_label(response.id, &track.title);
+            let mut hit = turned;
+            if compact {
+                // The centre cover hides the inside edge of its neighbours.
+                hit = hit.intersect(stage);
+                if index < current {
+                    hit.max.x = hit.max.x.min(centre.x - side * 0.5);
+                } else {
+                    hit.min.x = hit.min.x.max(centre.x + side * 0.5);
+                }
+                if hit.width() <= 0.0 {
+                    continue;
+                }
+            }
+            let response = ui.interact(ui.make_id(("cover-flow", index)), hit, Sense::Click);
+            if compact {
+                // A wider player can already expose this song in the side queue.
+                if let Some(node) =
+                    ui.access(response.id, rust_glass::accessibility::Role::Button, hit)
+                {
+                    node.label(&track.title);
+                }
+                ui.focusable(response.id);
+                ui.focus_ring(response.id, hit, Corner::Radius(8.0));
+            } else {
+                ui.ctx.access_label(response.id, &track.title);
+            }
             if response.clicked {
+                if response.focused {
+                    ui.ctx.input.take_key(rust_glass::input::Key::Space);
+                }
                 self.send(Message::PlayQueued(index));
             }
+        }
+        if compact {
+            return;
         }
         let width = stage.width().min(460.0) - 32.0;
         for (text, size, weight, alpha, y) in [
@@ -1098,6 +1151,10 @@ impl GlassApp {
     }
 
     fn immersive_controls(&mut self, ui: &mut Ui, app: &App, inner: Rect) {
+        if ui.ctx.screen.width() < COMPACT_WIDTH {
+            self.narrow_immersive_controls(ui, app, inner);
+            return;
+        }
         let wide = inner.width() >= 640.0;
         let middle = inner.center().y - 16.0;
         let left = if wide { 5.0 * 36.0 } else { 3.0 * 36.0 };

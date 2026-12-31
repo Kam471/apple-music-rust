@@ -45,7 +45,7 @@ Francisco there or on the system, `crates/am-ui/src/apple_fonts.rs` takes it fro
 | File or folder | Content |
 |---|---|
 | `config.toml` | settings |
-| `session.json` and the device files | credentials and device state, kept on this computer only |
+| `session.json` and the device files | credentials and device state, kept on this computer only; on Windows the session is encrypted for the user (DPAPI) |
 | `ui-state.json` | window, page, queue, position, shuffle and repeat |
 | `lastfm.dat` | optional Last.fm registration, session, preferences and pending scrobbles |
 | `tokens/`, `artwork/`, `logs/` | caches and logs |
@@ -209,6 +209,7 @@ Some keys are read but not used everywhere yet: `audio.mode`, `audio.allow_conve
 
 `AM_LOG` sets the log filter. The other `AM_…` variables are overrides for diagnostics,
 described where the code reads them; dumps and session files made with them are private.
+Those of `am-cloudsync` work only in a debug build.
 
 ### Last.fm
 
@@ -225,6 +226,11 @@ a session. The player never asks for a Last.fm password. To revoke access on the
 [Last.fm’s application settings](https://www.last.fm/settings/applications).
 
 #### Favourites and loved tracks
+
+[Last.fm allows existing registrations to scrobble without Pro](https://support.last.fm/t/api-update-pro-will-not-be-required-to-use-scrobbling-methods/121188).
+Love and Unlove still need Pro on the app owner's account. When Last.fm declines a rating
+for that reason, the player pauses ratings and keeps the session, scrobbles and Now Playing.
+**Try Again** allows future ratings without replaying old ones.
 
 **Love Favourites** is on for new connections. You can turn it off before connecting or at
 any time afterwards. Connections saved before this option existed leave it off until enabled.

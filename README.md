@@ -292,7 +292,7 @@ A fair question for anything that asks for your Apple password. Here is what the
 **What you should know**
 
 - **It isn't an official app.** It relies on Apple services that aren't documented for others. They can change and break it, and using it may go against [Apple's terms](https://www.apple.com/legal/internet-services/itunes/). We can't rule out consequences for your account.
-- **Your session is stored on your computer without encryption**, in your user folder. Anyone who can read your files could use it: don't sign in on a shared PC, and never share the app's data folder. Signing out from the Account page removes the session; the identifiers Apple gave to this device stay.
+- **Your session is stored on your computer**, in your user folder. Windows encrypts it for your user; on Linux and macOS it isn't encrypted, and only your user can read the file. Programs you run could still use it: don't sign in on a shared PC, and never share the app's data folder. Signing out from the Account page removes the session; the identifiers Apple gave to this device stay.
 - **Logs can contain your email address.** Look before attaching one to an issue.
 - **Only trust this repository.** The official downloads are only in its [Releases](https://github.com/cheditx/apple-music-rust/releases): an `.exe` found elsewhere isn't ours.
 

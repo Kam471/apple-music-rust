@@ -97,6 +97,7 @@ mod album;
 mod artist;
 mod artists;
 mod artwork;
+mod artwork_inbox;
 mod big_player;
 mod card_motion;
 mod clock;
@@ -113,6 +114,7 @@ mod icons;
 mod immersive;
 mod lastfm;
 mod local_editor;
+mod locate;
 mod logo;
 mod lyrics;
 mod marquee;
@@ -137,7 +139,7 @@ mod welcome;
 
 type SharedApp = Arc<Mutex<App>>;
 type SharedWaker = Arc<Mutex<Option<Waker>>>;
-type PendingArtwork = Arc<Mutex<Vec<DecodedArtwork>>>;
+type PendingArtwork = Arc<Mutex<artwork_inbox::Inbox>>;
 
 /// A cover ready for the renderer.
 struct DecodedArtwork {
@@ -172,13 +174,28 @@ fn decode_artwork(url: String, bytes: &[u8]) -> Option<DecodedArtwork> {
 }
 
 /// Decodes away from the interface thread, then asks for a frame.
-fn spawn_decode(url: String, bytes: Vec<u8>, pending: &PendingArtwork, waker: &SharedWaker) {
+fn spawn_decode(url: &str, bytes: &mut Vec<u8>, pending: &PendingArtwork, waker: &SharedWaker) {
+    if bytes.is_empty() {
+        return;
+    }
+    if pending.lock().suspended() {
+        // The existing empty result finishes the request without marking the
+        // picture as uploaded. A long stay in the tray needn't keep its key.
+        bytes.clear();
+        return;
+    }
+    let (url, bytes) = (url.to_owned(), bytes.to_vec());
     let (pending, waker) = (pending.clone(), waker.clone());
     tokio::task::spawn_blocking(move || {
+        if pending.lock().defer(&url) {
+            return;
+        }
         let Some(artwork) = decode_artwork(url, &bytes) else {
             return;
         };
-        pending.lock().push(artwork);
+        if !pending.lock().push(artwork) {
+            return;
+        }
         if let Some(waker) = waker.lock().clone() {
             waker.wake();
         }
@@ -225,15 +242,15 @@ fn dispatch_message(
     input: &UnboundedSender<Message>,
     waker: &SharedWaker,
     pending_artwork: &PendingArtwork,
-    message: Message,
+    mut message: Message,
 ) {
-    match &message {
+    match &mut message {
         Message::ArtworkLoaded { url, bytes } => {
-            spawn_decode(url.clone(), bytes.clone(), pending_artwork, waker);
+            spawn_decode(url, bytes, pending_artwork, waker);
         }
         Message::ArtworksLoaded(artworks) => {
             for (url, bytes) in artworks {
-                spawn_decode(url.clone(), bytes.clone(), pending_artwork, waker);
+                spawn_decode(url, bytes, pending_artwork, waker);
             }
         }
         _ => {}
@@ -620,15 +637,11 @@ impl GlassApp {
                 if let Some(backdrop) = cover.backdrop {
                     ctx.remove_image(backdrop);
                 }
-                self.artwork_requested.get_mut().remove(&url);
-                self.artwork_requested
-                    .get_mut()
-                    .remove(&format!("{}{url}", crate::library_cache::DISK_ART));
                 urls.push(url);
             }
-            self.send(Message::ArtworksEvicted(urls));
+            self.forget_artwork_requests(urls);
         }
-        let pending = std::mem::take(&mut *self.pending_artwork.lock());
+        let pending = std::mem::take(&mut self.pending_artwork.lock().ready);
         for artwork in pending {
             if self.covers.contains(&artwork.url) {
                 continue;
@@ -944,6 +957,7 @@ impl GlassApp {
 
     fn draw_tracks(&mut self, ui: &mut Ui, tracks: &[am_core::Track], limit: usize, app: &App) {
         let count = tracks.len().min(limit);
+        let reveal = locate::target(ui.ctx, app, &tracks[..count]);
         let reorderable = self.drag_reorder.is_some();
         if reorderable {
             self.drag_rows.clear();
@@ -975,6 +989,12 @@ impl GlassApp {
             }
             if !row.expand(192.0).intersects(&ui.clip) && !ui.ctx.accessibility() {
                 let response = ui.allocate_response(row.size(), Sense::Hover);
+                if reveal == Some(index) {
+                    locate::found(ui.ctx, response.id);
+                }
+                if response.focused {
+                    ui.focusable(response.id);
+                }
                 if ui.ctx.popup_open(response.id.with("ctx")) {
                     self.track_menu(ui, &response, track, app);
                 }
@@ -1013,6 +1033,9 @@ impl GlassApp {
                 ui.opacity = opacity * 0.3;
             }
             let (response, artist_clicked) = widgets::track_row(ui, &row, image, active, app.dark);
+            if reveal == Some(index) {
+                locate::found(ui.ctx, response.id);
+            }
             if carried {
                 ui.opacity = opacity;
             }
@@ -1576,6 +1599,7 @@ impl GlassApp {
     }
 
     fn handle_keyboard(&self, ctx: &mut Context) {
+        self.reveal_playing(ctx);
         use rust_glass::input::Key;
         if take_command(&mut ctx.input, Key::Char(',')) {
             self.send(Message::Navigate(Screen::Settings));
@@ -1695,6 +1719,7 @@ impl AppTrait for GlassApp {
     }
 
     fn window_visibility_changed(&mut self, ctx: &mut Context, visible: bool) {
+        self.artwork_visibility(visible);
         if !visible {
             self.suspend_motion();
             self.card_motion.stop_all(ctx);
@@ -1902,6 +1927,7 @@ impl AppTrait for GlassApp {
                     // itself: it moves the page this frame is drawn with.
                     self.scroll_for_drag(ui, &app, height, metrics);
                     self.start_page(ui, &app);
+                    locate::queue_top(ui, &app);
                     if app.screen == Screen::Settings {
                         self.settings_page(ui, &app, metrics.bottom_inset);
                         return;
@@ -2016,7 +2042,7 @@ pub fn run(services: Arc<Services>, link: Option<String>) -> Result<(), String> 
     let shared_app = Arc::new(Mutex::new(app));
     let (input, receiver) = tokio::sync::mpsc::unbounded_channel();
     let waker = Arc::new(Mutex::new(None));
-    let pending_artwork = Arc::new(Mutex::new(Vec::new()));
+    let pending_artwork = PendingArtwork::default();
     let initial_task = Task::batch([
         initial_task,
         Task::done(Message::LoadPlaylists),
@@ -2439,7 +2465,7 @@ pub(crate) mod preview_tests {
             video: Default::default(),
             sound: Default::default(),
             turn: Default::default(),
-            pending_artwork: Arc::new(Mutex::new(Vec::new())),
+            pending_artwork: PendingArtwork::default(),
             lyrics_view: Default::default(),
             glow: Default::default(),
             covers: Default::default(),
@@ -3703,6 +3729,7 @@ pub(crate) mod preview_tests {
             // The zoom of a full screen this large.
             let zoom = (height as f32 / 960.0).max(1.0);
             let mut headless = Headless::new(width, height, zoom).expect("GPU headless renderer");
+            headless.ctx.set_accessibility(name == "compact");
             app.setup(&mut headless.ctx);
             app.covers = Default::default();
             let cover = headless.ctx.add_image(256, 256, cover_pixels());
@@ -3773,6 +3800,64 @@ pub(crate) mod preview_tests {
                 }
             }
             save_preview(&headless, width, height, &format!("immersive-{name}"));
+            if name == "compact" {
+                use rust_glass::accessibility::Action;
+                use rust_glass::input::{Event, Key};
+                let control = |host: &Headless, label: &str| {
+                    let node = host
+                        .ctx
+                        .access_nodes()
+                        .iter()
+                        .rev()
+                        .find(|n| n.label == label)
+                        .unwrap_or_else(|| panic!("missing {label}"));
+                    (node.id, node.rect)
+                };
+                let song = app.app.lock().now.clone().unwrap();
+                assert!(
+                    headless.ctx.access_nodes().iter().any(|node| {
+                        node.role == rust_glass::accessibility::Role::Label
+                            && node.label.contains(&song.title)
+                            && node.label.contains(&song.artist)
+                    }),
+                    "the full title and artist stay available while lyrics are shown"
+                );
+                let mut edge = 0.0;
+                for label in [
+                    tr("Shuffle"),
+                    tr("Previous"),
+                    tr("Pause"),
+                    tr("Next"),
+                    crate::Repeat::Off.label(),
+                ] {
+                    let (_, area) = control(&headless, label);
+                    assert!(area.min.x >= edge && area.max.x <= width as f32);
+                    assert!(area.width() >= 44.0 && area.height() >= 44.0);
+                    edge = area.max.x;
+                }
+                let (id, next) = control(&headless, tr("Next"));
+                for event in [
+                    Event::PointerMoved(next.center()),
+                    Event::TouchDown,
+                    Event::PointerUp,
+                ] {
+                    headless.step(&mut app, 1.0 / 60.0, &[event]);
+                }
+                headless.ctx.move_focus_to(id);
+                headless.step(&mut app, 1.0 / 60.0, &[Event::Key(Key::Enter)]);
+                let sent = std::iter::from_fn(|| asked.try_recv().ok())
+                    .filter(|m| matches!(m, Message::Next));
+                assert_eq!(sent.count(), 2, "one touch and one key press");
+                let (position, scrubber) = control(&headless, tr("Position"));
+                assert!(scrubber.width() > 200.0);
+                headless.step(
+                    &mut app,
+                    1.0 / 60.0,
+                    &[Event::Access(position, Action::SetNumber(17.0))],
+                );
+                assert!(std::iter::from_fn(|| asked.try_recv().ok())
+                    .any(|m| matches!(m, Message::Seek(ms) if (ms - 17_000.0).abs() < 1.0)));
+            }
             if name.starts_with("options") {
                 use rust_glass::input::{Event, Key};
                 headless.step(&mut app, 1.0 / 60.0, &[Event::Key(Key::Escape)]);
@@ -3801,7 +3886,8 @@ pub(crate) mod preview_tests {
             // The arrow over the bar closes it, and the page comes back.
             let (wide, tall) = (width as f32 / zoom, height as f32 / zoom);
             let bar = immersive::controls_width(headless.ctx.screen);
-            let arrow = vec2((wide + bar) * 0.5 - 20.0, tall - 72.0 - 34.0 - 26.0);
+            let (bar_height, gap) = immersive::controls_size(wide);
+            let arrow = vec2((wide + bar) * 0.5 - 20.0, tall - bar_height - gap - 26.0);
             for event in [
                 Event::PointerMoved(arrow),
                 Event::PointerDown,
@@ -3973,7 +4059,7 @@ pub(crate) mod preview_tests {
             video: Default::default(),
             sound: Default::default(),
             turn: Default::default(),
-            pending_artwork: Arc::new(Mutex::new(Vec::new())),
+            pending_artwork: PendingArtwork::default(),
             lyrics_view: Default::default(),
             glow: Default::default(),
             covers: Default::default(),
@@ -4511,7 +4597,17 @@ pub(crate) mod preview_tests {
                 host.step(&mut app, 1.0 / 60.0, &[Event::PointerMoved(title)]);
                 host.step(&mut app, 1.0 / 60.0, &[Event::SecondaryDown]);
                 host.settle(&mut app, 0.8);
-                let submenu = find(&host, "Last.fm").center();
+                // The page heading can have the same name as the menu.
+                let submenu = host
+                    .ctx
+                    .access_nodes()
+                    .iter()
+                    .find(|n| {
+                        n.role == rust_glass::accessibility::Role::MenuItem && n.label == "Last.fm"
+                    })
+                    .expect("Last.fm submenu")
+                    .rect
+                    .center();
                 for event in [
                     Event::PointerMoved(submenu),
                     Event::PointerDown,

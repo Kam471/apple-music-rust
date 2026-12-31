@@ -101,7 +101,7 @@ fn entries(ctx: &mut Context, app: &App, open: &HashSet<String>) -> Vec<Entry> {
     let mut entries = vec![
         Entry::item(Icon::Home, tr("Home"), Screen::Home),
         Entry::item(Icon::Grid, tr("New"), Screen::Browse),
-        Entry::item(Icon::Wifi, tr("Radio"), Screen::Radio),
+        Entry::item(Icon::Radio, tr("Radio"), Screen::Radio),
         Entry::item(Icon::Search, tr("Search"), Screen::Search),
         header(SidebarSection::Library),
         Entry::item(Icon::Calendar, tr("Recently Added"), Screen::RecentlyAdded),

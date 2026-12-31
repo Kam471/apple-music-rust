@@ -1436,3 +1436,64 @@ fn a_confirmed_favourite_waits_out_an_unrelated_backoff_only_while_connected() {
     service.next = Instant::now();
     assert!(service.send_due(false).is_none());
 }
+
+#[tokio::test]
+async fn a_pro_only_love_must_not_disconnect_scrobbling() {
+    let temp = tempfile::tempdir().unwrap();
+    let mut service = connected(temp.path());
+    let song = track(Some(120_000));
+    let profile = service.profile.as_mut().unwrap();
+    profile.queue.push_back(queued(1));
+    profile.sync_favourites = true;
+    let request = service.love_action(&song.id, Song::catalogue(&song).unwrap(), true);
+    drop(service.update(request));
+    let (form, _) = exchange(
+        &mut service,
+        |s| s.send_due(false).unwrap(),
+        "403 Forbidden",
+        r#"{"error":33}"#,
+    )
+    .await;
+    assert!(form.contains("method=track.love"));
+    let mut saved = LastFm::load(temp.path());
+    let profile = saved.profile.as_ref().unwrap();
+    assert!(
+        profile.connected(),
+        "a rejected Love must not invalidate the session"
+    );
+    assert_eq!(profile.waiting(), 1);
+    assert!(profile.history && profile.now_playing && profile.sync_favourites);
+    assert!(profile.love_unavailable && !profile.sync_loves());
+    assert!(saved.favourite_ticket(&song, true, true).is_none());
+    for love in [true, false] {
+        let request = saved.love_action(&song.id, Song::catalogue(&song).unwrap(), love);
+        drop(saved.update(request));
+    }
+    assert!(saved.ratings.is_empty());
+    let (form, _) = exchange(
+        &mut saved,
+        |s| s.send_due(false).unwrap(),
+        "200 OK",
+        r#"{"scrobbles":{"@attr":{"accepted":1,"ignored":0}}}"#,
+    )
+    .await;
+    assert!(form.contains("method=track.scrobble"));
+    assert_eq!(saved.profile.as_ref().unwrap().waiting(), 0);
+    assert_eq!(saved.profile.as_ref().unwrap().accepted, 1);
+    drop(saved.update(Action::RetryLove));
+    assert!(saved.profile.as_ref().unwrap().sync_loves());
+    assert!(saved.send_due(false).is_none());
+    let action = saved.love_action(&song.id, Song::catalogue(&song).unwrap(), false);
+    drop(saved.update(action));
+    assert_eq!(saved.ratings.len(), 1);
+    let (form, _) = exchange(
+        &mut saved,
+        |s| s.send_due(false).unwrap(),
+        "200 OK",
+        r#"{"error":33}"#,
+    )
+    .await;
+    assert!(form.contains("method=track.unlove"));
+    assert!(saved.sharing());
+    assert!(saved.profile.as_ref().unwrap().love_unavailable);
+}

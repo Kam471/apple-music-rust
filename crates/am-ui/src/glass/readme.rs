@@ -376,7 +376,7 @@ impl Film {
         let covers: Vec<_> = covers.into_iter().filter(real).collect();
         if let (Some(live), false) = (live(), covers.is_empty()) {
             let ready = live.covers(covers, size);
-            self.app.pending_artwork.lock().extend(ready);
+            self.app.pending_artwork.lock().ready.extend(ready);
         }
     }
 

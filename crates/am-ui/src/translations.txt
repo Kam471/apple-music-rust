@@ -5318,6 +5318,18 @@ ru Попробуйте другое название, артиста или а�
 pt Tente outro título, artista ou álbum.
 ko 다른 제목, 아티스트 또는 앨범을 입력해 보세요.
 
+Show Current Song
+it Mostra il brano attuale
+zh-Hans 显示当前歌曲
+zh-Hant 顯示目前歌曲
+ja 現在の曲を表示
+es Mostrar canción actual
+fr Afficher le morceau en cours
+de Aktuellen Titel anzeigen
+ru Показать текущую песню
+pt Mostrar música atual
+ko 현재 곡 보기
+
 Search in Playlist
 it Cerca nella playlist
 zh-Hans 在歌单中搜索
@@ -7009,6 +7021,7 @@ de Favoriten auf Last.fm
 ru Избранное в Last.fm
 pt Favoritas no Last.fm
 ko 즐겨찾기에 좋아요 표시
+en-US Love Favorites
 
 Wait for this much of the song. Songs must be longer than 30 seconds.
 it Attendi questa percentuale del brano. Il brano deve durare più di 30 secondi.
@@ -7045,6 +7058,7 @@ de Favoriten beim Hinzufügen oder Abspielen auch auf Last.fm als Lieblingstitel
 ru При добавлении в избранное или воспроизведении избранного отмечать трек как любимый в Last.fm. Удаление из избранного не снимает отметку в Last.fm.
 pt Ao adicionar ou ouvir uma favorita, marque-a como favorita também no Last.fm. Remover daqui não remove do Last.fm.
 ko 즐겨찾기에 추가하거나 즐겨찾는 노래를 재생하면 Last.fm에 좋아요를 표시합니다. 즐겨찾기에서 삭제해도 좋아요는 유지됩니다.
+en-US Love songs on Last.fm when you favorite them or play a favorite. Removing a favorite won’t unlove it.
 
 Connect to Last.fm
 it Connetti a Last.fm
@@ -7489,6 +7503,30 @@ de Teile nur Titel, deren Tags den Namen von Titel und Interpret enthalten.
 ru Передавать только песни с названием и исполнителем в тегах.
 pt Compartilhe apenas músicas com título e artista nas etiquetas.
 ko 태그에 제목과 아티스트가 있는 노래만 공유합니다.
+
+Last.fm Love is unavailable. Scrobbling is still available.
+it I brani preferiti di Last.fm non sono disponibili. Puoi continuare a inviare gli ascolti.
+zh-Hans 暂时无法在 Last.fm 标记喜爱。仍可提交播放记录。
+zh-Hant 暫時無法在 Last.fm 標記喜愛。仍可傳送播放記錄。
+ja Last.fmのラブ登録は利用できません。Scrobbleは引き続き利用できます。
+es No puedes marcar temas como favoritos en Last.fm. Puedes seguir enviando escuchas.
+fr Les coups de cœur Last.fm sont indisponibles. L’envoi des écoutes reste possible.
+de Last.fm-Lieblingstitel sind nicht verfügbar. Du kannst weiter scrobbeln.
+ru Нельзя отметить трек как любимый на Last.fm. Скробблинг доступен.
+pt Não é possível favoritar no Last.fm. Você ainda pode enviar reproduções.
+ko Last.fm의 좋아요를 사용할 수 없습니다. 스크로블은 계속 사용할 수 있습니다.
+
+Love needs Pro on the app owner’s account. Try again to enable future ratings.
+it Per i preferiti serve Pro sull’account del proprietario dell’app. Riprova per riattivare le valutazioni future.
+zh-Hans 标记喜爱需要应用所有者订阅 Pro。重试可重新启用此后的标记。
+zh-Hant 標記喜愛需要 App 擁有者訂閱 Pro。重試即可重新啟用之後的標記。
+ja ラブ登録にはアプリ所有者のPro契約が必要です。再試行すると今後の評価を有効にできます。
+es La cuenta del propietario de la aplicación necesita Pro para marcar favoritos. Vuelve a intentarlo para activar las próximas valoraciones.
+fr Les coups de cœur nécessitent un abonnement Pro pour le propriétaire de l’application. Réessayez pour réactiver les futures évaluations.
+de Der App-Inhaber benötigt Pro für Lieblingstitel. Versuche es erneut, um künftige Bewertungen zu aktivieren.
+ru Для отметок «Любимое» владельцу приложения нужна подписка Pro. Повторите попытку, чтобы включить будущие оценки.
+pt A conta do proprietário do app precisa do Pro para favoritar. Tente de novo para ativar as próximas avaliações.
+ko 좋아요를 사용하려면 앱 소유자에게 Pro 구독이 필요합니다. 다시 시도하면 이후 평가가 활성화됩니다.
 
 Open on Last.fm
 it Apri su Last.fm
