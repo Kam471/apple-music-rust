@@ -2770,6 +2770,7 @@ pub(crate) mod preview_tests {
                 curator: Some("Apple Music".into()),
                 modified: Some("2026-12-01T10:00:00Z".into()),
                 copyright: None,
+                share_id: None,
                 editable: true,
             });
         }
@@ -4129,6 +4130,7 @@ pub(crate) mod preview_tests {
             curator: None,
             modified: None,
             copyright: None,
+            share_id: None,
             editable: true,
         });
         let mut app = GlassApp {
@@ -5059,6 +5061,7 @@ pub(crate) mod preview_tests {
             curator: None,
             modified: None,
             copyright: None,
+            share_id: None,
             editable: true,
         };
         let folder =

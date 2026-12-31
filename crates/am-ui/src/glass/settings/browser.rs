@@ -1,7 +1,7 @@
 //! A short index in the page, never another app sidebar. Narrow windows
 //! show just the index or the selected section. The two panes scroll separately.
 use super::{group, GlassApp, Page, PAGE};
-use crate::lang::tr;
+use crate::lang::{search_fold, tr};
 use crate::theme::{colors, spacing};
 use crate::{widgets, App, Message};
 use rust_glass::input::Key;
@@ -103,13 +103,13 @@ impl Hit {
 // translated names as well as the English terms used in help pages.
 fn find(query: &str) -> Vec<Hit> {
     use Page::*;
-    let text = query.trim().to_lowercase();
+    let text = search_fold(query.trim());
     if text.is_empty() {
         return Vec::new();
     }
     let mut out = Vec::new();
     for page in Page::CATEGORIES {
-        let title = page.title().to_lowercase();
+        let title = search_fold(page.title());
         if title.contains(&text) {
             out.push(Hit { page, key: None });
             continue;
@@ -237,7 +237,7 @@ fn find(query: &str) -> Vec<Hit> {
                 "Hide When Minimised" => "system tray minimize background",
                 _ => "",
             };
-            let words = format!("{title} {key} {} {synonyms}", tr(key)).to_lowercase();
+            let words = search_fold(&format!("{title} {key} {} {synonyms}", tr(key)));
             if text.split_whitespace().all(|word| words.contains(word)) {
                 out.push(Hit {
                     page,
@@ -674,6 +674,24 @@ mod tests {
             assert!(hits.iter().any(found), "{term}");
         }
         assert!(find("  ").is_empty());
+    }
+
+    #[test]
+    fn turkish_search_handles_dotted_and_dotless_i() {
+        crate::lang::tests::only_here("tr-TR");
+        for (term, key) in [
+            ("indirilen şarkılar", "Downloaded Songs"),
+            ("İNDİRİLEN ŞARKILAR", "Downloaded Songs"),
+            ("yazi tipi", "Font"),
+            ("YAZI TİPİ", "Font"),
+            ("ISOLATED", "unused"),
+        ] {
+            if key == "unused" {
+                assert!(find(term).is_empty());
+            } else {
+                assert!(find(term).iter().any(|hit| hit.key == Some(key)), "{term}");
+            }
+        }
     }
 
     #[tokio::test]
