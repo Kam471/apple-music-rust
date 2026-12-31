@@ -147,7 +147,8 @@ impl GlassApp {
         let player = &mut self.big_player;
         let open = setting.is_some() && player.open && player.risen;
         let screen = &mut player.immersive.screen;
-        let wanted = screen.wanted(open, setting.unwrap_or_default());
+        let wanted =
+            !cfg!(target_os = "android") && screen.wanted(open, setting.unwrap_or_default());
         if player.fullscreen != wanted {
             player.fullscreen = wanted;
             if let Some(window) = self.window {

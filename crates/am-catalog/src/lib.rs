@@ -1740,7 +1740,15 @@ impl Catalog {
     /// is also the id accepted by the ratings endpoint.
     pub async fn apple_library_songs(&self) -> Result<Vec<Track>, CatalogError> {
         let resources = self.apple_library_song_resources().await?;
-        Ok(resources.iter().map(|song| song.to_track()).collect())
+        Ok(resources
+            .iter()
+            .enumerate()
+            .map(|(index, song)| {
+                let mut track = song.to_track();
+                track.info.library_added_order = u32::try_from(index).ok();
+                track
+            })
+            .collect())
     }
 
     /// The account's favourite songs: those of Apple's "Favourite Songs"

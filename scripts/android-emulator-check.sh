@@ -75,6 +75,18 @@ adb shell input keyevent HOME
 shot 5 09-home
 adb shell am start -W -n "$package/.MainActivity"
 shot 8 10-back-in-the-app
+# Swiped away from the recent apps and opened again: it has to be a new process,
+# the engine of the old one is shut down.
+before=$(adb shell pidof "$package" || true)
+task=$(adb shell am stack list | sed -n "s/.*taskId=\([0-9]*\): $package.*/\1/p" | head -1)
+adb shell am stack remove "$task"
+sleep 3
+adb shell am start -W -n "$package/.MainActivity"
+shot 15 11-opened-again
+if [ "$before" = "$(adb shell pidof "$package" || true)" ]; then
+    echo "the app is still in the process that was shut down"
+    exit 1
+fi
 
 adb logcat -d >"$out/logcat.txt"
 # What the system did with the app: starts, deaths, configuration changes.
