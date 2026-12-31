@@ -364,14 +364,17 @@ struct Placed {
 }
 
 #[cfg(target_os = "android")]
-static ANDROID_APP: std::sync::OnceLock<winit::platform::android::activity::AndroidApp> =
-    std::sync::OnceLock::new();
+static ANDROID_APP: std::sync::Mutex<Option<winit::platform::android::activity::AndroidApp>> =
+    std::sync::Mutex::new(None);
 
 /// Hands over the activity Android started. Call it from `android_main`, before
-/// [`run`].
+/// [`run`]. May be called again when Android recreates the Activity in the same
+/// process.
 #[cfg(target_os = "android")]
 pub fn set_android_app(app: winit::platform::android::activity::AndroidApp) {
-    let _ = ANDROID_APP.set(app);
+    *ANDROID_APP
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(app);
 }
 
 /// Opens a window and runs `app` until the window closes.
@@ -383,17 +386,22 @@ pub fn run(options: Options, app: impl App + 'static) -> Result<(), String> {
     let start = Instant::now();
     let mut builder = EventLoop::<HostEvent>::with_user_event();
     #[cfg(target_os = "android")]
+    let android_app = ANDROID_APP
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .clone()
+        .ok_or("set_android_app was not called")?;
+    #[cfg(target_os = "android")]
     {
         use winit::platform::android::EventLoopBuilderExtAndroid as _;
-        let android = ANDROID_APP.get().ok_or("set_android_app was not called")?;
-        builder.with_android_app(android.clone());
+        builder.with_android_app(android_app.clone());
     }
     // A TV is used with its remote, anything else with the fingers.
     #[cfg(target_os = "android")]
-    let tv = ANDROID_APP.get().is_some_and(|app| {
+    let tv = {
         use winit::platform::android::activity::ndk::configuration::UiModeType;
-        app.config().ui_mode_type() == UiModeType::Television
-    });
+        android_app.config().ui_mode_type() == UiModeType::Television
+    };
     let el = builder.build().map_err(|e| e.to_string())?;
     #[cfg_attr(not(target_os = "android"), allow(unused_mut))]
     let mut ctx = Context::new();
