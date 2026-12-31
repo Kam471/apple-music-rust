@@ -21,7 +21,7 @@ use am_automix::{Mix, Path};
 use am_core::{SampleKind, SourceQuality};
 
 use crate::levels::{Levels, Meter, BANDS};
-use am_output::{AudioSink, DeviceFormat, DeviceInfo, OpenMode, OpenRequest, Packer};
+use am_output::{AudioSink, DefaultWatch, DeviceFormat, DeviceInfo, OpenMode, OpenRequest, Packer};
 use parking_lot::Mutex;
 
 use crate::blend::Blend;
@@ -1350,12 +1350,12 @@ struct Control {
     idle: Option<Instant>,
     /// The default output of the system, once it is known. There may be none.
     default: Option<Option<String>>,
+    /// Tells when it changes, where the stream has to be moved by hand.
+    watch: Option<DefaultWatch>,
     /// Since when the output is broken, while the system may still name another one.
     broken: Option<Instant>,
 }
 
-/// How often the system is asked for its default output.
-const WATCH: Duration = Duration::from_millis(500);
 /// How long a device that went away waits for the system to name another one.
 const REPLACED: Duration = Duration::from_secs(2);
 /// The sound server takes a while to notice a device that was given back: until then,
@@ -1378,7 +1378,15 @@ impl Control {
 
     /// Whether the song has to be moved when the system changes its default output.
     fn follows_default(&self) -> bool {
-        self.config.device.is_none() && am_output::must_follow_default(self.config.mode)
+        self.config.device.is_none() && self.watch.is_some()
+    }
+
+    /// Listens to the changes that matter to the mode of now.
+    fn watch_default(&mut self) {
+        // The old one ends before.
+        self.watch = None;
+        self.default = None;
+        self.watch = DefaultWatch::start(self.config.mode);
     }
 
     /// Notes the default output of the system, and tells whether it is another one.
@@ -1464,9 +1472,10 @@ fn control_loop(
         released: None,
         idle: None,
         default: None,
+        watch: None,
         broken: None,
     };
-    let defaults = watch_default();
+    ctl.watch_default();
     // Asking a device what it takes may last seconds: only a song has to wait for it.
     let config = ctl.config.clone();
     let finding = std::thread::Builder::new().name("audio-device".into());
@@ -1481,7 +1490,8 @@ fn control_loop(
         match received {
             Err(RecvTimeoutError::Disconnected) => break,
             Err(RecvTimeoutError::Timeout) => {
-                if let Some(default) = defaults.try_iter().last() {
+                let default = ctl.watch.as_ref().and_then(DefaultWatch::latest);
+                if let Some(default) = default {
                     follow_default(&mut ctl, default, &events);
                 }
                 fall_asleep(&mut ctl, &events);
@@ -1529,8 +1539,11 @@ fn control_loop(
                 ctl.sink_format = None;
                 ctl.idle = None;
                 ctl.refusal = None;
-                ctl.config.mode = mode;
+                let other = std::mem::replace(&mut ctl.config.mode, mode) != mode;
                 ctl.config.device = device.clone();
+                if other {
+                    ctl.watch_default();
+                }
                 ctl.device = resolve_device(&ctl.config);
                 if ctl.is_exclusive() {
                     // Nothing is mixed on the way to a device that is ours alone.
@@ -2074,25 +2087,6 @@ fn announce(
     });
 }
 
-/// Asks the system for its default output every now and then, on a thread of its own: the
-/// answer may be late, and the control loop must not wait for it. It ends with the loop.
-fn watch_default() -> Receiver<Option<String>> {
-    let (tell, told) = std::sync::mpsc::channel();
-    let modes = [OpenMode::Shared, OpenMode::Exclusive];
-    if modes.into_iter().any(am_output::must_follow_default) {
-        let watch = std::thread::Builder::new().name("audio-default".into());
-        let watch = watch.spawn(move || {
-            while tell.send(am_output::default_output()).is_ok() {
-                std::thread::sleep(WATCH);
-            }
-        });
-        if let Err(error) = watch {
-            tracing::warn!(%error, "the default output can't be watched");
-        }
-    }
-    told
-}
-
 /// Moves the song to the default output of the system when that is another one.
 fn follow_default(ctl: &mut Control, now: Option<String>, events: &Sender<Event>) {
     if !ctl.note_default(now) {
@@ -2101,20 +2095,26 @@ fn follow_default(ctl: &mut Control, now: Option<String>, events: &Sender<Event>
     // Without any device there is nowhere to go: the next one will be a change too.
     if ctl.follows_default() && ctl.default.as_ref().is_some_and(Option::is_some) {
         ctl.know_device();
-        ctl.sink = None;
-        ctl.sink_format = None;
-        ctl.idle = None;
-        ctl.refusal = None;
-        ctl.device = resolve_device(&ctl.config);
-        let deck = ctl.mixer.lock().a.clone();
-        if let Some(deck) = deck {
-            open_again(ctl, &deck.quality, events);
-            if let Some(path) = ctl.current_path() {
-                let _ = events.send(Event::PathChanged(path));
-            }
-        }
+        let device = resolve_device(&ctl.config);
+        move_to(ctl, device, events);
     }
     let _ = events.send(Event::DefaultOutputChanged);
+}
+
+/// Goes on with the song on another device.
+fn move_to(ctl: &mut Control, device: Option<DeviceInfo>, events: &Sender<Event>) {
+    ctl.sink = None;
+    ctl.sink_format = None;
+    ctl.idle = None;
+    ctl.refusal = None;
+    ctl.device = device;
+    let deck = ctl.mixer.lock().a.clone();
+    if let Some(deck) = deck {
+        open_again(ctl, &deck.quality, events);
+        if let Some(path) = ctl.current_path() {
+            let _ = events.send(Event::PathChanged(path));
+        }
+    }
 }
 
 /// Opens the output that was just chosen for the song there is.
@@ -2137,6 +2137,13 @@ fn report_position(ctl: &mut Control, events: &Sender<Event>) {
         since.elapsed() < REPLACED
     };
     if error.is_some() && !replaced && error != ctl.last_sink_error {
+        // Linux only tells what the user chooses, not what it does by itself.
+        let other = ctl.follows_default().then(|| resolve_device(&ctl.config));
+        let old = ctl.device.as_ref().map(|device| &device.key);
+        let other = other.flatten().filter(|device| Some(&device.key) != old);
+        if other.is_some() {
+            return move_to(ctl, other, events);
+        }
         let _ = events.send(Event::OutputFailed(error.clone().unwrap_or_default()));
         ctl.last_sink_error = error;
     }
@@ -2805,6 +2812,7 @@ mod tests {
             released: None,
             idle: None,
             default: None,
+            watch: None,
             broken: None,
             next: Some(Next {
                 id: "2".into(),
@@ -2939,8 +2947,10 @@ mod tests {
                 let default = devices.iter().find(|d| d.is_default).expect("default");
                 let other = devices.iter().find(|d| !d.is_default).expect("another");
                 ctl.device = Some(other.clone());
+                ctl.watch_default();
                 ctl.default = Some(Some("the one before".into()));
-                follow_default(&mut ctl, am_output::default_output(), &events);
+                let now = ctl.watch.as_ref().and_then(DefaultWatch::latest);
+                follow_default(&mut ctl, now.expect("the default of now"), &events);
                 let device = ctl.device.as_ref().expect("device");
                 assert_eq!(device.key, default.key);
                 let told: Vec<_> = seen.try_iter().collect();
