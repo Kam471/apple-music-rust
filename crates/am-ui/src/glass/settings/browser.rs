@@ -1,7 +1,7 @@
 //! A short index in the page, never another app sidebar. Narrow windows
 //! show just the index or the selected section. The two panes scroll separately.
 use super::{group, GlassApp, Page, PAGE};
-use crate::lang::tr;
+use crate::lang::{search_fold, tr};
 use crate::theme::{colors, spacing};
 use crate::{widgets, App, Message};
 use rust_glass::input::Key;
@@ -103,13 +103,13 @@ impl Hit {
 // translated names as well as the English terms used in help pages.
 fn find(query: &str) -> Vec<Hit> {
     use Page::*;
-    let text = query.trim().to_lowercase();
+    let text = search_fold(query.trim());
     if text.is_empty() {
         return Vec::new();
     }
     let mut out = Vec::new();
     for page in Page::CATEGORIES {
-        let title = page.title().to_lowercase();
+        let title = search_fold(page.title());
         if title.contains(&text) {
             out.push(Hit { page, key: None });
             continue;
@@ -132,6 +132,7 @@ fn find(query: &str) -> Vec<Hit> {
                 "Window Buttons",
                 "Window Corners",
                 "Square Covers",
+                "Sidebar",
                 "Font",
                 "Emoji",
             ],
@@ -173,12 +174,13 @@ fn find(query: &str) -> Vec<Hit> {
                 "Queue in 3D",
                 "Covers in the Middle",
                 "Lyrics in the Middle",
-                "Sidebar",
             ],
             Library => &[
                 "Music Folders",
                 "Look for New Songs",
                 "Added Songs",
+                "Apple Music Library",
+                "Update Automatically",
                 "Remember Library",
                 "Saved Covers",
                 "Downloaded Songs",
@@ -188,6 +190,7 @@ fn find(query: &str) -> Vec<Hit> {
             Shortcuts => &[
                 "Mouse Side Buttons",
                 "Mouse Wheel Speed",
+                "Double-Click to Play Songs",
                 "Keyboard Shortcuts",
                 "Previous",
                 "Next",
@@ -216,6 +219,8 @@ fn find(query: &str) -> Vec<Hit> {
                 "Preset" => "late night drc",
                 "Language" => "english",
                 "Remember Library" => "startup cache playlists songs",
+                "Apple Music Library" => "sync refresh cloud favorites favourites albums",
+                "Update Automatically" => "sync interval refresh minutes favorites favourites albums",
                 "Saved Covers" => "storage cache artwork",
                 "Song Row Button" => "queue play next last track add",
                 "Similar Songs" => "autoplay recommendations",
@@ -232,12 +237,13 @@ fn find(query: &str) -> Vec<Hit> {
                 "Blocked from Stations" => "block hide artist song radio autoplay",
                 "Mouse Side Buttons" => "back forward thumb navigation",
                 "Mouse Wheel Speed" => "scroll scrolling speed sensitivity wheel",
+                "Double-Click to Play Songs" => "mouse single double click song track row select playback",
                 "Open in Full Screen" => "fullscreen window monitor",
                 "Keep Running When Closed" => "system tray close background quit",
                 "Hide When Minimised" => "system tray minimize background",
                 _ => "",
             };
-            let words = format!("{title} {key} {} {synonyms}", tr(key)).to_lowercase();
+            let words = search_fold(&format!("{title} {key} {} {synonyms}", tr(key)));
             if text.split_whitespace().all(|word| words.contains(word)) {
                 out.push(Hit {
                     page,
@@ -658,12 +664,20 @@ mod tests {
             ("tasti laterali", Page::Shortcuts, "Mouse Side Buttons"),
             ("mouse back", Page::Shortcuts, "Mouse Side Buttons"),
             ("scroll speed", Page::Shortcuts, "Mouse Wheel Speed"),
+            (
+                "double click",
+                Page::Shortcuts,
+                "Double-Click to Play Songs",
+            ),
             ("ricorda libreria", Page::Library, "Remember Library"),
             ("playlist cache", Page::Library, "Remember Library"),
+            ("sync", Page::Library, "Update Automatically"),
             ("scorciatoie", Page::Shortcuts, "Keyboard Shortcuts"),
             ("schermo intero", Page::Immersive, "Open in Full Screen"),
             ("fullscreen", Page::Immersive, "Open in Full Screen"),
             ("album artwork", Page::Appearance, "Square Covers"),
+            ("barra laterale", Page::Appearance, "Sidebar"),
+            ("hide pages", Page::Appearance, "Sidebar"),
             ("tray", Page::General, "Keep Running When Closed"),
             ("minimize tray", Page::General, "Hide When Minimised"),
         ] {
@@ -672,6 +686,24 @@ mod tests {
             assert!(hits.iter().any(found), "{term}");
         }
         assert!(find("  ").is_empty());
+    }
+
+    #[test]
+    fn turkish_search_handles_dotted_and_dotless_i() {
+        crate::lang::tests::only_here("tr-TR");
+        for (term, key) in [
+            ("indirilen şarkılar", "Downloaded Songs"),
+            ("İNDİRİLEN ŞARKILAR", "Downloaded Songs"),
+            ("yazi tipi", "Font"),
+            ("YAZI TİPİ", "Font"),
+            ("ISOLATED", "unused"),
+        ] {
+            if key == "unused" {
+                assert!(find(term).is_empty());
+            } else {
+                assert!(find(term).iter().any(|hit| hit.key == Some(key)), "{term}");
+            }
+        }
     }
 
     #[tokio::test]
@@ -688,6 +720,7 @@ mod tests {
             for (page, key) in [
                 (Page::Shortcuts, "Keyboard Shortcuts"),
                 (Page::Library, "Remember Library"),
+                (Page::Appearance, "Sidebar"),
             ] {
                 assert!(find(key)
                     .iter()

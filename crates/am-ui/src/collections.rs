@@ -221,6 +221,9 @@ impl App {
         &'a self,
         p: &'a am_core::Playlist,
     ) -> Option<&'a Artwork> {
+        if let Some(upload) = self.cover_uploads.get(p.id.as_str()) {
+            return Some(&upload.preview);
+        }
         p.artwork.as_ref().or_else(|| {
             self.playlist_links
                 .get(p.id.as_str())
@@ -434,6 +437,7 @@ impl App {
                         curator: None,
                         modified: None,
                         copyright: None,
+                        share_id: None,
                         editable: true,
                     },
                     tracks,
@@ -566,6 +570,9 @@ impl App {
                 } else {
                     self.favourite_ids.remove(&track.id.0);
                 }
+                if apple_rating {
+                    self.library_lists.favourite_changed();
+                }
                 // The favourites last read from Apple still hold a song that is
                 // being removed, and would bring its heart back.
                 let mut removed = Vec::new();
@@ -604,7 +611,7 @@ impl App {
             }
             Message::OpenArtist(name) => {
                 self.replace_detail(None);
-                self.detail_tracks = self.tracks_of_artist(&name);
+                self.detail_tracks = self.tracks_of_artist(&name).into();
                 self.detail_artwork = self
                     .detail_tracks
                     .iter()
@@ -709,7 +716,7 @@ impl App {
                     tasks.push(Task::done(Message::PlaylistFolder(into)));
                 }
                 if let Some((id, picture)) = cover {
-                    tasks.push(self.send_playlist_cover(id, name.clone(), picture, None));
+                    tasks.push(self.send_playlist_cover(id, name.clone(), picture));
                 }
                 match apple {
                     None => self.notify(Icon::Check, fill("Playlist “{0}” created", &[&name])),

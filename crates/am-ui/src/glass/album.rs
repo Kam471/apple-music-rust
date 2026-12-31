@@ -10,6 +10,7 @@ use rust_glass::accessibility::Role;
 use rust_glass::paint::Feather;
 use rust_glass::prelude::*;
 
+use super::collection_menu::playlist_share_button;
 use super::playlists::{length, long_date, month_name, plain_text, track_count};
 use super::{icons, GlassApp};
 use crate::chrome::TITLE_BAR;
@@ -18,6 +19,7 @@ use crate::theme::{colors, spacing, Metrics, SIDEBAR_WIDTH};
 use crate::widgets;
 use crate::{glyphs, App, Message};
 
+pub(super) mod navigation;
 mod square;
 
 /// Metadata and actions share the same placement in both layouts.
@@ -145,9 +147,10 @@ pub(super) fn round(ui: &mut Ui, page: Page, name: &str) -> Response {
     response
 }
 
-fn play_button(ui: &mut Ui, page: Page) -> Response {
+fn play_button(ui: &mut Ui, page: Page, shuffle: bool) -> Response {
+    let name = if shuffle { tr("Shuffle") } else { tr("Play") };
     let response = ui.allocate_response(vec2(PLAY_WIDTH, BUTTON), Sense::Click);
-    header_control(ui, &response, Role::Button, tr("Play"));
+    header_control(ui, &response, Role::Button, name);
     if response.hovered {
         ui.ctx.cursor = rust_glass::context::Cursor::Pointer;
     }
@@ -162,13 +165,18 @@ fn play_button(ui: &mut Ui, page: Page) -> Response {
         Corner::Capsule,
         page.ink.alpha(1.0 - 0.12 * hover),
     );
-    let label = ui.layout_text(tr("Play"), &TextStyle::new(17.0).weight(Weight::Semibold));
-    let left = response.rect.center().x - (label.size.x + 26.0) * 0.5;
+    let label = ui.layout_text(name, &TextStyle::new(17.0).weight(Weight::Semibold));
+    let gap = if shuffle { 32.0 } else { 26.0 };
+    let left = response.rect.center().x - (label.size.x + gap) * 0.5;
     let middle = response.rect.center().y;
-    ui.painter()
-        .icon(vec2(left + 9.0, middle), 20.0, Icon::Play, page.paper);
+    if shuffle {
+        icons::SHUFFLE.draw(ui, vec2(left + 13.0, middle), page.paper);
+    } else {
+        ui.painter()
+            .icon(vec2(left + 9.0, middle), 20.0, Icon::Play, page.paper);
+    }
     ui.painter().text(
-        vec2(left + 26.0, middle - label.size.y * 0.5),
+        vec2(left + gap, middle - label.size.y * 0.5),
         &label,
         page.paper,
     );
@@ -266,6 +274,7 @@ impl GlassApp {
         );
 
         self.page_back(ui, app, page, origin);
+        playlist_share_button(ui, app, page, origin);
 
         // Title, artist and facts start where the cover is gone.
         let mut y = origin.y - ABOVE + side * MELTED;
@@ -320,9 +329,9 @@ impl GlassApp {
         let listed = matches!(app.screen, crate::Screen::DownloadedGroup(_));
         if app.can_go_back() || listed {
             let row = rect(origin.x, origin.y, BUTTON, BUTTON);
-            let back = ui.row_in_rect("album-back", row, |ui| round(ui, page, tr("Back")));
-            ui.painter()
-                .icon(back.rect.center(), 22.0, Icon::ChevronLeft, page.ink);
+            let back = ui.row_in_rect("album-back", row, |ui| {
+                navigation::button(ui, page, Icon::ChevronLeft, tr("Back"), None)
+            });
             if back.clicked() {
                 self.send(if app.can_go_back() {
                     Message::Back
@@ -562,20 +571,34 @@ impl GlassApp {
                 }
             };
             ui.add_enabled(ready, |ui| {
-                let shuffle = round(ui, page, tr("Shuffle"));
-                icons::SHUFFLE.draw(ui, shuffle.rect.center(), page.ink);
-                if shuffle.clicked() {
-                    self.send(Message::PlayShuffled(songs()));
-                }
-                if play_button(ui, page).clicked() {
-                    // "Play" plays in order; the other button shuffles.
-                    if app.shuffle {
-                        self.send(Message::ToggleShuffle);
+                // Keep both choices. Only the primary action and the sidebar
+                // shortcut follow the stored preference.
+                let preferred = matches!(&app.screen, crate::Screen::Playlist(id) if app.shuffle_by_default(id));
+                let alternate = if preferred {
+                    let button = round(ui, page, tr("Play"));
+                    ui.painter().icon(button.rect.center(), 21.0, Icon::Play, page.ink);
+                    button
+                } else {
+                    let button = round(ui, page, tr("Shuffle"));
+                    icons::SHUFFLE.draw(ui, button.rect.center(), page.ink);
+                    button
+                };
+                let primary = play_button(ui, page, preferred);
+                if primary.clicked() || alternate.clicked() {
+                    let shuffle = if primary.clicked() { preferred } else { !preferred };
+                    match &app.screen {
+                        // A page can already show rows while the rest are in flight.
+                        crate::Screen::Playlist(id) if app.detail_loading => {
+                            self.send(Message::PlayPlaylist { id: id.clone(), shuffle });
+                        }
+                        _ if shuffle => self.send(Message::PlayShuffled(songs())),
+                        _ => {
+                            if app.shuffle {
+                                self.send(Message::ToggleShuffle);
+                            }
+                            self.send(Message::PlayTracks { tracks: songs(), start: 0 });
+                        }
                     }
-                    self.send(Message::PlayTracks {
-                        tracks: songs(),
-                        start: 0,
-                    });
                 }
             });
             if let Some(kind) = head.addable {
@@ -807,7 +830,7 @@ impl GlassApp {
 
         ui.opacity = opacity;
 
-        if row.clicked() && !unavailable {
+        if !unavailable && super::song_click::play(ui, app, &row, track, false) {
             self.send(Message::PlayTracks {
                 tracks: tracks.to_vec(),
                 start: index,

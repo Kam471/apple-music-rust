@@ -55,10 +55,7 @@ impl App {
             }
         };
         tracing::info!(count = playlists.len(), "account playlists loaded");
-        let artworks = playlists
-            .iter()
-            .filter_map(|playlist| playlist.artwork.clone())
-            .collect();
+        // The sidebar and playlist grid request artwork when a row becomes visible.
         let changed = crate::playlist_refresh::playlists_changed(&mut self.playlists, &playlists);
         self.playlists = playlists;
         self.refresh_playlist_links();
@@ -68,7 +65,6 @@ impl App {
             return Task::none();
         }
         Task::batch([
-            self.prefetch_artworks(artworks),
             self.load_song_pins(),
             self.load_playlist_pins(account),
             self.load_playlist_tree(account),
@@ -148,8 +144,46 @@ mod tests {
             curator: None,
             modified: None,
             copyright: None,
+            share_id: None,
             editable: true,
         }
+    }
+
+    #[tokio::test]
+    async fn receiving_playlists_does_not_request_every_cover() {
+        let services = crate::glass::preview_tests::services().await;
+        *services.apple.write() = Some(Arc::new(
+            am_applemusic::AppleClient::new(Default::default()).unwrap(),
+        ));
+        let (mut app, _) = App::new(services.clone());
+        let lists: Vec<_> = (0..256)
+            .map(|index| {
+                let mut list = playlist(&format!("p.{index}"));
+                list.artwork = Some(am_core::Artwork {
+                    url_template: format!("preview://list-{index}/{{w}}/{{h}}"),
+                    width: None,
+                    height: None,
+                });
+                list
+            })
+            .collect();
+        drop(app.playlists_loaded(Ok(lists)));
+        assert!(app.artwork_pending.is_empty());
+
+        let mut fresh = crate::account_sync_tests::snapshot();
+        fresh.playlists = app.playlists.clone();
+        fresh.playlists[0].name = "Renamed".into();
+        drop(app.apply_account_sync(fresh));
+        assert_eq!(app.playlists[0].name, "Renamed");
+        assert!(app.artwork_pending.is_empty());
+
+        // The first visible row can still request its own artwork, once.
+        let visible = app.playlists[2].artwork.clone().unwrap();
+        for _ in 0..2 {
+            drop(app.update(Message::PrefetchArtworks(vec![visible.clone()])));
+        }
+        assert_eq!(app.artwork_pending.len(), 1);
+        services.engine.shutdown();
     }
 
     #[tokio::test]

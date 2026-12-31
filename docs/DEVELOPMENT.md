@@ -72,7 +72,7 @@ from inside the app. `vendor/` holds local copies of the libraries that leave tv
 
 ## Updates
 
-At start, and every six hours, `crates/am-ui/src/update.rs` asks GitHub for the latest release of
+At start, and every five minutes, `crates/am-ui/src/update.rs` asks GitHub for the latest release of
 the repository named in `Cargo.toml`. A newer version is offered with *Install Now* or *Remind Me
 Later* (a day; a later version asks again at once). The button in the settings asks on demand.
 
@@ -159,6 +159,7 @@ logged. Unknown keys are rejected, so a typo doesn't go unnoticed. The schema is
 | Key | Default | Meaning |
 |---|---|---|
 | `disable_snapshots` | `false` | skip the local library snapshot |
+| `sync_minutes` | `15` | minutes between two reads of the account library while its pages are closed; 0 reads it at the start and after a change only |
 | `folders` | `[]` | folders to scan |
 | `watch` | `false` | watches them for changes |
 | `extensions` | the common audio ones | files to import |

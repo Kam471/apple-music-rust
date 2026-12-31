@@ -603,6 +603,7 @@ fn open_playlist_for_test(
         curator: None,
         modified: None,
         copyright: None,
+        share_id: None,
         editable: false,
     };
     let _ = app.dispatch(Message::PlaylistLoaded {

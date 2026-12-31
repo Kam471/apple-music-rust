@@ -161,6 +161,7 @@ impl Db {
             .filename(path)
             .create_if_missing(true)
             .journal_mode(sqlx::sqlite::SqliteJournalMode::Wal)
+            .busy_timeout(std::time::Duration::from_secs(5))
             .foreign_keys(true);
         let pool = SqlitePoolOptions::new()
             .max_connections(4)
@@ -175,6 +176,11 @@ impl Db {
     pub async fn open_memory() -> Result<Self, DbError> {
         let pool = SqlitePoolOptions::new()
             .max_connections(1)
+            // The only connection owns the database. Retiring it or dropping it
+            // during a cancelled pre-acquire ping would erase the schema and data.
+            .idle_timeout(None)
+            .max_lifetime(None)
+            .test_before_acquire(false)
             .connect("sqlite::memory:")
             .await?;
         let db = Self { pool };
@@ -184,6 +190,19 @@ impl Db {
 
     pub async fn migrate(&self) -> Result<(), DbError> {
         sqlx::migrate!("../../migrations").run(&self.pool).await?;
+        self.index().await
+    }
+
+    /// Indexes that change no data. They are made here and not by a migration,
+    /// which an older app doesn't know: it would no longer open the database.
+    async fn index(&self) -> Result<(), DbError> {
+        // The plays of one song, and the history grouped by song, without
+        // reading it all. The id comes first: an index that starts with the
+        // kind is preferred to `idx_plays_at` for one month of history, and
+        // reads every play to find it.
+        sqlx::query("CREATE INDEX IF NOT EXISTS idx_plays_entity ON plays(entity_id, entity_kind)")
+            .execute(&self.pool)
+            .await?;
         Ok(())
     }
 
@@ -595,19 +614,41 @@ impl Db {
 
     /// Most recently played entity ids (already de-duplicated, newest first).
     pub async fn recent_ids(&self, entity_kind: &str, limit: u32) -> Result<Vec<String>, DbError> {
-        let rows = sqlx::query(
-            "SELECT entity_id, MAX(played_at) AS last
-             FROM plays WHERE entity_kind = ?1
-             GROUP BY entity_id ORDER BY last DESC LIMIT ?2",
+        if limit == 0 {
+            return Ok(Vec::new());
+        }
+        let limit = i64::from(limit);
+        // History asks for 100 songs on startup. Try the newest plays first.
+        // Sorting ties the same way inside and outside the window means an
+        // older row cannot displace a full result, even at the same second.
+        if limit <= 512 {
+            let window = limit * 2;
+            let recent: Vec<(String, i64)> = sqlx::query_as(
+                "SELECT entity_id, COUNT(*)
+                 FROM (SELECT entity_id, played_at FROM plays INDEXED BY idx_plays_at
+                       WHERE entity_kind = ?1 ORDER BY played_at DESC, entity_id LIMIT ?3)
+                 GROUP BY entity_id ORDER BY MAX(played_at) DESC, entity_id LIMIT ?2",
+            )
+            .bind(entity_kind)
+            .bind(limit)
+            .bind(window)
+            .fetch_all(&self.pool)
+            .await?;
+            if recent.len() as i64 == limit || recent.iter().map(|(_, n)| n).sum::<i64>() < window {
+                return Ok(recent.into_iter().map(|(id, _)| id).collect());
+            }
+        }
+
+        // Many repeat plays can fill the window before enough songs are found.
+        let ids = sqlx::query_scalar(
+            "SELECT entity_id FROM plays WHERE entity_kind = ?1
+             GROUP BY entity_id ORDER BY MAX(played_at) DESC, entity_id LIMIT ?2",
         )
         .bind(entity_kind)
-        .bind(i64::from(limit))
+        .bind(limit)
         .fetch_all(&self.pool)
         .await?;
-        Ok(rows
-            .iter()
-            .map(|r| r.get::<String, _>("entity_id"))
-            .collect())
+        Ok(ids)
     }
 
     pub async fn clear_history(&self) -> Result<(), DbError> {
@@ -1205,6 +1246,31 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn cancelling_an_acquire_keeps_the_in_memory_library() {
+        let db = Db::open_memory().await.unwrap();
+        db.upsert_local_track(&sample_track("/music/a.flac"))
+            .await
+            .unwrap();
+
+        // Poll once, like a request cancelled while SQLx checks out the only connection.
+        for _ in 0..8 {
+            tokio::time::timeout(std::time::Duration::from_secs(5), async {
+                while db.pool.num_idle() == 0 {
+                    tokio::task::yield_now().await;
+                }
+            })
+            .await
+            .expect("connection was not returned");
+            tokio::select! {
+                biased;
+                acquired = db.pool.acquire() => drop(acquired.unwrap()),
+                () = std::future::ready(()) => {}
+            }
+            assert_eq!(db.local_track_count().await.unwrap(), 1);
+        }
+    }
+
+    #[tokio::test]
     async fn upsert_is_idempotent() {
         let db = Db::open_memory().await.expect("db");
         let t = sample_track("/music/a.flac");
@@ -1235,6 +1301,80 @@ mod tests {
             .expect("play");
         let recent = db.recent_ids("apple", 10).await.expect("recent");
         assert_eq!(recent.len(), 2);
+    }
+
+    #[tokio::test]
+    async fn each_file_connection_waits_for_a_busy_writer() {
+        let directory = tempfile::tempdir().unwrap();
+        let db = Db::open(&directory.path().join("library.db"))
+            .await
+            .unwrap();
+        let mut held = Vec::new();
+        for _ in 0..db.pool.options().get_max_connections() {
+            let mut connection = db.pool.acquire().await.unwrap();
+            let timeout: i64 = sqlx::query_scalar("PRAGMA busy_timeout")
+                .fetch_one(&mut *connection)
+                .await
+                .unwrap();
+            assert_eq!(timeout, 5_000);
+            held.push(connection);
+        }
+        drop(held);
+        db.close().await;
+    }
+
+    #[tokio::test]
+    async fn history_uses_the_same_ids_across_kinds_without_mixing_summaries() {
+        let db = Db::open_memory().await.unwrap();
+        sqlx::query(
+            "INSERT INTO plays (entity_kind, entity_id, played_at) VALUES
+             ('track', 'a', '2026-01-02'), ('album', 'a', '2026-01-05'),
+             ('track', 'b', '2026-01-04'), ('track', 'a', '2026-01-03')",
+        )
+        .execute(&db.pool)
+        .await
+        .unwrap();
+        assert_eq!(
+            db.play_stats("a").await.unwrap(),
+            (3, Some("2026-01-05".into()))
+        );
+        assert_eq!(db.recent_ids("track", 2).await.unwrap(), ["b", "a"]);
+        assert_eq!(
+            db.most_played("track", 2).await.unwrap(),
+            [("a".into(), 2), ("b".into(), 1)]
+        );
+    }
+
+    #[tokio::test]
+    async fn recent_history_finds_older_songs_after_repeats_and_orders_ties() {
+        let db = Db::open_memory().await.unwrap();
+        sqlx::query(
+            "INSERT INTO plays (entity_kind, entity_id, played_at) VALUES
+             ('track', 'd', '2026-01-01'), ('track', 'b', '2026-01-02'),
+             ('track', 'c', '2026-01-02'), ('track', 'a', '2026-01-02'),
+             ('track', 'd', '2026-01-02'), ('album', 'e', '2026-01-03')",
+        )
+        .execute(&db.pool)
+        .await
+        .unwrap();
+        assert!(db.recent_ids("track", 0).await.unwrap().is_empty());
+        assert_eq!(db.recent_ids("track", 1).await.unwrap(), ["a"]);
+        assert_eq!(db.recent_ids("track", 2).await.unwrap(), ["a", "b"]);
+        // Six repeats fill the short read for a three-song request.
+        sqlx::query(
+            "INSERT INTO plays (entity_kind, entity_id, played_at)
+             SELECT 'track', 'd', '2026-01-04' FROM plays",
+        )
+        .execute(&db.pool)
+        .await
+        .unwrap();
+        assert_eq!(db.recent_ids("track", 3).await.unwrap(), ["d", "a", "b"]);
+        assert_eq!(
+            db.recent_ids("track", u32::MAX).await.unwrap(),
+            ["d", "a", "b", "c"]
+        );
+        db.clear_history().await.unwrap();
+        assert!(db.recent_ids("track", 100).await.unwrap().is_empty());
     }
 
     #[tokio::test]
