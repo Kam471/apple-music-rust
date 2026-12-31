@@ -1,6 +1,7 @@
 //! Which passage suits two songs, and where in them. Times are in seconds from
 //! the beginning of each song.
 
+use std::borrow::Cow;
 use std::rc::Rc;
 
 use am_analysis::shape::TRUST;
@@ -23,6 +24,8 @@ const SLOWLY: f64 = 0.008;
 const TIMES: i64 = 8;
 /// A beat relative to its usual strength in the song.
 const MARKED: f32 = 0.35;
+/// A short, dry handoff when there is no room to blend.
+const JOIN: f64 = 0.03;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Style {
@@ -152,6 +155,28 @@ impl Mix {
 /// When words are sung in a song: the beginning and the end of each line.
 pub type Words = [(f64, f64)];
 
+/// The time occupied by at least one voice. A backing line can begin
+/// later and finish sooner than the lead. Most lyrics are already in order.
+fn phrases(words: &Words) -> Option<Cow<'_, Words>> {
+    let valid = |&(start, end): &(f64, f64)| start.is_finite() && end.is_finite() && start < end;
+    if words.iter().all(valid) && words.windows(2).all(|pair| pair[0].1 <= pair[1].0) {
+        return Some(Cow::Borrowed(words));
+    }
+    let mut lines: Vec<_> = words.iter().copied().filter(valid).collect();
+    if lines.is_empty() {
+        return None;
+    }
+    lines.sort_unstable_by(|a, b| a.0.total_cmp(&b.0));
+    lines.dedup_by(|later, earlier| {
+        if later.0 >= earlier.1 {
+            return false;
+        }
+        earlier.1 = earlier.1.max(later.1);
+        true
+    });
+    Some(Cow::Owned(lines))
+}
+
 pub struct Request<'a> {
     pub current: &'a Shape,
     pub next: &'a Shape,
@@ -172,13 +197,20 @@ pub fn plan(request: &Request) -> Option<(Mix, Score)> {
     let made = if request.untouched {
         joined(request)
     } else {
-        on_the_beat(request).or_else(|| fade(request))?
+        let old = request.current_words.and_then(phrases);
+        let new = request.next_words.and_then(phrases);
+        let timed = Request {
+            current_words: old.as_deref(),
+            next_words: new.as_deref(),
+            ..*request
+        };
+        on_the_beat(&timed).or_else(|| fade(&timed))?
     };
     (made.0.leaves >= request.earliest).then_some(made)
 }
 
 fn joined(request: &Request) -> (Mix, Score) {
-    let length = 0.03;
+    let length = JOIN;
     let leaves = request.current.end - length;
     let mix = Mix::simple(Style::Joined, leaves, length, request.next.start);
     (mix, moves::joined(length))
@@ -216,12 +248,18 @@ const SILENT: Bar = Bar {
 
 impl View {
     fn new(grid: &Grid, shape: &Shape, words: Option<&Words>) -> Self {
+        let mut first = 0;
         let voice = |index: usize| {
             let (from, to) = (grid.at(index as f64), grid.at(index as f64 + 1.0));
             match words {
                 Some(words) => {
-                    let lines = words.iter();
-                    let sung = lines.map(|line| (line.1.min(to) - line.0.max(from)).max(0.0));
+                    // Both bars and phrases are in time order. Carry a long
+                    // line across bars, and visit a finished line only once.
+                    while first < words.len() && words[first].1 <= from {
+                        first += 1;
+                    }
+                    let lines = words[first..].iter().take_while(|line| line.0 < to);
+                    let sung = lines.map(|line| line.1.min(to) - line.0.max(from));
                     (sung.sum::<f64>() / (to - from) * 1.2).min(1.0) as f32
                 }
                 // Nobody knows: maybe.
@@ -929,7 +967,7 @@ fn fade(request: &Request) -> Option<(Mix, Score)> {
     // With timestamps on both songs, shorten the fade to the vocal-free
     // window. Where the lines meet, use a brief handoff without effects.
     let gap = last.zip(first).map(|_| free);
-    let vocals = gap.unwrap_or(f64::INFINITY).max(0.75);
+    let vocals = gap.unwrap_or(f64::INFINITY).max(JOIN);
     let available = new.end - new.start;
     // Keep most of each song out of the overlap, even for short interludes.
     let limit = (0.45 * (end - old.start).min(available)).min(vocals);
@@ -1236,6 +1274,57 @@ mod tests {
         request.length = Length::Short;
         let (short, _) = plan(&request).expect("a mix");
         assert!(short.length < mix.length, "{short:?}");
+    }
+
+    #[test]
+    fn overlapping_voices_only_occupy_each_moment_once() {
+        let song = song(120.0, 4, |_| FULL);
+        let grid = song.head.as_ref().unwrap();
+        let lines = [(2.1, 2.7), (1.8, 2.6), (1.9, 2.0), (1.8, 2.6)];
+        let phrases = phrases(&lines).unwrap();
+        assert_eq!(&*phrases, &[(1.8, 2.7)]);
+        let view = View::new(grid, &song, Some(&phrases));
+        // Half a second before the bar at 2.3, and four tenths after.
+        assert!((view.voice(0) - 0.30).abs() < 1e-5);
+        assert!((view.voice(1) - 0.24).abs() < 1e-5);
+        assert_eq!(view.voice(2), 0.0);
+    }
+
+    #[test]
+    fn ordered_lyrics_are_borrowed_and_bad_times_are_ignored() {
+        let lines = [(0.0, 1.0), (1.0, 2.0)];
+        assert!(matches!(phrases(&lines), Some(Cow::Borrowed(_))));
+        let bad = [
+            (1.0, f64::NAN),
+            (2.0, 1.0),
+            (4.0, 4.0),
+            (1.0, f64::INFINITY),
+        ];
+        assert!(phrases(&bad).is_none());
+        assert_eq!(&*phrases(&[bad[0], lines[0], bad[2]]).unwrap(), &lines[..1]);
+    }
+
+    #[test]
+    fn a_fade_respects_the_end_of_the_lead_and_the_first_incoming_voice() {
+        let mut current = song(120.0, 10, |_| FULL);
+        current.tail = None;
+        let next = song(120.0, 10, |_| FULL);
+        let end = current.end;
+        let old = [(end - 10.0, end - 0.25), (end - 4.0, end - 2.0)];
+        let new = [(next.start + 6.0, 8.0), (next.start + 1.25, 3.2)];
+        let mut request = request(&current, &next);
+        request.current_words = Some(&old);
+        request.next_words = Some(&new);
+        let (mix, score) = plan(&request).unwrap();
+        assert!((mix.length - 1.5).abs() < 1e-9);
+        assert_eq!(score.lasts(&mix), mix.length);
+
+        let to_end = [(end - 2.0, end)];
+        request.current_words = Some(&to_end);
+        request.next_words = Some(&[(0.0, 2.0)]);
+        let (mix, score) = plan(&request).unwrap();
+        assert!((mix.length - JOIN).abs() < 1e-9);
+        assert_eq!(score.lasts(&mix), mix.length);
     }
 
     #[test]
