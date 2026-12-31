@@ -16,6 +16,7 @@ fn list(n: usize) -> Playlist {
         curator: None,
         modified: Some("2026-06-14".into()),
         copyright: None,
+        share_id: None,
         editable: true,
     }
 }
