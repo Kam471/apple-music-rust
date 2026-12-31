@@ -881,7 +881,15 @@ impl GlassApp {
             ui.space(((area.height() - 640.0) * 0.4).clamp(4.0, 90.0));
             paragraph(ui, texts.theme_title, 32.0, Weight::Bold, look::text());
             ui.space(12.0);
-            paragraph(ui, texts.theme_text, 16.0, Weight::Regular, look::text());
+            let theme_text = if cfg!(windows) {
+                texts.theme_text
+            } else {
+                texts
+                    .theme_text
+                    .find(". ")
+                    .map_or(texts.theme_text, |i| &texts.theme_text[..=i])
+            };
+            paragraph(ui, theme_text, 16.0, Weight::Regular, look::text());
             ui.space(30.0);
             chosen = look::choices(ui, texts, app.appearance());
             ui.space(36.0);
