@@ -11,7 +11,7 @@
 //! Two decks exist so a queued track can be pre-rolled and swapped in without a gap;
 //! during an automix crossfade both are summed.
 
-use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, AtomicU8, Ordering};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender};
 use std::sync::Arc;
 use std::thread::JoinHandle;
@@ -114,7 +114,7 @@ pub struct EngineConfig {
     pub device: Option<String>,
     pub buffer_frames: u32,
     pub volume: f32,
-    /// Emit [`Event::Stats`] on every tick.
+    /// Include [`Event::Stats`] with position reports.
     pub debug: bool,
     /// Open shared mode when the exclusive attempt fails.
     pub allow_fallback: bool,
@@ -194,11 +194,41 @@ struct Mixing {
     handed: bool,
 }
 
+/// The window polls faster than the control loop. Let it ask for the
+/// next periodic report without sending a command that resets the tick.
+/// Other consumers keep the continuous stream until they opt in.
+#[derive(Default)]
+struct ProgressReports(AtomicU8);
+
+impl ProgressReports {
+    const CONTINUOUS: u8 = 0;
+    const REQUESTED: u8 = 1;
+    const SENT: u8 = 2;
+
+    fn request(&self) {
+        self.0.store(Self::REQUESTED, Ordering::Relaxed);
+    }
+
+    fn take(&self) -> bool {
+        // Only a single flag is shared. The event channel carries the data.
+        match self.0.compare_exchange(
+            Self::REQUESTED,
+            Self::SENT,
+            Ordering::Relaxed,
+            Ordering::Relaxed,
+        ) {
+            Ok(_) => true,
+            Err(mode) => mode == Self::CONTINUOUS,
+        }
+    }
+}
+
 /// Producer side of the engine.
 pub struct Engine {
     tx: Sender<Command>,
     volume: Arc<AtomicU32>,
     levels: Arc<Levels>,
+    reports: Arc<ProgressReports>,
     thread: Mutex<Option<JoinHandle<()>>>,
 }
 
@@ -209,19 +239,28 @@ impl Engine {
         let (cmd_tx, cmd_rx) = std::sync::mpsc::channel();
         let volume = Arc::new(AtomicU32::new(cfg.volume.clamp(0.0, 4.0).to_bits()));
         let levels = Arc::new(Levels::default());
+        let reports = Arc::new(ProgressReports::default());
         let engine = Arc::new(Self {
             tx: cmd_tx,
             volume: volume.clone(),
             levels: levels.clone(),
+            reports: reports.clone(),
             thread: Mutex::new(None),
         });
         let this = engine.clone();
         let handle = std::thread::Builder::new()
             .name("audio-engine".into())
-            .spawn(move || control_loop(cfg, cmd_rx, ev_tx, volume, levels))
+            .spawn(move || control_loop(cfg, cmd_rx, ev_tx, volume, levels, reports))
             .map_err(|e| EngineError::Source(format!("{e}")))?;
         *this.thread.lock() = Some(handle);
         Ok((engine, ev_rx))
+    }
+
+    /// Switches to polled progress and requests a report on the next tick.
+    /// Call after draining events. Multiple requests count as one. Transport,
+    /// handoffs, end of track and errors never wait for a request.
+    pub fn request_progress(&self) {
+        self.reports.request();
     }
 
     /// How loud five bands of what is playing are, each from 0 to 1. They keep
@@ -1324,6 +1363,7 @@ pub(crate) fn map_channels(
 // -- control loop ---------------------------------------------------------
 
 struct Control {
+    reports: Arc<ProgressReports>,
     sink: Option<Box<dyn AudioSink>>,
     sink_format: Option<DeviceFormat>,
     volume: Arc<AtomicU32>,
@@ -1416,6 +1456,7 @@ fn control_loop(
     events: Sender<Event>,
     volume: Arc<AtomicU32>,
     levels: Arc<Levels>,
+    reports: Arc<ProgressReports>,
 ) {
     // The sink applies the gain on the frames it hands over, so the mixer stays at
     // unity and no buffered audio keeps the old level.
@@ -1424,6 +1465,7 @@ fn control_loop(
     mixer.after = volume.clone();
     let mixer = Arc::new(Mutex::new(mixer));
     let mut ctl = Control {
+        reports,
         sink: None,
         sink_format: None,
         volume,
@@ -2072,12 +2114,16 @@ fn report_position(ctl: &mut Control, events: &Sender<Event>) {
     }
     let m = ctl.mixer.lock();
     let Some(deck) = m.heard() else { return };
-    if let Some(mixing) = ctl.mixing.as_ref() {
+    let report = ctl.reports.take();
+    if let Some(mixing) = ctl.mixing.as_ref().filter(|_| report) {
         let heard = Duration::from_secs_f64(mixing.heard());
         let _ = events.send(Event::Mixing(Some(heard)));
     }
     // The song that is ending is still the current one.
     if let Some(mixing) = ctl.mixing.as_ref().filter(|mixing| !mixing.handed) {
+        if !report {
+            return;
+        }
         let rate = u64::from(mixing.old.quality.sample_rate).max(1);
         let place = (mixing.mix.leaving.at(mixing.heard()) * 1000.0) as u64;
         let duration_ms = mixing.old.total_frames().map(|f| f * 1000 / rate);
@@ -2096,6 +2142,9 @@ fn report_position(ctl: &mut Control, events: &Sender<Event>) {
             Some(reason) => Event::TrackFailed(reason),
             None => Event::TrackEnded,
         });
+    }
+    if !report {
+        return;
     }
     let rate = u64::from(deck.quality.sample_rate);
     let position_ms = deck.position_frames() * 1000 / rate.max(1);
@@ -2708,6 +2757,7 @@ mod tests {
         mixer.a = Some(a);
         mixer.b = Some(b);
         Control {
+            reports: Arc::default(),
             sink: None,
             sink_format: None,
             volume: Arc::new(AtomicU32::new(1.0f32.to_bits())),
@@ -3019,6 +3069,45 @@ mod tests {
             panic!("{last:?}");
         };
         position_ms
+    }
+
+    #[test]
+    fn a_stalled_window_gets_one_report_but_still_hears_the_end() {
+        let (events, seen) = std::sync::mpsc::channel();
+        let deck = Deck::start(Box::new(PatternSource::new(vec![0; 4])), 8192);
+        wait_for_fill(&deck, 4);
+        deck.join();
+        let mut ctl = control(deck.clone(), deck.clone(), Duration::ZERO);
+        ctl.mixer.lock().b = None;
+        ctl.next = None;
+
+        // Direct engine consumers have not opted into polling.
+        for _ in 0..3 {
+            report_position(&mut ctl, &events);
+        }
+        assert_eq!(seen.try_iter().count(), 3);
+
+        ctl.config.debug = true;
+        for _ in 0..20 {
+            ctl.reports.request();
+        }
+        for _ in 0..1000 {
+            report_position(&mut ctl, &events);
+        }
+        assert_eq!(deck.take_untouched(&mut [0; 4]), 1);
+        for _ in 0..1000 {
+            report_position(&mut ctl, &events);
+        }
+        assert!(matches!(seen.try_recv(), Ok(Event::Position { .. })));
+        assert!(matches!(seen.try_recv(), Ok(Event::Stats { .. })));
+        assert_eq!(seen.try_recv(), Ok(Event::TrackEnded));
+        assert!(seen.try_recv().is_err());
+
+        ctl.reports.request();
+        report_position(&mut ctl, &events);
+        assert!(matches!(seen.try_recv(), Ok(Event::Position { .. })));
+        assert!(matches!(seen.try_recv(), Ok(Event::Stats { .. })));
+        assert!(seen.try_recv().is_err());
     }
 
     #[test]
