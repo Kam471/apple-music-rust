@@ -295,9 +295,9 @@ fn dispatch_message(
             | Message::RemoveDownload(_)
             | Message::RemoveDownloadFinished { .. }
     );
-    let before = {
-        let app = app.lock();
-        (
+    let (task, changed, write) = {
+        let mut app = app.lock();
+        let before = (
             app.transport,
             app.position_ms / POSITION_REDRAW_MS,
             app.status.clone(),
@@ -305,18 +305,20 @@ fn dispatch_message(
             app.notification_count(),
             app.dark,
             app.now.as_ref().map(|track| track.id.clone()),
-        )
-    };
-    let task = app.lock().update(message);
-    let changed = {
-        let mut app = app.lock();
+        );
+        let write = if is_tick {
+            app.session_write_if_changed()
+        } else {
+            None
+        };
+        let task = app.update(message);
         app.hush_missing_account();
         if app.error.as_ref() != before.3.as_ref() {
             if let Some(text) = app.error.clone() {
                 app.notify(Icon::Warning, text);
             }
         }
-        before
+        let changed = before
             != (
                 app.transport,
                 app.position_ms / POSITION_REDRAW_MS,
@@ -326,8 +328,12 @@ fn dispatch_message(
                 app.dark,
                 app.now.as_ref().map(|track| track.id.clone()),
             )
-            || (is_account_sync && app.account_sync_changed)
+            || (is_account_sync && app.account_sync_changed);
+        (task, changed, write)
     };
+    if let Some(write) = write {
+        tokio::task::spawn_blocking(write);
+    }
     // An unchanged account poll must not redraw every cover on screen.
     if is_download || should_wake_renderer(is_tick, is_account_sync, changed) {
         if let Some(waker) = waker.lock().clone() {
