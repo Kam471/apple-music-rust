@@ -151,8 +151,10 @@ impl GlassApp {
             if show.effects {
                 self.effects_button(ui, app, "bar");
             }
-            if show.queue && glyph_button(ui, Icon::Layers, 17.0, tr("Queue")) {
+            if show.queue && queue_toggle(ui, &mut self.queue_sidebar, app.screen == Screen::Queue)
+            {
                 self.toggle_queue(app);
+                ui.ctx.request_repaint();
             }
             if show.lyrics {
                 self.lyrics_button(ui, app);
@@ -245,8 +247,10 @@ impl GlassApp {
             if show.effects {
                 self.effects_button(ui, app, "bar");
             }
-            if show.queue && glyph_button(ui, Icon::Layers, 17.0, tr("Queue")) {
+            if show.queue && queue_toggle(ui, &mut self.queue_sidebar, app.screen == Screen::Queue)
+            {
                 self.toggle_queue(app);
+                ui.ctx.request_repaint();
             }
             if show.lyrics {
                 self.lyrics_button(ui, app);
@@ -719,11 +723,47 @@ fn icon_button(ui: &mut Ui, icon: &icons::Icon, name: &str, enabled: bool) -> bo
     clicked
 }
 
-/// The same button with one of the icons of the toolkit.
-fn glyph_button(ui: &mut Ui, icon: Icon, size: f32, name: &str) -> bool {
-    let (area, color, clicked) = bare_button(ui, name, true);
-    ui.painter().icon(area.center(), size, icon, color);
-    clicked
+fn queue_toggle(ui: &mut Ui, sidebar: &mut super::queue::Sidebar, page: bool) -> bool {
+    use rust_glass::widgets::press::PressEffect;
+    let name = tr("Queue");
+    let area = ui.allocate(vec2(CONTROL, CONTROL));
+    let id = ui.make_id(("player-button", name));
+    let response = ui.interact(id, area, Sense::Click);
+    ui.focusable(id);
+    if ui.ctx.shows_focus(id) {
+        ui.ctx.input.take_key(rust_glass::input::Key::Space);
+    }
+    let open = sidebar.visible() || page;
+    if let Some(node) = ui.access(id, rust_glass::accessibility::Role::Button, area) {
+        node.label(name).expanded(open);
+    }
+    if response.hovered {
+        ui.ctx.cursor = rust_glass::context::Cursor::Pointer;
+        tooltip(ui.ctx, id, area, name);
+    }
+    let press = PressEffect::update(ui.ctx, &response, 1.0);
+    let (bounds, scale) = if ui.ctx.theme.reduce_motion {
+        (area, 1.0)
+    } else {
+        (press.rect, press.scale)
+    };
+    let (fill, ink) = if open {
+        if ui.surface.darkness() >= 0.5 {
+            (Color::WHITE, Color::BLACK)
+        } else {
+            (Color::BLACK, Color::WHITE)
+        }
+    } else {
+        (
+            ui.surface.text_color().alpha(0.1 * press.hover),
+            crate::song_tone::text(ui.surface.text_color()),
+        )
+    };
+    ui.painter().fill(bounds.shrink(2.0), 8.0, fill);
+    ui.painter()
+        .icon(bounds.center(), 17.0 * scale, Icon::Layers, ink);
+    ui.focus_ring(id, area, Corner::Capsule);
+    sidebar.button_clicked(ui.ctx, &response)
 }
 
 /// The clickable area of a button, the color of its icon and whether it was

@@ -14077,3 +14077,68 @@ pt Com que frequência procurar músicas, álbuns e favoritos alterados em outro
 ko 다른 기기에서 변경된 노래, 앨범, 즐겨찾기를 확인하는 간격입니다. 앱을 시작할 때와 변경한 후에도 읽습니다.
 en-US How often to look for songs, albums and favorites changed on other devices. They are also read when the app starts and after a change.
 tr Diğer aygıtlarda değiştirilen şarkıların, albümlerin ve favorilerin ne sıklıkta aranacağı. Uygulama başladığında ve bir değişiklikten sonra da okunurlar.
+
+Queue in Sidebar
+it Coda nella barra laterale
+zh-Hans 在侧边栏中显示队列
+zh-Hant 在側邊欄顯示待播清單
+ja サイドバーにキューを表示
+es Cola en la barra lateral
+fr File d’attente dans la barre latérale
+de Warteschlange in der Seitenleiste
+ru Очередь в боковом меню
+pt Fila na barra lateral
+ko 사이드바에 대기 목록 표시
+tr Kenar Çubuğunda Sıra
+
+Open the queue beside the current page in wide windows.
+it Nelle finestre ampie, apri la coda accanto alla pagina corrente.
+zh-Hans 在宽窗口中，将队列显示在当前页面旁。
+zh-Hant 在寬視窗中，於目前頁面旁開啟待播清單。
+ja ウインドウが広いときは、現在のページの横にキューを開きます。
+es En ventanas anchas, abre la cola junto a la página actual.
+fr Dans les fenêtres larges, affiche la file d’attente à côté de la page active.
+de In breiten Fenstern die Warteschlange neben der aktuellen Seite öffnen.
+ru В широком окне очередь открывается рядом с текущей страницей.
+pt Em janelas largas, abra a fila ao lado da página atual.
+ko 창이 넓으면 현재 페이지 옆에 대기 목록을 엽니다.
+tr Geniş pencerelerde sırayı geçerli sayfanın yanında aç.
+
+Playing Next
+it In coda
+zh-Hans 待播清单
+zh-Hant 待播清單
+ja 次に再生
+es A continuación
+fr À suivre
+de Als Nächstes
+ru Далее
+pt A Seguir
+ko 다음 재생
+tr Sıradaki
+
+Close Queue
+it Chiudi coda
+zh-Hans 关闭队列
+zh-Hant 關閉待播清單
+ja キューを閉じる
+es Cerrar cola
+fr Fermer la file d’attente
+de Warteschlange schließen
+ru Закрыть очередь
+pt Fechar fila
+ko 대기 목록 닫기
+tr Sırayı Kapat
+
+No upcoming songs.
+it Nessun brano in coda.
+zh-Hans 没有待播放的歌曲。
+zh-Hant 沒有待播歌曲。
+ja 次に再生する曲はありません。
+es No hay canciones en cola.
+fr Aucun morceau à suivre.
+de Keine weiteren Titel.
+ru В очереди нет песен.
+pt Nenhuma música na fila.
+ko 다음 재생할 노래가 없습니다.
+tr Sırada parça yok.
