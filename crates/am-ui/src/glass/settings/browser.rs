@@ -137,7 +137,7 @@ fn find(query: &str) -> Vec<Hit> {
                 "Emoji",
             ],
             Playback => &[
-                "Transition Between Songs",
+                "Song Transitions",
                 "Gapless Playback",
                 "Fade Length",
                 "Mix Length",
@@ -212,7 +212,9 @@ fn find(query: &str) -> Vec<Hit> {
                 "Song Format" => "lossless hi-res alac aac dolby atmos format",
                 "Audio Output" => "speakers devices dac headphones",
                 "Bit-perfect" => "exclusive wasapi",
-                "Transition Between Songs" => "automix crossfade fade",
+                "Song Transitions" => "automix crossfade fade transition between songs",
+                "Fade Length" => "crossfade duration",
+                "Mix Length" => "automix duration medium automatic",
                 "Gapless Playback" => "gapless seamless transition silence",
                 "Preload Next Songs" => "preload prefetch buffer cache next memory",
                 "Equalizer" => "eq bass equaliser filters late night dynamic range compression drc",
@@ -243,7 +245,12 @@ fn find(query: &str) -> Vec<Hit> {
                 "Hide When Minimised" => "system tray minimize background",
                 _ => "",
             };
-            let words = search_fold(&format!("{title} {key} {} {synonyms}", tr(key)));
+            let option = match key {
+                "Song Transitions" => tr("Crossfade"),
+                "Mix Length" => tr("Automatic"),
+                _ => "",
+            };
+            let words = search_fold(&format!("{title} {key} {} {synonyms} {option}", tr(key)));
             if text.split_whitespace().all(|word| words.contains(word)) {
                 out.push(Hit {
                     page,
@@ -647,7 +654,7 @@ mod tests {
             .any(|hit| hit.key == Some("Song Format")));
         assert!(find("automix")
             .iter()
-            .any(|hit| hit.key == Some("Transition Between Songs")));
+            .any(|hit| hit.key == Some("Song Transitions")));
         assert!(find("gapless")
             .iter()
             .any(|hit| hit.page == Page::Playback && hit.key == Some("Gapless Playback")));
@@ -671,6 +678,15 @@ mod tests {
             ),
             ("ricorda libreria", Page::Library, "Remember Library"),
             ("playlist cache", Page::Library, "Remember Library"),
+            (
+                "transition between songs",
+                Page::Playback,
+                "Song Transitions",
+            ),
+            ("dissolvenza", Page::Playback, "Song Transitions"),
+            ("automix length", Page::Playback, "Mix Length"),
+            ("automatica", Page::Playback, "Mix Length"),
+            ("crossfade duration", Page::Playback, "Fade Length"),
             ("sync", Page::Library, "Update Automatically"),
             ("scorciatoie", Page::Shortcuts, "Keyboard Shortcuts"),
             ("schermo intero", Page::Immersive, "Open in Full Screen"),
