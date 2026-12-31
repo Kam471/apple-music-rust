@@ -248,6 +248,72 @@ pub fn checkpoint(data_dir: &Path, id: u64, position_ms: u64, transport: Session
     write(&base.with_extension("progress.json"), &bytes).is_ok()
 }
 
+pub(super) type Write = Box<dyn FnOnce() + Send>;
+
+/// The desktop dispatcher lets one blocking task own the last snapshot.
+/// A slow disk never queues another copy of the library. Direct callers of
+/// App::dispatch keep the synchronous save contract.
+pub(super) struct Autosave {
+    pub saved: Option<SessionState>,
+    pending: Option<std::sync::mpsc::Receiver<Option<SessionState>>>,
+}
+
+impl Autosave {
+    pub fn new(state: SessionState) -> Self {
+        Self {
+            saved: Some(state),
+            pending: None,
+        }
+    }
+
+    /// Ticks never wait. Close must finish an earlier write before replacing
+    /// the same file. The worker never takes the app lock.
+    pub fn finish(&mut self, wait: bool) -> bool {
+        let Some(pending) = &self.pending else {
+            return true;
+        };
+        self.saved = if wait {
+            pending.recv().ok().flatten()
+        } else {
+            match pending.try_recv() {
+                Ok(saved) => saved,
+                Err(std::sync::mpsc::TryRecvError::Empty) => return false,
+                Err(std::sync::mpsc::TryRecvError::Disconnected) => None,
+            }
+        };
+        self.pending = None;
+        true
+    }
+
+    /// Capture only the snapshot and path. The caller starts this job after
+    /// releasing the UI lock, even if a worker can start immediately.
+    pub fn prepare(&mut self, dir: &Path, state: SessionState) -> Write {
+        debug_assert!(self.pending.is_none());
+        let dir = dir.to_owned();
+        let (send, receive) = std::sync::mpsc::sync_channel(1);
+        self.pending = Some(receive);
+        Box::new(move || {
+            let _ = send.send(Self::persist(&dir, state));
+        })
+    }
+
+    fn persist(dir: &Path, mut state: SessionState) -> Option<SessionState> {
+        if state
+            .progress_id
+            .is_some_and(|id| checkpoint(dir, id, state.position_ms, state.transport))
+        {
+            return Some(state);
+        }
+        // A failed checkpoint needs a fresh base ID to reject stale progress.
+        state.allow_checkpoints();
+        if let Err(error) = save(dir, &state) {
+            tracing::warn!(%error, "periodic saving of the UI state failed");
+            return None;
+        }
+        Some(state)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -366,6 +432,51 @@ mod tests {
         assert_eq!(load(folder), SessionState::default());
     }
 
+    #[test]
+    fn a_busy_autosave_defers_ticks_and_can_be_drained_on_close() {
+        let dir = tempfile::tempdir().unwrap();
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .max_blocking_threads(1)
+            .build()
+            .unwrap();
+        let _guard = runtime.enter();
+        let (release, wait) = std::sync::mpsc::channel();
+        // Keep the only worker occupied so this checks ordering without sleeps.
+        runtime.spawn_blocking(move || {
+            let _ = wait.recv_timeout(std::time::Duration::from_secs(5));
+        });
+        let mut saves = Autosave::new(SessionState::default());
+        let snapshot = SessionState {
+            position_ms: 1234,
+            ..Default::default()
+        };
+        tokio::task::spawn_blocking(saves.prepare(dir.path(), snapshot.clone()));
+        assert!(!saves.finish(false));
+        assert!(!state_path(dir.path()).exists());
+        release.send(()).unwrap();
+        assert!(saves.finish(true));
+        assert_eq!(load(dir.path()), snapshot);
+        assert!(saves.finish(false));
+    }
+
+    #[tokio::test]
+    async fn a_failed_background_write_does_not_count_as_saved() {
+        let dir = tempfile::tempdir().unwrap();
+        let blocked = dir.path().join("file");
+        std::fs::write(&blocked, b"occupied").unwrap();
+        let mut saves = Autosave::new(SessionState::default());
+        let snapshot = SessionState {
+            position_ms: 900,
+            ..Default::default()
+        };
+        tokio::task::spawn_blocking(saves.prepare(&blocked, snapshot.clone()));
+        assert!(saves.finish(true));
+        assert!(saves.saved.is_none());
+        tokio::task::spawn_blocking(saves.prepare(dir.path(), snapshot.clone()));
+        assert!(saves.finish(true));
+        assert_eq!(load(dir.path()), snapshot);
+    }
+
     #[tokio::test]
     async fn autosave_keeps_the_queue_until_it_actually_changes() {
         let dir = tempfile::tempdir().unwrap();
@@ -376,7 +487,9 @@ mod tests {
         let (mut app, _) = crate::App::new(services.clone());
         let tick = |app: &mut crate::App| {
             app.last_session_save = None;
-            app.save_session_state_if_changed();
+            if let Some(write) = app.session_write_if_changed() {
+                write();
+            }
         };
         let base = state_path(dir.path());
         let progress = base.with_extension("progress.json");
@@ -427,6 +540,10 @@ mod tests {
         app.position_ms = 10000;
         tick(&mut app);
         assert!(progress.exists());
+        // An earlier write cannot replace the final position on close.
+        app.position_ms = 10250;
+        app.last_session_save = None;
+        tokio::task::spawn_blocking(app.session_write_if_changed().unwrap());
         app.position_ms = 10500;
         app.save_session_state();
         assert!(!progress.exists());
@@ -435,7 +552,10 @@ mod tests {
         app.unshuffled = None;
         app.shuffle = false;
         tick(&mut app);
-        assert_eq!(load(dir.path()).progress_id, None);
+        assert!(app.autosave.finish(true));
+        let restored = load(dir.path());
+        assert_eq!(restored.progress_id, None);
+        assert_eq!(restored.queue, app.queue);
         services.engine.shutdown();
     }
 

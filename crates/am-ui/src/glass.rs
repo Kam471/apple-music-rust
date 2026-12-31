@@ -138,6 +138,7 @@ mod settings;
 mod shell;
 mod side_buttons;
 mod smart_playlists;
+mod song_click;
 mod song_order;
 mod sound;
 mod tray;
@@ -151,6 +152,7 @@ type PendingArtwork = Arc<Mutex<artwork_inbox::Inbox>>;
 /// A cover ready for the renderer.
 struct DecodedArtwork {
     url: String,
+    slot: Option<tokio::sync::OwnedSemaphorePermit>,
     image: image::RgbaImage,
     backdrop: image::RgbaImage,
     color: Color,
@@ -164,58 +166,21 @@ fn decode_artwork(url: String, bytes: &[u8]) -> Option<DecodedArtwork> {
     // An upright cover fills the height of the window.
     let tall = decoded.height() * 4 > decoded.width() * 5;
     let limit = if tall { 1600 } else { ARTWORK_DETAIL_SIZE };
-    let image = if decoded.width() > limit || decoded.height() > limit {
-        decoded.thumbnail(limit, limit).to_rgba8()
-    } else {
-        decoded.to_rgba8()
-    };
     let backdrop = lyrics::backdrop(&decoded);
+    let image = if decoded.width() > limit || decoded.height() > limit {
+        decoded.thumbnail(limit, limit).into_rgba8()
+    } else {
+        decoded.into_rgba8()
+    };
     let (color, light) = crate::song_tone::analyse(&backdrop);
     Some(DecodedArtwork {
         url,
+        slot: None,
         image,
         color,
         light,
         backdrop,
     })
-}
-
-/// Decodes away from the interface thread, then asks for a frame.
-fn spawn_decode(
-    url: &str,
-    bytes: &mut Vec<u8>,
-    pending: &PendingArtwork,
-    waker: &SharedWaker,
-    input: &UnboundedSender<Message>,
-) {
-    if bytes.is_empty() {
-        return;
-    }
-    if pending.lock().suspended() {
-        // The existing empty result finishes the request without marking the
-        // picture as uploaded. A long stay in the tray needn't keep its key.
-        bytes.clear();
-        return;
-    }
-    let (url, bytes) = (url.to_owned(), bytes.to_vec());
-    let (pending, waker, input) = (pending.clone(), waker.clone(), input.clone());
-    tokio::task::spawn_blocking(move || {
-        if pending.lock().defer(&url) {
-            return;
-        }
-        let Some(artwork) = decode_artwork(url.clone(), &bytes) else {
-            // A download with invalid pixels was marked loaded but will
-            // never produce a texture eviction. Keep the UI retry delay.
-            let _ = input.send(Message::ArtworksEvicted(vec![url]));
-            return;
-        };
-        if !pending.lock().push(artwork) {
-            return;
-        }
-        if let Some(waker) = waker.lock().clone() {
-            waker.wake();
-        }
-    });
 }
 
 /// The timeline moves under a pixel in this time, so ticks that stay within
@@ -258,16 +223,26 @@ fn dispatch_message(
     input: &UnboundedSender<Message>,
     waker: &SharedWaker,
     pending_artwork: &PendingArtwork,
-    mut message: Message,
+    message: Message,
 ) {
-    match &mut message {
-        Message::ArtworkLoaded { url, bytes } => {
-            spawn_decode(url, bytes, pending_artwork, waker, input);
+    // Hand the bytes to the decoders once. Only a finished picture needs
+    // a frame, not the arrival of every compressed response.
+    let received = |url: String, bytes| {
+        let dropped = artwork_inbox::submit(&url, bytes, pending_artwork, waker, input);
+        let mut app = app.lock();
+        let accepted = dropped.is_some();
+        for key in dropped.into_iter().flatten() {
+            app.artwork_loaded.remove(&key);
         }
+        app.artwork_received(url, accepted);
+    };
+    match message {
+        Message::ArtworkLoaded { url, bytes } => return received(url, bytes),
         Message::ArtworksLoaded(artworks) => {
             for (url, bytes) in artworks {
-                spawn_decode(url, bytes, pending_artwork, waker, input);
+                received(url, bytes);
             }
+            return;
         }
         _ => {}
     }
@@ -295,9 +270,9 @@ fn dispatch_message(
             | Message::RemoveDownload(_)
             | Message::RemoveDownloadFinished { .. }
     );
-    let before = {
-        let app = app.lock();
-        (
+    let (task, changed, write) = {
+        let mut app = app.lock();
+        let before = (
             app.transport,
             app.position_ms / POSITION_REDRAW_MS,
             app.status.clone(),
@@ -305,18 +280,20 @@ fn dispatch_message(
             app.notification_count(),
             app.dark,
             app.now.as_ref().map(|track| track.id.clone()),
-        )
-    };
-    let task = app.lock().update(message);
-    let changed = {
-        let mut app = app.lock();
+        );
+        let write = if is_tick {
+            app.session_write_if_changed()
+        } else {
+            None
+        };
+        let task = app.update(message);
         app.hush_missing_account();
         if app.error.as_ref() != before.3.as_ref() {
             if let Some(text) = app.error.clone() {
                 app.notify(Icon::Warning, text);
             }
         }
-        before
+        let changed = before
             != (
                 app.transport,
                 app.position_ms / POSITION_REDRAW_MS,
@@ -326,8 +303,12 @@ fn dispatch_message(
                 app.dark,
                 app.now.as_ref().map(|track| track.id.clone()),
             )
-            || (is_account_sync && app.account_sync_changed)
+            || (is_account_sync && app.account_sync_changed);
+        (task, changed, write)
     };
+    if let Some(write) = write {
+        tokio::task::spawn_blocking(write);
+    }
     // An unchanged account poll must not redraw every cover on screen.
     if is_download || should_wake_renderer(is_tick, is_account_sync, changed) {
         if let Some(waker) = waker.lock().clone() {
@@ -353,6 +334,8 @@ async fn dispatch_loop(
         Duration::from_millis(80),
     );
 
+    let engine = app.lock().services.engine.clone();
+    engine.request_progress();
     loop {
         tokio::select! {
             _ = &mut shutdown => {
@@ -387,6 +370,7 @@ async fn dispatch_loop(
             }
             _ = ticks.tick() => {
                 dispatch_message(&app, &input, &waker, &pending_artwork, Message::Tick);
+                engine.request_progress();
             }
         }
         // Here rather than in a frame: a minimised window draws none.
@@ -666,7 +650,10 @@ impl GlassApp {
             }
             self.forget_artwork_requests(urls);
         }
-        let pending = std::mem::take(&mut self.pending_artwork.lock().ready);
+        let (pending, skipped) = self.pending_artwork.lock().take_frame();
+        if skipped {
+            self.retry_missing_artwork();
+        }
         for artwork in pending {
             if self.covers.contains(&artwork.url) {
                 continue;
@@ -699,6 +686,9 @@ impl GlassApp {
     }
 
     fn sync_nav(&mut self, screen: &Screen) {
+        if !matches!(screen, Screen::Playlist(_)) {
+            self.playlist_view.release_closed();
+        }
         if !matches!(screen, Screen::SmartPlaylist(_)) {
             self.smart_page = None;
         }
@@ -1129,7 +1119,9 @@ impl GlassApp {
                 }
             }
             // A click that became a drag plays nothing.
-            if self.track_drag.is_none() && response.clicked() {
+            if self.track_drag.is_none()
+                && song_click::play(ui, app, &response, track, row.show_play && !active)
+            {
                 let (tracks, start) = if let Some((order, start)) = smart {
                     (crate::smart_playlists::queue(app, order), start)
                 } else {
@@ -1347,7 +1339,7 @@ impl GlassApp {
                 use crate::preferences::Page;
                 name = fill("Reset {0}?", &[&page.title()]);
                 let text = match page {
-                    Page::Library => tr("This restores Everywhere for future additions. Existing files won’t change."),
+                    Page::Library => tr("This restores Everywhere for future additions and the default time between updates. Existing files won’t change."),
                     Page::Quality => tr("Resetting audio quality can briefly interrupt playback."),
                     _ => tr("Restore the default settings in this section. Your library and saved presets won’t change."),
                 };
@@ -2247,6 +2239,7 @@ pub(crate) mod preview_tests {
     mod artwork_contrast;
     mod narrow_player;
     mod preferences;
+    mod selected_label;
     mod side_buttons;
     mod smart_playlist_pages;
     mod square_covers;
@@ -2728,7 +2721,7 @@ pub(crate) mod preview_tests {
             state.dark = false;
             state.screen = Screen::Album("preview-album".into());
             state.detail_title = "Music, Fashion, Film".into();
-            state.detail_tracks = state.library.tracks.clone();
+            state.detail_tracks = Arc::new(state.library.tracks.clone());
             state.detail_artwork = Some(artwork());
         }
         render(&mut app, 390, 844, "compact-album");
@@ -2765,7 +2758,7 @@ pub(crate) mod preview_tests {
             let mut state = app.app.lock();
             state.screen = Screen::Playlist("db:1".into());
             state.detail_title = "Summer Trip".into();
-            state.detail_tracks = state.library.tracks.clone();
+            state.detail_tracks = Arc::new(state.library.tracks.clone());
             state.detail_artwork = Some(artwork());
             state.detail_loading = false;
             state.detail_playlist = Some(am_core::Playlist {
@@ -2948,6 +2941,59 @@ pub(crate) mod preview_tests {
             pixel[0] > 150 && pixel[1] < 80,
             "cut on the left: {pixel:?}"
         );
+    }
+
+    #[tokio::test]
+    #[ignore = "requires a GPU; writes visual previews under target/ui-previews"]
+    async fn a_favourite_has_a_red_heart_that_says_what_it_does() {
+        use rust_glass::input::Event;
+        let services = services().await;
+        for (screen, dark, name) in [
+            (Screen::Home, true, "player"),
+            (Screen::Home, false, "player-light"),
+            (Screen::Lyrics, true, "lyrics"),
+        ] {
+            let mut app = preview_app(services.clone());
+            let mut host = Headless::new(1280, 800, 1.0).expect("GPU headless renderer");
+            host.ctx.set_accessibility(true);
+            app.setup(&mut host.ctx);
+            let id = {
+                let mut state = app.app.lock();
+                state.dark = dark;
+                state.screen = screen;
+                state.now.as_ref().expect("song").id.0.clone()
+            };
+            for favourite in [false, true] {
+                let label = if favourite {
+                    app.app.lock().favourite_ids.insert(id.clone());
+                    tr("Remove from Favourites")
+                } else {
+                    app.app.lock().favourite_ids.remove(&id);
+                    tr("Add to Favourites")
+                };
+                host.step(&mut app, 1.0 / 60.0, &[Event::PointerMoved(vec2(5.0, 5.0))]);
+                host.settle(&mut app, 0.5);
+                let nodes = host.ctx.access_nodes();
+                let node = nodes.iter().find(|node| node.label == label);
+                let player = node.unwrap_or_else(|| panic!("no heart in {name}")).rect;
+                // The lyrics page has one of its own, at the top.
+                let center = if name == "lyrics" {
+                    vec2(1181.0, 70.0)
+                } else {
+                    player.center()
+                };
+                let pixels = host.pixels();
+                let at = (center.y as usize * 1280 + center.x as usize) * 4;
+                let [red, green, blue] = [0, 1, 2].map(|n| i32::from(pixels[at + n]));
+                let lit = red > green + 90 && red > blue + 90;
+                assert_eq!(lit, favourite, "{name}: {red} {green} {blue}");
+                host.step(&mut app, 1.0 / 60.0, &[Event::PointerMoved(center)]);
+                host.settle(&mut app, 1.0);
+                assert!(host.pixels() != pixels, "no text over the heart in {name}");
+                save_preview(&host, 1280, 800, &format!("heart-{name}-{favourite}"));
+            }
+        }
+        services.engine.shutdown();
     }
 
     #[tokio::test]
@@ -3428,7 +3474,7 @@ pub(crate) mod preview_tests {
             state.history.push(Screen::Home);
             state.screen = Screen::Album("album-preview".into());
             state.detail_title = "2026 Megamix: Powered by AutoMix (DJ Mix)".into();
-            state.detail_tracks = (0..21).map(track).collect();
+            state.detail_tracks = Arc::new((0..21).map(track).collect());
             state.detail_artwork = Some(artwork());
             state.detail_album = Some(am_core::Album {
                 id: am_core::Id::new("album-preview"),
@@ -3463,7 +3509,10 @@ pub(crate) mod preview_tests {
                 album.release_date = Some(day.to_string());
                 album.about.description = None;
             }
-            for (index, track) in state.detail_tracks.iter_mut().enumerate() {
+            for (index, track) in Arc::make_mut(&mut state.detail_tracks)
+                .iter_mut()
+                .enumerate()
+            {
                 track.info.unavailable = index != 1 && index != 3;
             }
         }
@@ -3471,14 +3520,14 @@ pub(crate) mod preview_tests {
         render(&mut app, 390, 844, "album-coming-compact");
         {
             let mut state = app.app.lock();
-            state.detail_tracks = (0..21).map(track).collect();
+            state.detail_tracks = Arc::new((0..21).map(track).collect());
             if let Some(album) = state.detail_album.as_mut() {
                 album.release_date = Some("2026-12-18".into());
             }
         }
         {
             let mut state = app.app.lock();
-            state.detail_tracks.truncate(4);
+            Arc::make_mut(&mut state.detail_tracks).truncate(4);
             let video = |index: u32| am_applemusic::home::HomeItem {
                 kind: am_applemusic::home::ItemKind::Link,
                 id: format!("https://music.apple.com/it/music-video/x/{index}"),
@@ -3497,7 +3546,7 @@ pub(crate) mod preview_tests {
             let mut state = app.app.lock();
             state.mixing = None;
             state.upcoming_song = None;
-            state.detail_tracks = (0..21).map(track).collect();
+            state.detail_tracks = Arc::new((0..21).map(track).collect());
         }
         app.app.lock().dark = false;
         render(&mut app, 1207, 787, "album-light");
@@ -3560,7 +3609,7 @@ pub(crate) mod preview_tests {
         {
             let mut state = app.app.lock();
             state.screen = Screen::Playlist("db:2".into());
-            for track in &mut state.detail_tracks {
+            for track in Arc::make_mut(&mut state.detail_tracks) {
                 track.artwork = None;
             }
         }
@@ -4126,7 +4175,7 @@ pub(crate) mod preview_tests {
         let (mut state, _) = App::new(services.clone());
         state.screen = Screen::Playlist("db:1".into());
         state.detail_title = "Summer Trip".into();
-        state.detail_tracks = (0..30).map(track).collect();
+        state.detail_tracks = Arc::new((0..30).map(track).collect());
         state.detail_loading = false;
         state.detail_playlist = Some(am_core::Playlist {
             id: am_core::Id::new("db:1"),
