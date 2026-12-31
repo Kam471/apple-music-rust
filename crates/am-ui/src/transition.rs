@@ -484,11 +484,15 @@ impl App {
     pub(crate) fn begin_prepared(&mut self, track: &Track) -> Task<Message> {
         let engine = &self.services.engine;
         engine.set_effect(self.effect_for(Some(track)));
+        self.lastfm.expect_deck(track.id.0.clone());
         engine.play_next(track.id.0.clone());
         self.loading.leave();
         self.transport = Transport::Playing;
         self.status = None;
-        Task::batch([self.record_play(track), self.expect_similar(track)])
+        Task::batch([
+            self.record_play(track, track.id.0.clone()),
+            self.expect_similar(track),
+        ])
     }
 
     /// The song prepared so far is not the next one any more.
@@ -502,6 +506,7 @@ impl App {
     /// Elsewhere in the song, a mix that should have begun by now has to be
     /// chosen again. One that is still to come is as good as before.
     pub(crate) fn moved_in_song(&mut self) {
+        self.listening_time.seek(self.position_ms);
         self.lastfm.interrupt();
         let position = self.position_ms + MARGIN_MS;
         let late = |song: &Upcoming| match song.stage {
@@ -785,6 +790,7 @@ impl App {
         if self.upcoming_song.take().is_none_or(|song| song.id != id) {
             return Task::none();
         }
+        self.listening_time.finish(true);
         let end = self.finish_activity(7);
         self.skipped = 0;
         let Some(track) = self.advance() else {
@@ -797,7 +803,7 @@ impl App {
         self.follow_effect();
         self.transport = Transport::Playing;
         self.status = None;
-        let played = self.record_play(&track);
+        let played = self.record_play(&track, id.to_owned());
         let similar = self.expect_similar(&track);
         Task::batch([end, shown, played, similar])
     }
