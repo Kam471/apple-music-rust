@@ -2452,6 +2452,7 @@ pub(crate) mod preview_tests {
             is_favourite: false,
             info: am_core::TrackInfo {
                 added_at: None,
+                library_added_order: None,
                 unavailable: false,
                 explicit: index % 3 == 1,
                 genre: Some("Electronic".into()),
