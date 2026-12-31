@@ -9405,18 +9405,31 @@ pt As novas reproduções não serão salvas aqui. Os ajustes de compartilhament
 ko 새로운 재생 기록이 이 기기에 저장되지 않습니다. 공유 설정은 변경되지 않습니다.
 tr Yeni dinlemeler buraya kaydedilmez. Paylaşım ayarları değişmez.
 
-Detailed also saves listening time and songs finished on this PC.
-it Con Dettagli, su questo PC vengono salvati anche il tempo di ascolto e i brani ascoltati fino alla fine.
-zh-Hans 选择“详细”还会在此电脑上保存收听时长和听完的歌曲数。
-zh-Hant 選擇「詳細」也會在此電腦上儲存聆聽時間和聽完的歌曲數。
-ja 「詳細」では、このPCでの再生時間と最後まで聴いた曲数も保存します。
-es Con Detalles, también se guardan en este PC el tiempo de escucha y las canciones escuchadas hasta el final.
-fr Avec Détails, la durée d’écoute et les morceaux écoutés jusqu’au bout sont aussi enregistrés sur ce PC.
-de Unter „Details“ werden auch die Hördauer und vollständig gehörte Titel auf diesem PC erfasst.
-ru В режиме «Подробно» на этом ПК также сохраняются время прослушивания и число дослушанных песен.
-pt Com Detalhes, o tempo de reprodução e as músicas ouvidas até o fim também são salvos neste PC.
-ko 상세를 선택하면 이 PC에서 음악을 들은 시간과 끝까지 들은 노래 수도 저장됩니다.
-tr Ayrıntılı seçeneği bu bilgisayarda dinleme süresini ve sonuna kadar dinlenen parçaları da kaydeder.
+Detailed also saves listening time, songs finished and skips with Next on this PC.
+it Con Dettagli, questo PC salva anche il tempo di ascolto, i brani completati e quelli saltati con Successivo.
+zh-Hans 选择“详细”还会在此电脑上记录收听时长、听完的歌曲数和按“下一首”跳过的歌曲数。
+zh-Hant 選擇「詳細」也會在這部電腦上記錄聆聽時間、聽完的歌曲數和按「下一首」略過的歌曲數。
+ja 「詳細」では、このPCでの再生時間、最後まで聴いた曲数、「次へ」でスキップした曲数も保存します。
+es Con Detalles, este PC también guarda el tiempo de escucha y las canciones terminadas u omitidas con Siguiente.
+fr Avec Détails, ce PC enregistre aussi la durée d’écoute, les titres écoutés en entier et ceux passés avec Suivant.
+de Unter „Details“ erfasst dieser PC auch die Hördauer, vollständig gehörte und mit „Weiter“ übersprungene Titel.
+ru В режиме «Подробно» на этом ПК также сохраняются время прослушивания, число дослушанных песен и пропусков кнопкой «Следующая».
+pt Com Detalhes, este PC também salva o tempo de reprodução e as músicas concluídas ou puladas com Próxima.
+ko 상세를 선택하면 이 PC에서 음악을 들은 시간과 끝까지 들은 노래 수, 다음 버튼으로 건너뛴 노래 수도 저장됩니다.
+tr Ayrıntılı seçeneği, bu bilgisayarda dinleme süresini, tamamlanan parçaları ve Sonraki ile atlananları da kaydeder.
+
+Skipped {0}
+it Saltati {0}
+zh-Hans 跳过 {0} 首
+zh-Hant 略過 {0} 首
+ja スキップ {0}曲
+es Omitidas {0}
+fr Titres passés {0}
+de Übersprungen {0}
+ru Пропущено {0}
+pt Puladas {0}
+ko 건너뜀 {0}곡
+tr Atlanan {0}
 
 Listening time {0} · Finished {1}
 it Tempo di ascolto {0} · Completati {1}
