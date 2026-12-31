@@ -1464,6 +1464,7 @@ pub struct App {
     /// ID of tracks whose removal from the library is still running.
     removal_pending: HashSet<String>,
     local_covers: HashMap<i64, Artwork>,
+    cover_uploads: HashMap<String, playlist_cover::Upload>,
     local_editor: local_editor::LocalEditor,
     pub(crate) new_playlist: NewPlaylist,
     /// Room taken on the disk, once measured.
@@ -1751,6 +1752,7 @@ impl App {
             removal_pending: HashSet::new(),
             uploads: std::collections::HashMap::new(),
             local_covers: HashMap::new(),
+            cover_uploads: HashMap::new(),
             local_editor: Default::default(),
             new_playlist: NewPlaylist::default(),
             storage: None,
@@ -2076,6 +2078,7 @@ impl App {
     /// Drops what was read from the account: it is another one, or none.
     fn forget_account_library(&mut self) {
         self.library_cache.leave();
+        self.cover_uploads.clear();
         self.pinned_songs.clear();
         self.song_pin_pending.clear();
         if self
@@ -5498,6 +5501,11 @@ impl App {
     /// The cover of the open album or playlist. Without one of its own, that
     /// of its first song that has one.
     pub(crate) fn page_artwork(&self) -> Option<&Artwork> {
+        if let Screen::Playlist(id) = &self.screen {
+            if let Some(upload) = self.cover_uploads.get(id) {
+                return Some(&upload.preview);
+            }
+        }
         if let Screen::Artist(name) = &self.screen {
             if let Some(page) = self.artists.pages.get(name) {
                 return page.portrait.as_ref();
