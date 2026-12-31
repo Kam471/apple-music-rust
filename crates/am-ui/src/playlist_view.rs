@@ -65,6 +65,31 @@ impl PlaylistSort {
 }
 
 impl crate::App {
+    // The local row and its linked cloud playlist have the same default.
+    fn playlist_preference_id<'a>(&'a self, id: &'a str) -> &'a str {
+        crate::collections::local_playlist_row(id)
+            .and_then(|row| self.local_playlists.iter().find(|p| p.id == row))
+            .and_then(|p| p.apple_id.as_deref())
+            .filter(|apple| !apple.is_empty())
+            .unwrap_or(id)
+    }
+
+    pub(crate) fn shuffle_by_default(&self, id: &str) -> bool {
+        let config = self.services.config.lock();
+        let lists = &config.ui.shuffle_playlists;
+        !lists.is_empty() && lists.contains(self.playlist_preference_id(id))
+    }
+
+    pub(crate) fn set_playlist_shuffle(&self, id: &str, on: bool) {
+        let id = self.playlist_preference_id(id);
+        let mut config = self.services.config.lock();
+        if on {
+            config.ui.shuffle_playlists.insert(id.to_owned());
+        } else {
+            config.ui.shuffle_playlists.remove(id);
+        }
+    }
+
     /// The order last chosen for this playlist.
     pub(crate) fn playlist_sort(&self, id: &str) -> PlaylistSort {
         let config = self.services.config.lock();
@@ -285,6 +310,34 @@ mod tests {
             track("Èra", "Carlo"),
             track("alba", "Bruno"),
         ]
+    }
+
+    #[tokio::test]
+    async fn shuffle_defaults_stay_with_the_playlist_and_leave_the_queue_alone() {
+        use crate::{App, Message};
+        let services = crate::glass::preview_tests::services().await;
+        let (mut app, _) = App::new(services.clone());
+        app.queue = vec![track("First", "Artist"), track("Second", "Artist")];
+        let original = app.queue.clone();
+        app.local_playlists.push(am_db::Playlist {
+            id: 4,
+            name: "Mix".into(),
+            description: None,
+            apple_id: Some("p.one".into()),
+            items: Vec::new(),
+        });
+        let local = crate::collections::local_playlist_id(4);
+        assert!(!app.shuffle_by_default("p.one"));
+        drop(app.update(Message::SetPlaylistShuffle(local.clone(), true)));
+        assert!(app.shuffle_by_default("p.one"));
+        assert!(app.shuffle_by_default(&local));
+        assert!(!app.shuffle_by_default("p.two"));
+        assert!(!app.shuffle);
+        assert_eq!(app.queue, original);
+        drop(app.update(Message::SetPlaylistShuffle("p.one".into(), false)));
+        assert!(!app.shuffle_by_default(&local));
+        assert!(app.services.config.lock().ui.shuffle_playlists.is_empty());
+        services.engine.shutdown();
     }
 
     #[test]

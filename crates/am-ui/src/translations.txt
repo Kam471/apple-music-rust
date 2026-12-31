@@ -9392,6 +9392,19 @@ pt Minhas estações
 ko 나의 스테이션
 tr İstasyonlarım
 
+Shuffle by Default
+it Casuale di default
+zh-Hans 默认随机播放
+zh-Hant 預設隨機播放
+ja デフォルトでシャッフル
+es Aleatorio por defecto
+fr Lecture aléatoire par défaut
+de Standardmäßig mischen
+ru Перемешивать по умолчанию
+pt Aleatório por padrão
+ko 기본으로 임의 재생
+tr Varsayılan Olarak Karıştır
+
 Shuffle|action
 it Riproduci in casuale
 zh-Hans 随机播放

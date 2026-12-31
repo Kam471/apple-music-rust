@@ -222,6 +222,16 @@ impl GlassApp {
                 close(ui);
             }
         }
+        if matches!(&app.screen, Screen::Playlist(_)) {
+            let shuffle = app.shuffle_by_default(id);
+            if ui
+                .add(MenuItem::new(tr("Shuffle by Default")).checked(shuffle))
+                .clicked()
+            {
+                self.send(Message::SetPlaylistShuffle(id.to_string(), !shuffle));
+                close(ui);
+            }
+        }
         // Part of the songs would be left out while they are still arriving.
         let ready = !tracks.is_empty() && !app.detail_loading;
         ui.add_enabled(ready, |ui| {

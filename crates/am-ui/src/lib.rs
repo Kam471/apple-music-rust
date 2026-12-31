@@ -828,6 +828,8 @@ pub enum Message {
     SmartPlaylist(smart_playlists::Change),
     PlaylistCover(CoverMessage),
     SetPlaylistSort(String, playlist_view::PlaylistSort),
+    /// Prefer Shuffle for a playlist without changing the current queue.
+    SetPlaylistShuffle(String, bool),
     SetSongSort(am_config::SongSort),
     SetAlbumSort(am_config::AlbumSort),
     /// Hides a sidebar page, or brings it back.
@@ -3763,6 +3765,7 @@ impl App {
             }
             Message::MoveQueued { from, to } => self.move_upcoming(from, to),
             Message::SetPlaylistSort(id, sort) => self.set_playlist_sort(id, sort),
+            Message::SetPlaylistShuffle(id, on) => self.set_playlist_shuffle(&id, on),
             Message::SetSongSort(sort) => self.set_song_sort(sort),
             Message::SetAlbumSort(sort) => self.services.config.lock().ui.album_sort = sort,
             Message::Blocking(change) => self.change_blocked(change),

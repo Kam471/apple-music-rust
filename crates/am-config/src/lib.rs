@@ -665,6 +665,9 @@ pub struct UiConfig {
     pub row_height: f32,
     /// Order chosen for each playlist, by playlist id, as `key:direction`.
     pub playlist_sort: std::collections::BTreeMap<String, String>,
+    /// Playlists whose main action starts a shuffled queue on this device.
+    #[serde(skip_serializing_if = "std::collections::BTreeSet::is_empty")]
+    pub shuffle_playlists: std::collections::BTreeSet<String>,
     #[serde(skip_serializing_if = "is_default")]
     pub song_sort: SongSort,
     #[serde(skip_serializing_if = "is_default")]
@@ -734,6 +737,7 @@ impl Default for UiConfig {
             debug: false,
             row_height: 36.0,
             playlist_sort: Default::default(),
+            shuffle_playlists: Default::default(),
             song_sort: SongSort::default(),
             album_sort: AlbumSort::default(),
             hidden_sidebar: Default::default(),
@@ -1318,6 +1322,22 @@ mod tests {
         config.ui.wheel_speed = WheelSpeed::Faster;
         let loaded: Config = toml::from_str(&toml::to_string(&config).unwrap()).unwrap();
         assert_eq!(loaded.ui.wheel_speed.multiplier(), 1.5);
+    }
+
+    #[test]
+    fn only_playlists_with_a_shuffle_default_are_saved() {
+        let mut config: Config = toml::from_str("[ui]").unwrap();
+        assert!(config.ui.shuffle_playlists.is_empty());
+        assert!(!toml::to_string(&config)
+            .unwrap()
+            .contains("shuffle_playlists"));
+        config
+            .ui
+            .shuffle_playlists
+            .extend(["db:7".into(), "p.example".into()]);
+        let saved: Config = toml::from_str(&toml::to_string(&config).unwrap()).unwrap();
+        assert_eq!(saved.ui.shuffle_playlists, config.ui.shuffle_playlists);
+        assert!(saved.ui.playlist_sort.is_empty());
     }
 
     #[test]
