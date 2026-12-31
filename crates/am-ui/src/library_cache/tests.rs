@@ -183,7 +183,7 @@ async fn a_warm_open_keeps_all_1852_rows_until_the_last_page() {
         .unwrap();
     assert!(matches!(msg, Message::LibraryCache(_)));
     drop(app.update(msg));
-    assert_eq!(app.detail_tracks, rows);
+    assert_eq!(*app.detail_tracks, rows);
     assert!(!app.detail_loading);
     assert!(app.now.is_none());
     let page = |a, b| {
@@ -211,7 +211,7 @@ async fn a_warm_open_keeps_all_1852_rows_until_the_last_page() {
     assert!(!app.detail_loading);
     store.idle().await;
     let (_, updated) = store.playlist(p.id.as_str()).await.unwrap();
-    assert_eq!(updated, app.detail_tracks);
+    assert_eq!(updated, *app.detail_tracks);
     app.services.engine.shutdown();
 }
 
@@ -302,7 +302,7 @@ async fn edits_failure_and_route_changes_survive_revalidation() {
     assert!(!app.detail_loading && app.error.is_none());
     let generation = begin(&mut app);
     app.playlist_edit_generation += 1;
-    app.detail_tracks.remove(1);
+    Arc::make_mut(&mut app.detail_tracks).remove(1);
     let reply = || Update::Remote {
         generation,
         edits: 0,

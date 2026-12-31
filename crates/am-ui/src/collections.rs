@@ -608,7 +608,7 @@ impl App {
             }
             Message::OpenArtist(name) => {
                 self.replace_detail(None);
-                self.detail_tracks = self.tracks_of_artist(&name);
+                self.detail_tracks = self.tracks_of_artist(&name).into();
                 self.detail_artwork = self
                     .detail_tracks
                     .iter()

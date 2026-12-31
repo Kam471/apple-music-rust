@@ -568,7 +568,7 @@ impl App {
                 let artwork = if props.artwork_path.trim().is_empty() {
                     Task::none()
                 } else {
-                    let shown = self.now.iter().chain(&self.detail_tracks);
+                    let shown = self.now.iter().chain(self.detail_tracks.iter());
                     let pictures = shown.filter_map(|track| track.artwork.clone());
                     let pictures = pictures
                         .filter(|picture| picture.url_template.starts_with("file:"))
