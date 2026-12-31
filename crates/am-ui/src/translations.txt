@@ -9353,6 +9353,84 @@ pt Músicas baixadas
 ko 다운로드한 노래
 tr İndirilen Şarkılar
 
+Listening History
+it Cronologia ascolti
+zh-Hans 收听历史
+zh-Hant 聆聽記錄
+ja 再生履歴
+es Historial de escucha
+fr Historique d’écoute
+de Hörverlauf
+ru История прослушиваний
+pt Histórico de reprodução
+ko 감상 기록
+tr Dinleme Geçmişi
+
+Plays
+it Ascolti
+zh-Hans 播放次数
+zh-Hant 播放次數
+ja 再生回数
+es Veces
+fr Écoutes
+de Anzahl
+ru Счётчик
+pt Contagem
+ko 재생 횟수
+tr Sayı
+
+Detailed
+it Dettagli
+zh-Hans 详细
+zh-Hant 詳細
+ja 詳細
+es Detalles
+fr Détails
+de Details
+ru Подробно
+pt Detalhes
+ko 상세
+tr Ayrıntılı
+
+New plays won’t be saved here. Sharing settings are unchanged.
+it I nuovi ascolti non verranno salvati qui. Le impostazioni di condivisione restano invariate.
+zh-Hans 新的播放记录不会保存在此设备上。共享设置保持不变。
+zh-Hant 新的播放記錄不會儲存在此裝置上。分享設定維持不變。
+ja 新しい再生履歴はこのデバイスに保存されません。共有設定は変わりません。
+es Las nuevas reproducciones no se guardarán aquí. Los ajustes para compartir no cambian.
+fr Les nouvelles écoutes ne seront pas enregistrées ici. Les réglages de partage restent inchangés.
+de Neue Wiedergaben werden hier nicht gespeichert. Die Einstellungen zum Teilen bleiben unverändert.
+ru Новые прослушивания не будут сохраняться здесь. Настройки общего доступа не изменятся.
+pt As novas reproduções não serão salvas aqui. Os ajustes de compartilhamento não mudam.
+ko 새로운 재생 기록이 이 기기에 저장되지 않습니다. 공유 설정은 변경되지 않습니다.
+tr Yeni dinlemeler buraya kaydedilmez. Paylaşım ayarları değişmez.
+
+Detailed also saves listening time and songs finished on this PC.
+it Con Dettagli, su questo PC vengono salvati anche il tempo di ascolto e i brani ascoltati fino alla fine.
+zh-Hans 选择“详细”还会在此电脑上保存收听时长和听完的歌曲数。
+zh-Hant 選擇「詳細」也會在此電腦上儲存聆聽時間和聽完的歌曲數。
+ja 「詳細」では、このPCでの再生時間と最後まで聴いた曲数も保存します。
+es Con Detalles, también se guardan en este PC el tiempo de escucha y las canciones escuchadas hasta el final.
+fr Avec Détails, la durée d’écoute et les morceaux écoutés jusqu’au bout sont aussi enregistrés sur ce PC.
+de Unter „Details“ werden auch die Hördauer und vollständig gehörte Titel auf diesem PC erfasst.
+ru В режиме «Подробно» на этом ПК также сохраняются время прослушивания и число дослушанных песен.
+pt Com Detalhes, o tempo de reprodução e as músicas ouvidas até o fim também são salvos neste PC.
+ko 상세를 선택하면 이 PC에서 음악을 들은 시간과 끝까지 들은 노래 수도 저장됩니다.
+tr Ayrıntılı seçeneği bu bilgisayarda dinleme süresini ve sonuna kadar dinlenen parçaları da kaydeder.
+
+Listening time {0} · Finished {1}
+it Tempo di ascolto {0} · Completati {1}
+zh-Hans 收听时长 {0} · 听完 {1} 首
+zh-Hant 聆聽時間 {0} · 聽完 {1} 首
+ja 再生時間 {0} · 最後まで聴いた曲 {1}曲
+es Tiempo de escucha {0} · Finalizadas {1}
+fr Durée d’écoute {0} · Titres écoutés en entier {1}
+de Hördauer {0} · Zu Ende gehört {1}
+ru Время прослушивания {0} · Дослушано {1}
+pt Tempo de reprodução {0} · Concluídas {1}
+ko 감상 시간 {0} · 끝까지 들은 곡 {1}곡
+tr Dinleme süresi {0} · Tamamlanan {1}
+
 The plays counted on this PC.
 it Gli ascolti contati su questo PC.
 zh-Hans 这台电脑上的播放次数。

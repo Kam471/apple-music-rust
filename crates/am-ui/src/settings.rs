@@ -28,6 +28,8 @@ pub struct Storage {
 pub struct Listening {
     pub plays: i64,
     pub songs: usize,
+    pub listened_ms: u64,
+    pub finished: i64,
     pub most_played: Vec<(Track, i64)>,
 }
 
@@ -85,6 +87,8 @@ async fn listening(db: am_db::Db, today: NaiveDate) -> Result<[Listening; 3], St
             .map_err(|e| e.to_string())?;
         view.plays = summary.plays;
         view.songs = summary.unique;
+        view.listened_ms = summary.listened_ms;
+        view.finished = summary.finished;
         // Each remaining period is a subset of this one.
         if summary.plays == 0 {
             break;
