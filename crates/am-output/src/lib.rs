@@ -258,6 +258,16 @@ pub fn find_for(mode: OpenMode, key: Option<&str>) -> Result<Option<DeviceInfo>,
     }
 }
 
+/// The default output of the system, if it can be opened in `mode`. On Linux
+/// [`find_for`] names a card even when the default output has none.
+pub fn system_default(mode: OpenMode) -> Option<DeviceInfo> {
+    #[cfg(target_os = "linux")]
+    if mode == OpenMode::Exclusive {
+        return alsa_hw::system_default();
+    }
+    find_for(mode, None).ok().flatten()
+}
+
 /// The sound card in the name of an ALSA device.
 fn card_of(name: &str) -> Option<&str> {
     let (_, parts) = name.split_once(':')?;

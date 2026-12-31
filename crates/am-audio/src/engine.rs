@@ -74,7 +74,7 @@ pub enum Event {
     /// maximum, or the device was taken again after a pause.
     PathChanged(PathReport),
     /// The system has another default output. The song is already on it, unless a device
-    /// was chosen.
+    /// was chosen or the output can't be opened in the mode of now.
     DefaultOutputChanged,
     /// The active track finished.
     TrackEnded,
@@ -2138,8 +2138,10 @@ fn follow_default(ctl: &mut Control, now: Option<String>, events: &Sender<Event>
     // Without any device there is nowhere to go: the next one will be a change too.
     if ctl.follows_default() && ctl.default.as_ref().is_some_and(Option::is_some) {
         ctl.know_device();
-        let device = resolve_device(&ctl.config);
-        move_to(ctl, device, events);
+        // An output without a card can't be ours alone: the song stays where it is.
+        if let Some(device) = am_output::system_default(ctl.config.mode) {
+            move_to(ctl, Some(device), events);
+        }
     }
     let _ = events.send(Event::DefaultOutputChanged);
 }
