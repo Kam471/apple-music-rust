@@ -17,6 +17,7 @@ pub enum Os {
     Windows,
     Linux,
     MacOs,
+    Android,
     Other,
 }
 
@@ -34,6 +35,7 @@ impl PlatformInfo {
             "windows" => Os::Windows,
             "linux" => Os::Linux,
             "macos" => Os::MacOs,
+            "android" => Os::Android,
             _ => Os::Other,
         };
         Self {
@@ -117,6 +119,7 @@ pub fn open_url(url: &str) -> Result<(), PlatformError> {
             .stdout(Stdio::null())
             .stderr(Stdio::null())
             .spawn(),
+        Os::Android => return open_url_android(url),
         Os::Other => return Err(PlatformError::Unsupported),
     };
     let child = child?;
@@ -125,6 +128,46 @@ pub fn open_url(url: &str) -> Result<(), PlatformError> {
         return Ok(());
     }
     opened(child)
+}
+
+#[cfg(target_os = "android")]
+fn open_url_android(url: &str) -> Result<(), PlatformError> {
+    use jni::objects::{JObject, JValue};
+    use jni::JavaVM;
+
+    let ctx = ndk_context::android_context();
+    let vm = unsafe { JavaVM::from_raw(ctx.vm().cast()) }
+        .map_err(|e| PlatformError::Io(std::io::Error::other(e)))?;
+    let mut env = vm
+        .attach_current_thread()
+        .map_err(|e| PlatformError::Io(std::io::Error::other(e)))?;
+    let activity = unsafe { JObject::from_raw(ctx.context().cast()) };
+    let jurl = env
+        .new_string(url)
+        .map_err(|e| PlatformError::Io(std::io::Error::other(e)))?;
+    let ok = env
+        .call_method(
+            &activity,
+            "openUrl",
+            "(Ljava/lang/String;)Z",
+            &[JValue::Object(&jurl)],
+        )
+        .map_err(|e| {
+            let _ = env.exception_clear();
+            PlatformError::Io(std::io::Error::other(e))
+        })?
+        .z()
+        .map_err(|e| PlatformError::Io(std::io::Error::other(e)))?;
+    if ok {
+        Ok(())
+    } else {
+        Err(PlatformError::Unsupported)
+    }
+}
+
+#[cfg(not(target_os = "android"))]
+fn open_url_android(_url: &str) -> Result<(), PlatformError> {
+    Err(PlatformError::Unsupported)
 }
 
 /// Whether the program that opens an address or a folder has refused it. One
@@ -223,7 +266,7 @@ pub fn reveal_path(path: &std::path::Path) -> Result<(), PlatformError> {
                 .spawn()?;
             opened(child)
         }
-        Os::Other => Err(PlatformError::Unsupported),
+        Os::Android | Os::Other => Err(PlatformError::Unsupported),
     }
 }
 
@@ -283,7 +326,7 @@ mod tests {
         let info = PlatformInfo::current();
         assert!(matches!(
             info.os,
-            Os::Windows | Os::Linux | Os::MacOs | Os::Other
+            Os::Windows | Os::Linux | Os::MacOs | Os::Android | Os::Other
         ));
         assert!(!info.label().is_empty());
     }
