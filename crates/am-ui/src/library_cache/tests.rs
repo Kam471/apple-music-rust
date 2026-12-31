@@ -80,6 +80,84 @@ async fn mock_reply(server: &TcpListener, path: &str, body: serde_json::Value) {
 }
 
 #[tokio::test]
+async fn sidebar_play_joins_an_open_request_and_queues_the_complete_saved_order() {
+    let services = crate::glass::preview_tests::services().await;
+    let (mut app, _) = App::new(services.clone());
+    let id = "p.example".to_string();
+    let play = |shuffle| Message::PlayPlaylist {
+        id: id.clone(),
+        shuffle,
+    };
+    app.screen = Screen::Playlist(id.clone());
+    app.detail_owner = Some(id.clone());
+    app.detail_loading = true;
+    app.shuffle = true;
+    app.set_playlist_sort(
+        id.clone(),
+        crate::playlist_view::PlaylistSort::decode("added:desc"),
+    );
+    let opening = app.detail_generation;
+    drop(app.update(play(false)));
+    assert_eq!(app.detail_generation, opening);
+    let mut first = songs(1852);
+    let rest = first.split_off(100);
+    drop(app.update(Message::PlaylistLoaded {
+        id: id.clone(),
+        result: Ok((list(1852), first, Some("next".into()))),
+    }));
+    assert!(app.queue.is_empty());
+    assert_eq!(app.detail_tracks.len(), 100);
+    let generation = app.detail_generation;
+    drop(app.update(Message::PlaylistPageLoaded {
+        id: id.clone(),
+        generation,
+        result: Ok((rest, None)),
+    }));
+    assert_eq!(app.queue.len(), 1852);
+    assert_eq!(app.queue[0].id.as_str(), "i.1851");
+    assert!(!app.shuffle);
+    assert!(app.play_after_load.is_none());
+    drop(app.update(play(true)));
+    assert_eq!(app.detail_generation, generation);
+    assert_eq!(app.queue.len(), 1852);
+    assert_eq!(app.unshuffled.as_ref().unwrap().len(), 1852);
+    assert!(app.shuffle);
+    services.engine.shutdown();
+}
+
+#[tokio::test]
+async fn leaving_or_intervening_cancels_sidebar_play() {
+    let services = crate::glass::preview_tests::services().await;
+    let (mut app, _) = App::new(services.clone());
+    let id = "p.example".to_string();
+    let wait = |app: &mut App| {
+        app.screen = Screen::Playlist(id.clone());
+        app.detail_owner = Some(id.clone());
+        app.detail_loading = true;
+        drop(app.request_playlist_play(id.clone(), false));
+        assert!(app.play_after_load.is_some());
+    };
+    wait(&mut app);
+    app.replace_detail(Some("p.another".into()));
+    assert!(app.play_after_load.is_none());
+    wait(&mut app);
+    app.invalidate_detail();
+    assert!(app.play_after_load.is_none());
+    wait(&mut app);
+    drop(app.update(Message::Pause));
+    assert!(app.play_after_load.is_none());
+    wait(&mut app);
+    drop(app.update(Message::PlaylistPageLoaded {
+        id: id.clone(),
+        generation: app.detail_generation,
+        result: Err("test".into()),
+    }));
+    assert!(app.play_after_load.is_none());
+    assert!(app.queue.is_empty());
+    services.engine.shutdown();
+}
+
+#[tokio::test]
 async fn a_warm_open_keeps_all_1852_rows_until_the_last_page() {
     use serde_json::json;
     let dir = tempfile::tempdir().unwrap();

@@ -510,7 +510,7 @@ pub enum Message {
         id: String,
         result: Result<(), String>,
     },
-    /// Opens a playlist and starts it as soon as its first page is in.
+    /// Plays an open playlist or starts it when all its pages are in.
     PlayPlaylist {
         id: String,
         shuffle: bool,
@@ -1994,6 +1994,7 @@ impl App {
     /// Drops the detail working set when its route is left. Returning to the
     /// route loads a fresh page instead of retaining hidden pagination.
     fn invalidate_detail(&mut self) {
+        self.play_after_load = None;
         self.playlist_refresh = None;
         self.library_cache.opening = None;
         self.detail_generation += 1;
@@ -2010,6 +2011,10 @@ impl App {
 
     /// Makes `owner` the playlist being loaded and drops older page requests.
     fn replace_detail(&mut self, owner: Option<String>) {
+        // The first page also replaces the detail, keeping the same owner.
+        if self.detail_owner != owner {
+            self.play_after_load = None;
+        }
         self.playlist_refresh = None;
         self.library_cache.opening = None;
         if owner.is_none() {
@@ -2499,6 +2504,26 @@ impl App {
     }
 
     fn update(&mut self, message: Message) -> Task<Message> {
+        // An explicit playback choice takes precedence over a playlist still loading.
+        if self.play_after_load.is_some()
+            && matches!(
+                &message,
+                Message::PlayTrack(_)
+                    | Message::PlayFound { .. }
+                    | Message::PlayTracks { .. }
+                    | Message::PlayShuffled(_)
+                    | Message::PlayQueued(_)
+                    | Message::PlayStation(_)
+                    | Message::PlaySavedStation(_)
+                    | Message::PlayRadio(_)
+                    | Message::Next
+                    | Message::Previous
+                    | Message::TogglePlay
+                    | Message::Pause
+            )
+        {
+            self.play_after_load = None;
+        }
         match message {
             // The media keys still arrive while the app is closed off.
             Message::TogglePlay | Message::Next | Message::Previous
@@ -2688,8 +2713,7 @@ impl App {
             Message::TrackMenu(message) => return self.update_track_menu(message),
             Message::Collection(message) => return self.update_collection_menu(message),
             Message::PlayPlaylist { id, shuffle } => {
-                self.play_after_load = Some((id.clone(), shuffle));
-                return Task::done(Message::OpenPlaylist(id));
+                return self.request_playlist_play(id, shuffle)
             }
             message @ (Message::LoadCollections
             | Message::CollectionsLoaded(_)
@@ -3365,6 +3389,7 @@ impl App {
                     }
                     Err(error) => {
                         self.detail_loading = false;
+                        self.play_after_load = None;
                         tracing::error!(playlist_id = %id, %error, "loading the playlist failed");
                         self.error = Some(error);
                     }
@@ -3427,9 +3452,6 @@ impl App {
                         self.detail_next = next.clone();
                         self.detail_tracks.extend(tracks);
                         self.detail_loading = next.is_some();
-                        if next.is_none() {
-                            self.remember_open_playlist();
-                        }
                         if let Some(next) = next {
                             return Task::done(Message::LoadPlaylistPage {
                                 generation,
@@ -3437,9 +3459,12 @@ impl App {
                                 next,
                             });
                         }
+                        self.remember_open_playlist();
+                        return self.play_requested_playlist();
                     }
                     Err(error) => {
                         self.detail_loading = false;
+                        self.play_after_load = None;
                         tracing::error!(playlist_id = %id, %error, "playlist page failed");
                         self.error = Some(error);
                     }
