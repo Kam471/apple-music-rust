@@ -1347,6 +1347,8 @@ pub struct App {
     detail_total: Option<u32>,
     /// Following page of the open playlist, when Apple provides one.
     detail_next: Option<String>,
+    /// Continuation links already followed on the first, progressive load.
+    detail_pages: HashSet<String>,
     /// Whether this playlist was opened from a Home card.
     detail_from_home: bool,
     /// Playlist whose tracks `detail_tracks` holds, on screen or not.
@@ -1649,6 +1651,7 @@ impl App {
             detail_loading: false,
             detail_total: None,
             detail_next: None,
+            detail_pages: HashSet::new(),
             detail_from_home: false,
             detail_owner: None,
             detail_generation: 0,
@@ -1998,6 +2001,7 @@ impl App {
     fn invalidate_detail(&mut self) {
         self.play_after_load = None;
         self.playlist_refresh = None;
+        self.detail_pages.clear();
         self.library_cache.opening = None;
         self.detail_generation += 1;
         self.detail_owner = None;
@@ -2018,6 +2022,7 @@ impl App {
             self.play_after_load = None;
         }
         self.playlist_refresh = None;
+        self.detail_pages.clear();
         self.library_cache.opening = None;
         if owner.is_none() {
             self.detail_next = None;
@@ -3393,6 +3398,21 @@ impl App {
                 {
                     return Task::none();
                 }
+                // A background refresh has its own cursor set and keeps the
+                // old rows visible. Foreground requests need the same guard
+                // across blocks, including opaque next links.
+                if self.playlist_refresh.is_none() {
+                    if !self.detail_loading || self.detail_next.as_ref() != Some(&next) {
+                        return Task::none();
+                    }
+                    if !self.detail_pages.insert(next.clone()) {
+                        return self.update(Message::PlaylistPageLoaded {
+                            generation,
+                            id,
+                            result: Err(am_applemusic::AppleError::IncompleteList.to_string()),
+                        });
+                    }
+                }
                 let personal = id.starts_with("p.");
                 let catalog = self.services.catalog.clone_refs();
                 let total = self
@@ -3426,6 +3446,12 @@ impl App {
                 }
                 if let Some(refresh) = self.playlist_refresh.take() {
                     return self.continue_refresh(refresh, id, result);
+                }
+                if !self.detail_loading {
+                    return Task::none();
+                }
+                if !matches!(&result, Ok((_, Some(_)))) {
+                    self.detail_pages.clear();
                 }
                 match result {
                     Ok((mut tracks, next)) => {
@@ -5849,6 +5875,50 @@ mod account_sync_tests {
             }
             assert!(app.error.is_none());
         }
+        app.services.engine.shutdown();
+    }
+
+    #[tokio::test]
+    async fn a_repeated_link_cannot_restart_a_playlist_or_play_an_incomplete_queue() {
+        let (mut app, _) = App::new(crate::glass::preview_tests::services().await);
+        let id = "p.test".to_string();
+        app.screen = Screen::Playlist(id.clone());
+        app.replace_detail(Some(id.clone()));
+        drop(app.dispatch(Message::PlaylistLoaded {
+            id: id.clone(),
+            result: Ok((
+                list(4),
+                vec![track("1", "First", 180_000)],
+                Some("a".into()),
+            )),
+        }));
+        app.play_after_load = Some((id.clone(), false));
+        let generation = app.detail_generation;
+        let load = |link: &str| Message::LoadPlaylistPage {
+            generation,
+            id: id.clone(),
+            next: link.into(),
+        };
+        for (path, next) in [("a", "b"), ("b", "a")] {
+            drop(app.dispatch(load(path)));
+            drop(app.dispatch(Message::PlaylistPageLoaded {
+                generation,
+                id: id.clone(),
+                result: Ok((vec![track(path, "Song", 180_000)], Some(next.into()))),
+            }));
+        }
+        drop(app.dispatch(load("a")));
+        assert_eq!(app.detail_tracks.len(), 3);
+        assert!(!app.detail_loading);
+        assert!(app.play_after_load.is_none());
+        assert!(app.error.is_some());
+        assert!(app.detail_pages.is_empty());
+        drop(app.dispatch(Message::PlaylistPageLoaded {
+            generation,
+            id: id.clone(),
+            result: Ok((vec![track("1", "First", 180_000)], None)),
+        }));
+        assert_eq!(app.detail_tracks.len(), 3);
         app.services.engine.shutdown();
     }
 
