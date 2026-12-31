@@ -54,6 +54,14 @@ public class PlaybackService extends Service {
     private static final String ACTION_TOGGLE = "dev.applemusicrust.action.TOGGLE";
     private static final String ACTION_NEXT = "dev.applemusicrust.action.NEXT";
 
+    static {
+        try {
+            System.loadLibrary("apple_music");
+        } catch (UnsatisfiedLinkError e) {
+            Log.w(TAG, "Failed to load libapple_music.so in PlaybackService", e);
+        }
+    }
+
     private static native void nativeAttachService(PlaybackService service);
     private static native void nativeDetachService();
     private static native void nativeMediaCommand(int cmd);

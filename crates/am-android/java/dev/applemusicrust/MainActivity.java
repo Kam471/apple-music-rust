@@ -4,6 +4,7 @@ import android.app.Activity;
 import android.app.NativeActivity;
 import android.content.ClipData;
 import android.content.ClipboardManager;
+import android.content.Context;
 import android.content.Intent;
 import android.database.Cursor;
 import android.net.Uri;
@@ -14,8 +15,16 @@ import android.os.Looper;
 import android.provider.OpenableColumns;
 import android.security.keystore.KeyGenParameterSpec;
 import android.security.keystore.KeyProperties;
+import android.text.InputType;
 import android.util.Log;
+import android.view.KeyEvent;
+import android.view.View;
 import android.view.WindowManager;
+import android.view.inputmethod.BaseInputConnection;
+import android.view.inputmethod.EditorInfo;
+import android.view.inputmethod.InputConnection;
+import android.view.inputmethod.InputMethodManager;
+import android.widget.FrameLayout;
 
 import java.io.File;
 import java.io.FileOutputStream;
@@ -47,6 +56,64 @@ public class MainActivity extends NativeActivity {
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
     private volatile CountDownLatch pickLatch;
     private final AtomicReference<String> pickedPath = new AtomicReference<>(null);
+    private ImeView imeView;
+
+    private static native void nativeCommitText(String text);
+    private static native void nativeImeKey(int keycode);
+
+    private final class ImeView extends View {
+        ImeView(Context context) {
+            super(context);
+            setFocusable(true);
+            setFocusableInTouchMode(true);
+        }
+
+        @Override
+        public boolean onCheckIsTextEditor() {
+            return true;
+        }
+
+        @Override
+        public InputConnection onCreateInputConnection(EditorInfo outAttrs) {
+            outAttrs.inputType = InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS;
+            outAttrs.imeOptions = EditorInfo.IME_FLAG_NO_EXTRACT_UI | EditorInfo.IME_ACTION_DONE;
+            return new BaseInputConnection(this, false) {
+                @Override
+                public boolean commitText(CharSequence text, int newCursorPosition) {
+                    if (text != null && text.length() > 0) {
+                        nativeCommitText(text.toString());
+                    }
+                    return true;
+                }
+
+                @Override
+                public boolean deleteSurroundingText(int beforeLength, int afterLength) {
+                    for (int i = 0; i < beforeLength; i++) {
+                        nativeImeKey(KeyEvent.KEYCODE_DEL);
+                    }
+                    return true;
+                }
+
+                @Override
+                public boolean sendKeyEvent(KeyEvent event) {
+                    if (event.getAction() == KeyEvent.ACTION_DOWN) {
+                        int code = event.getKeyCode();
+                        if (code == KeyEvent.KEYCODE_DEL || code == KeyEvent.KEYCODE_ENTER
+                                || code == KeyEvent.KEYCODE_TAB || code == KeyEvent.KEYCODE_FORWARD_DEL) {
+                            nativeImeKey(code);
+                            return true;
+                        }
+                        int ch = event.getUnicodeChar();
+                        if (ch > 0) {
+                            nativeCommitText(new String(Character.toChars(ch)));
+                            return true;
+                        }
+                    }
+                    return super.sendKeyEvent(event);
+                }
+            };
+        }
+    }
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -57,6 +124,24 @@ public class MainActivity extends NativeActivity {
             getWindow().setAttributes(lp);
         }
         super.onCreate(savedInstanceState);
+        imeView = new ImeView(this);
+        addContentView(imeView, new FrameLayout.LayoutParams(1, 1));
+    }
+
+    /** Called from Rust JNI to show or hide the Android soft keyboard. */
+    public void showSoftKeyboard(boolean show) {
+        mainHandler.post(() -> {
+            InputMethodManager imm = getSystemService(InputMethodManager.class);
+            if (imm == null || imeView == null) {
+                return;
+            }
+            if (show) {
+                imeView.requestFocus();
+                imm.showSoftInput(imeView, 0);
+            } else {
+                imm.hideSoftInputFromWindow(imeView.getWindowToken(), 0);
+            }
+        });
     }
 
     @Override

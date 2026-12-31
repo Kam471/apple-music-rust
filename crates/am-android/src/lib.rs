@@ -13,7 +13,7 @@ use am_core::Storefront;
 use am_db::Db;
 use am_ui::Services;
 use anyhow::{Context as _, Result};
-use jni::objects::{JClass, JObject};
+use jni::objects::{JClass, JObject, JString};
 use jni::sys::{jboolean, jint, jlong};
 use jni::JNIEnv;
 use rust_glass::winit::platform::android::activity::AndroidApp;
@@ -221,6 +221,26 @@ pub extern "system" fn Java_dev_applemusicrust_PlaybackService_nativeAudioRouteC
     _class: JClass<'_>,
 ) {
     am_output::shared::clear_device_cache();
+}
+
+#[no_mangle]
+pub extern "system" fn Java_dev_applemusicrust_MainActivity_nativeCommitText(
+    mut env: JNIEnv<'_>,
+    _class: JClass<'_>,
+    text: JString<'_>,
+) {
+    if let Ok(s) = env.get_string(&text) {
+        rust_glass::app::android_commit_text(s.into());
+    }
+}
+
+#[no_mangle]
+pub extern "system" fn Java_dev_applemusicrust_MainActivity_nativeImeKey(
+    _env: JNIEnv<'_>,
+    _class: JClass<'_>,
+    keycode: jint,
+) {
+    rust_glass::app::android_ime_key(keycode);
 }
 
 #[no_mangle]
