@@ -403,7 +403,8 @@ Found a problem? [Open an issue](https://github.com/cheditx/apple-music-rust/iss
 You can also use **Ctrl + Space** to play or pause, **Ctrl + ←/→** to change songs,
 **Ctrl + ↑/↓** to adjust the volume and **Ctrl + Alt + ←/→** to seek by five seconds.
 On macOS use Command and Option in place of Ctrl and Alt. **Control + Command + F** or the green button
-fills the screen, and the green button with Option only makes the window larger.
+fills the screen, and the green button with Option only makes the window larger. **Shift + Command + M**
+opens and closes the mini player, which stays above the other apps; a double click on it changes its size.
 
 ## License
 

@@ -13450,6 +13450,19 @@ pt Janela
 ko 윈도우
 tr Pencere
 
+Mini Player
+it Mini player
+zh-Hans 迷你播放程序
+zh-Hant 迷你播放器
+ja ミニプレーヤー
+es Minirreproductor
+fr Mini-lecteur
+de Mini-Player
+ru Мини-плеер
+pt Mini-leitor
+ko 미니 플레이어
+tr Mini Çalar
+
 Show Window
 it Mostra finestra
 zh-Hans 显示窗口

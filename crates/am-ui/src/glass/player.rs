@@ -114,7 +114,14 @@ impl GlassApp {
         let roomy = inner.width() >= 860.0;
         let show = app.services.config.lock().ui.player_buttons;
         let left = controls::transport_width(show, true);
+        // Where there is less room the keyboard opens the mini player.
+        let mini = roomy && super::mini::OFFERED;
         let right = controls::trailing_width(show, roomy);
+        let right = match (mini, right > 0.0) {
+            (true, true) => right + CONTROL + 4.0,
+            (true, false) => CONTROL,
+            _ => right,
+        };
         let middle = inner.center().y - CONTROL * 0.5;
 
         let transport = rect(inner.min.x + 6.0, middle, left, CONTROL);
@@ -156,6 +163,9 @@ impl GlassApp {
             }
             if show.lyrics {
                 self.lyrics_button(ui, app);
+            }
+            if mini {
+                self.mini_button(ui);
             }
         });
     }
