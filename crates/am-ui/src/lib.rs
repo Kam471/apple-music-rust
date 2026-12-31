@@ -2433,17 +2433,8 @@ impl App {
                         .iter()
                         .any(|playlist| playlist.id.0.as_str() == open.id.as_str())
             });
-        let artworks: Vec<Artwork> = if playlists_changed {
-            snapshot
-                .playlists
-                .iter()
-                .filter_map(|playlist| playlist.artwork.clone())
-                .collect()
-        } else {
-            Vec::new()
-        };
         if playlists_changed {
-            self.playlists = snapshot.playlists.clone();
+            self.playlists = snapshot.playlists;
             self.refresh_playlist_links();
         }
         let mut folders_changed = false;
@@ -2473,16 +2464,8 @@ impl App {
             playlists_changed || folders_changed || (pins_changed && self.pin_pending.is_empty()),
             playlists_changed,
         );
-        let mut tasks = Vec::new();
-        if playlists_changed {
-            tasks.push(self.prefetch_artworks(artworks));
-        }
-        if let Some(open) = snapshot.open_playlist {
-            // The request may have started before the user changed screens.
-            // Never navigate away or replace a page the user left behind.
-            if !open_is_current {
-                return Task::batch(tasks);
-            }
+        // Never navigate away or replace a page the user left behind.
+        if let Some(open) = snapshot.open_playlist.filter(|_| open_is_current) {
             if missing_open {
                 let title = if self.detail_title.is_empty() {
                     open.id.clone()
@@ -2493,14 +2476,15 @@ impl App {
                 self.detail_loading = false;
                 self.detail_playlist = None;
                 self.status = Some(fill("Playlist removed by another device: {0}", &[&title]));
-                tasks.push(Task::done(Message::Navigate(Screen::Playlists)));
-            } else if self.open_playlist_changed(&open)
+                return Task::done(Message::Navigate(Screen::Playlists));
+            }
+            if self.open_playlist_changed(&open)
                 || (open.result.is_err() && self.detail_playlist.is_none())
             {
-                tasks.push(self.refresh_playlist(open));
+                return self.refresh_playlist(open);
             }
         }
-        Task::batch(tasks)
+        Task::none()
     }
 
     fn update(&mut self, message: Message) -> Task<Message> {
