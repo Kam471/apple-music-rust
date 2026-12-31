@@ -59,6 +59,7 @@ public class PlaybackService extends Service {
     private static native void nativeMediaCommand(int cmd);
     private static native void nativeSeekTo(long positionMs);
     private static native void nativeSetDuck(boolean ducked);
+    private static native void nativeAudioRouteChanged();
     private static native void nativeShutdown();
 
     private MediaSession mediaSession;
@@ -129,18 +130,34 @@ public class PlaybackService extends Service {
     private final AudioDeviceCallback audioDeviceCallback = new AudioDeviceCallback() {
         @Override
         public void onAudioDevicesAdded(AudioDeviceInfo[] addedDevices) {
+            boolean sinkChanged = false;
             for (AudioDeviceInfo dev : addedDevices) {
                 if (dev.isSink()) {
+                    sinkChanged = true;
                     Log.i(TAG, "Audio sink added: type=" + dev.getType() + " name=" + dev.getProductName());
+                }
+            }
+            if (sinkChanged) {
+                try {
+                    nativeAudioRouteChanged();
+                } catch (UnsatisfiedLinkError ignored) {
                 }
             }
         }
 
         @Override
         public void onAudioDevicesRemoved(AudioDeviceInfo[] removedDevices) {
+            boolean sinkChanged = false;
             for (AudioDeviceInfo dev : removedDevices) {
                 if (dev.isSink()) {
+                    sinkChanged = true;
                     Log.i(TAG, "Audio sink removed: type=" + dev.getType() + " name=" + dev.getProductName());
+                }
+            }
+            if (sinkChanged) {
+                try {
+                    nativeAudioRouteChanged();
+                } catch (UnsatisfiedLinkError ignored) {
                 }
             }
         }
