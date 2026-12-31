@@ -3444,18 +3444,18 @@ pt Após salvar, ative o Rich Presence para compartilhar.
 ko 저장한 후 Rich Presence를 켜면 공유됩니다.
 tr Kaydettikten sonra paylaşmak için Rich Presence'ı açın.
 
-Time stays still when paused.
-it Il tempo si ferma durante la pausa.
-zh-Hans 暂停时，时间保持不变。
-zh-Hant 暫停時，時間保持不變。
-ja 一時停止中は時間表示が止まります。
-es El tiempo se detiene al pausar.
-fr Le temps se fige pendant la pause.
-de Bei einer Pause bleibt die Zeit stehen.
-ru На паузе время останавливается.
-pt O tempo para durante a pausa.
-ko 일시 정지하면 시간 표시도 멈춥니다.
-tr Duraklatıldığında süre sabit kalır.
+When paused, hover over the badge to see the time.
+it In pausa, passa il puntatore sul simbolo per vedere il tempo.
+zh-Hans 暂停时，将指针悬停在暂停标记上可查看播放时间。
+zh-Hant 暫停時，將指標移到暫停標記上可查看播放時間。
+ja 一時停止中はバッジにポインタを合わせると再生時間が表示されます。
+es En pausa, coloca el puntero sobre el icono para ver el tiempo.
+fr En pause, survolez l’icône pour voir le temps de lecture.
+de Bewege den Zeiger in der Pause über das Symbol, um die Wiedergabezeit zu sehen.
+ru Во время паузы наведите указатель на значок, чтобы увидеть время.
+pt Em pausa, passe o cursor sobre o ícone para ver o tempo de reprodução.
+ko 일시 정지 중에는 배지 위에 포인터를 올리면 재생 시간이 표시됩니다.
+tr Duraklatıldığında süreyi görmek için imleci rozetin üzerine getirin.
 
 Add a button for albums with a public Apple Music link.
 it Aggiungi un pulsante per gli album con un link pubblico ad Apple Music.
