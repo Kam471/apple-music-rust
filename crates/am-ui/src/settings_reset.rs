@@ -155,6 +155,9 @@ impl App {
                 }),
             ]),
             Page::Library => {
+                if self.history_mode == crate::HistoryMode::Detailed {
+                    drop(self.update(Message::SetHistoryMode(crate::HistoryMode::Plays)));
+                }
                 let only_here = SessionState::default().add_only_here;
                 self.update(Message::Editor(EditorMessage::OnlyHere(only_here)))
             }

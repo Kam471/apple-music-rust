@@ -1445,6 +1445,8 @@ async fn account() {
         state.listening = Some(std::array::from_fn(|_| crate::Listening {
             plays: 1284,
             songs: 173,
+            listened_ms: 0,
+            finished: 0,
             most_played: (0..5).map(|n| (song(n), 42 - n as i64 * 7)).collect(),
         }));
     });

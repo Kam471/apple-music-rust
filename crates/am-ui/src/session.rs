@@ -61,6 +61,23 @@ fn saved_screen<S: serde::Serializer>(screen: &Screen, serializer: S) -> Result<
     }
 }
 
+/// Local listening only. Old snapshots keep play counts as before.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum HistoryMode {
+    #[default]
+    Plays,
+    Detailed,
+    #[serde(other)]
+    Off,
+}
+
+impl HistoryMode {
+    fn counts_only(&self) -> bool {
+        *self == Self::Plays
+    }
+}
+
 /// What the interface restores on the next start.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -87,6 +104,8 @@ pub struct SessionState {
     pub queue_source: Option<String>,
     /// The songs added from this computer are not sent to the account.
     pub add_only_here: bool,
+    #[serde(skip_serializing_if = "HistoryMode::counts_only")]
+    pub history_mode: HistoryMode,
     pub collapsed_sections: std::collections::BTreeSet<SidebarSection>,
 }
 
@@ -107,6 +126,7 @@ impl Default for SessionState {
             station: None,
             queue_source: None,
             add_only_here: false,
+            history_mode: HistoryMode::default(),
             collapsed_sections: Default::default(),
         }
     }
@@ -283,6 +303,29 @@ mod tests {
         assert_eq!(decoded.window_size, Some((800.0, 600.0)));
         assert_eq!(decoded.screen, Screen::Home);
         assert!(decoded.collapsed_sections.is_empty());
+    }
+
+    #[test]
+    fn listening_detail_is_opt_in_and_an_unknown_choice_keeps_the_queue() {
+        let old: SessionState = serde_json::from_str("{}").unwrap();
+        assert_eq!(old.history_mode, HistoryMode::Plays);
+        assert!(serde_json::to_value(&old)
+            .unwrap()
+            .get("history_mode")
+            .is_none());
+        for mode in [HistoryMode::Off, HistoryMode::Detailed] {
+            let s = SessionState {
+                history_mode: mode,
+                ..Default::default()
+            };
+            let restored: SessionState =
+                serde_json::from_value(serde_json::to_value(s).unwrap()).unwrap();
+            assert_eq!(restored.history_mode, mode);
+        }
+        let newer: SessionState =
+            serde_json::from_str(r#"{"history_mode":"other","position_ms":42}"#).unwrap();
+        assert_eq!(newer.history_mode, HistoryMode::Off);
+        assert_eq!(newer.position_ms, 42);
     }
 
     #[test]

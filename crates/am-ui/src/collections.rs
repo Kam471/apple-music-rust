@@ -316,15 +316,22 @@ impl App {
     /// Adds a started track to the local history and, for Apple catalog
     /// tracks, publishes the same start event to MusicKit. The two tasks are
     /// independent: a telemetry failure must not hide the local history.
-    pub(crate) fn record_play(&mut self, track: &Track) -> Task<Message> {
+    pub(crate) fn record_play(&mut self, track: &Track, label: String) -> Task<Message> {
         // The radio is not a song: it has no place among the ones listened to.
         if am_applemusic::radio::is_radio(track.id.as_str()) {
             self.activity_started_at_ms = None;
             self.activity_container = None;
             return Task::none();
         }
-        let db = self.db();
-        let track = track.clone();
+        let receipt = if self.history_mode == crate::HistoryMode::Detailed {
+            let Some(receipt) = self.listening_time.begin(track.id.as_str(), label) else {
+                return Task::none();
+            };
+            self.listening_time.rate(self.effect_for(Some(track)).speed);
+            Some(receipt)
+        } else {
+            None
+        };
         let activity_track = track.clone();
         let radio_container = radio_activity_container(self.station.as_ref());
         let activity_container = radio_container.or_else(|| match &self.screen {
@@ -346,19 +353,29 @@ impl App {
         self.activity_started_at_ms = Some(started_at_ms);
         self.activity_container = activity_container.clone();
         if let Some(am_applemusic::activity::ActivityContainer::Album(id)) = &activity_container {
-            self.home.just_played(id, &track);
+            self.home.just_played(id, track);
         }
         let catalog = self.services.catalog.clone_refs();
-        let local = Task::perform(
-            async move {
-                remember(&db, &track).await?;
-                db.record_play(KIND, &track.id.0, 0, false)
-                    .await
-                    .map_err(|e| e.to_string())?;
-                load(db).await
-            },
-            Message::CollectionsLoaded,
-        );
+        let local = if self.history_mode == crate::HistoryMode::Off {
+            Task::none()
+        } else {
+            let db = self.db();
+            let track = track.clone();
+            Task::perform(
+                async move {
+                    remember(&db, &track).await?;
+                    let row = db
+                        .begin_play(KIND, &track.id.0)
+                        .await
+                        .map_err(|e| e.to_string())?;
+                    if let Some(receipt) = receipt {
+                        let _ = receipt.send(row);
+                    }
+                    load(db).await
+                },
+                Message::CollectionsLoaded,
+            )
+        };
         let remote = Task::perform(
             async move {
                 catalog
