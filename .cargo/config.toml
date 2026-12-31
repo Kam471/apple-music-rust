@@ -4,3 +4,7 @@ rustflags = ["-C", "target-feature=+crt-static"]
 
 [target.aarch64-pc-windows-msvc]
 rustflags = ["-C", "target-feature=+crt-static"]
+
+# Public Discord application for this build. A saved ID or build environment wins.
+[env]
+AM_DISCORD_APPLICATION_ID = "1098253471435739136"
