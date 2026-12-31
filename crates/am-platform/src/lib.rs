@@ -131,17 +131,43 @@ pub fn open_url(url: &str) -> Result<(), PlatformError> {
 }
 
 #[cfg(target_os = "android")]
+static ANDROID_ACTIVITY: std::sync::Mutex<Option<(usize, usize)>> = std::sync::Mutex::new(None);
+
+/// Records the `(JavaVM*, MainActivity jobject)` pointers from `android_main`.
+/// `ndk_context` holds the `Application` object under `android-activity` 0.6,
+/// not the active `MainActivity` instance.
+#[cfg(target_os = "android")]
+pub fn set_android_activity(vm: *mut std::ffi::c_void, activity: *mut std::ffi::c_void) {
+    *ANDROID_ACTIVITY
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner) =
+        Some((vm as usize, activity as usize));
+}
+
+/// Returns the `(JavaVM*, MainActivity jobject)` pointers registered by `android_main`.
+#[cfg(target_os = "android")]
+pub fn android_activity() -> Option<(*mut std::ffi::c_void, *mut std::ffi::c_void)> {
+    let (vm, activity) = (*ANDROID_ACTIVITY
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner))?;
+    Some((
+        vm as *mut std::ffi::c_void,
+        activity as *mut std::ffi::c_void,
+    ))
+}
+
+#[cfg(target_os = "android")]
 fn open_url_android(url: &str) -> Result<(), PlatformError> {
     use jni::objects::{JObject, JValue};
     use jni::JavaVM;
 
-    let ctx = ndk_context::android_context();
-    let vm = unsafe { JavaVM::from_raw(ctx.vm().cast()) }
+    let (vm_ptr, act_ptr) = android_activity().ok_or(PlatformError::Unsupported)?;
+    let vm = unsafe { JavaVM::from_raw(vm_ptr.cast()) }
         .map_err(|e| PlatformError::Io(std::io::Error::other(e)))?;
     let mut env = vm
         .attach_current_thread()
         .map_err(|e| PlatformError::Io(std::io::Error::other(e)))?;
-    let activity = unsafe { JObject::from_raw(ctx.context().cast()) };
+    let activity = unsafe { JObject::from_raw(act_ptr.cast()) };
     let jurl = env
         .new_string(url)
         .map_err(|e| PlatformError::Io(std::io::Error::other(e)))?;

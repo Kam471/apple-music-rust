@@ -500,7 +500,7 @@ impl Widget for TextEdit<'_> {
                 ui.ctx.request_repaint_after(std::time::Duration::from_secs_f64(next.max(0.001)));
             }
             let c = origin + vec2(cx, cy);
-            if !self.password {
+            if !self.password || ui.ctx.screen_keyboard {
                 ui.ctx.ime_area = Some(Rect { min: c, max: c + vec2(1.0, ch) });
             }
         }

@@ -40,10 +40,10 @@ impl Clipboard {
     pub(crate) fn get_text(&mut self) -> Result<String, &'static str> {
         #[cfg(target_os = "android")]
         {
-            let ctx = ndk_context::android_context();
-            let vm = unsafe { jni::JavaVM::from_raw(ctx.vm().cast()) }.map_err(|_| NONE)?;
+            let (vm_ptr, act_ptr) = am_platform::android_activity().ok_or(NONE)?;
+            let vm = unsafe { jni::JavaVM::from_raw(vm_ptr.cast()) }.map_err(|_| NONE)?;
             let mut env = vm.attach_current_thread().map_err(|_| NONE)?;
-            let activity = unsafe { jni::objects::JObject::from_raw(ctx.context().cast()) };
+            let activity = unsafe { jni::objects::JObject::from_raw(act_ptr.cast()) };
             let value = env
                 .call_method(&activity, "getClipboardText", "()Ljava/lang/String;", &[])
                 .map_err(|_| {

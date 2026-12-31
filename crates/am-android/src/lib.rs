@@ -65,6 +65,7 @@ fn android_main(app: AndroidApp) {
         std::env::set_var("HOME", &home);
         std::env::set_var("TMPDIR", &home);
     }
+    am_platform::set_android_activity(app.vm_as_ptr(), app.activity_as_ptr());
     rust_glass::app::set_android_app(app);
     if let Err(error) = run() {
         tracing::error!("could not start: {error:#}");

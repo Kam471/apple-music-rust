@@ -57,6 +57,7 @@ public class MainActivity extends NativeActivity {
     private volatile CountDownLatch pickLatch;
     private final AtomicReference<String> pickedPath = new AtomicReference<>(null);
     private ImeView imeView;
+    private volatile boolean imeWanted = false;
 
     private static native void nativeCommitText(String text);
     private static native void nativeImeKey(int keycode);
@@ -75,9 +76,24 @@ public class MainActivity extends NativeActivity {
 
         @Override
         public InputConnection onCreateInputConnection(EditorInfo outAttrs) {
-            outAttrs.inputType = InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS;
+            outAttrs.inputType = InputType.TYPE_CLASS_TEXT
+                    | InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD
+                    | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS;
             outAttrs.imeOptions = EditorInfo.IME_FLAG_NO_EXTRACT_UI | EditorInfo.IME_ACTION_DONE;
             return new BaseInputConnection(this, false) {
+                @Override
+                public boolean setComposingText(CharSequence text, int newCursorPosition) {
+                    if (text != null && text.length() > 0) {
+                        nativeCommitText(text.toString());
+                    }
+                    return true;
+                }
+
+                @Override
+                public boolean finishComposingText() {
+                    return true;
+                }
+
                 @Override
                 public boolean commitText(CharSequence text, int newCursorPosition) {
                     if (text != null && text.length() > 0) {
@@ -130,18 +146,30 @@ public class MainActivity extends NativeActivity {
 
     /** Called from Rust JNI to show or hide the Android soft keyboard. */
     public void showSoftKeyboard(boolean show) {
+        imeWanted = show;
         mainHandler.post(() -> {
             InputMethodManager imm = getSystemService(InputMethodManager.class);
             if (imm == null || imeView == null) {
                 return;
             }
             if (show) {
+                imeView.setFocusable(true);
+                imeView.setFocusableInTouchMode(true);
                 imeView.requestFocus();
-                imm.showSoftInput(imeView, 0);
+                boolean shown = imm.showSoftInput(imeView, 0);
+                Log.i(TAG, "showSoftKeyboard(true) -> " + shown);
             } else {
                 imm.hideSoftInputFromWindow(imeView.getWindowToken(), 0);
             }
         });
+    }
+
+    @Override
+    public void onWindowFocusChanged(boolean hasFocus) {
+        super.onWindowFocusChanged(hasFocus);
+        if (hasFocus && imeWanted) {
+            showSoftKeyboard(true);
+        }
     }
 
     @Override

@@ -44,10 +44,10 @@ mod android {
     use jni::JavaVM;
 
     pub fn get_text() -> Result<String, ()> {
-        let ctx = ndk_context::android_context();
-        let vm = unsafe { JavaVM::from_raw(ctx.vm().cast()) }.map_err(|_| ())?;
+        let (vm_ptr, act_ptr) = crate::app::android_activity().ok_or(())?;
+        let vm = unsafe { JavaVM::from_raw(vm_ptr.cast()) }.map_err(|_| ())?;
         let mut env = vm.attach_current_thread().map_err(|_| ())?;
-        let activity = unsafe { JObject::from_raw(ctx.context().cast()) };
+        let activity = unsafe { JObject::from_raw(act_ptr.cast()) };
         let value = env
             .call_method(&activity, "getClipboardText", "()Ljava/lang/String;", &[])
             .map_err(|_| {
@@ -67,10 +67,10 @@ mod android {
     }
 
     pub fn set_text(text: &str) -> Result<(), ()> {
-        let ctx = ndk_context::android_context();
-        let vm = unsafe { JavaVM::from_raw(ctx.vm().cast()) }.map_err(|_| ())?;
+        let (vm_ptr, act_ptr) = crate::app::android_activity().ok_or(())?;
+        let vm = unsafe { JavaVM::from_raw(vm_ptr.cast()) }.map_err(|_| ())?;
         let mut env = vm.attach_current_thread().map_err(|_| ())?;
-        let activity = unsafe { JObject::from_raw(ctx.context().cast()) };
+        let activity = unsafe { JObject::from_raw(act_ptr.cast()) };
         let jstr = env.new_string(text).map_err(|_| ())?;
         env.call_method(
             &activity,

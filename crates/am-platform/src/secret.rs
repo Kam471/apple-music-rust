@@ -330,10 +330,11 @@ mod platform {
         if cfg!(debug_assertions) {
             return Ok(bytes);
         }
-        let ctx = ndk_context::android_context();
-        let vm = unsafe { JavaVM::from_raw(ctx.vm().cast()) }.map_err(io::Error::other)?;
+        let (vm_ptr, act_ptr) = crate::android_activity()
+            .ok_or_else(|| io::Error::other("Android MainActivity is not attached"))?;
+        let vm = unsafe { JavaVM::from_raw(vm_ptr.cast()) }.map_err(io::Error::other)?;
         let mut env = vm.attach_current_thread().map_err(io::Error::other)?;
-        let activity = unsafe { JObject::from_raw(ctx.context().cast()) };
+        let activity = unsafe { JObject::from_raw(act_ptr.cast()) };
         let input = env
             .byte_array_from_slice(&bytes)
             .map_err(io::Error::other)?;
@@ -361,10 +362,11 @@ mod platform {
         if !is_protected(&bytes) {
             return Ok(bytes);
         }
-        let ctx = ndk_context::android_context();
-        let vm = unsafe { JavaVM::from_raw(ctx.vm().cast()) }.map_err(io::Error::other)?;
+        let (vm_ptr, act_ptr) = crate::android_activity()
+            .ok_or_else(|| io::Error::other("Android MainActivity is not attached"))?;
+        let vm = unsafe { JavaVM::from_raw(vm_ptr.cast()) }.map_err(io::Error::other)?;
         let mut env = vm.attach_current_thread().map_err(io::Error::other)?;
-        let activity = unsafe { JObject::from_raw(ctx.context().cast()) };
+        let activity = unsafe { JObject::from_raw(act_ptr.cast()) };
         let input = env
             .byte_array_from_slice(&bytes)
             .map_err(io::Error::other)?;

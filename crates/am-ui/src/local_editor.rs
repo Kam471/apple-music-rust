@@ -493,10 +493,10 @@ fn open_dialog(_title: &str, _extensions: &[&str]) -> Option<PathBuf> {
     use jni::objects::{JObject, JString, JValue};
     use jni::JavaVM;
 
-    let ctx = ndk_context::android_context();
-    let vm = unsafe { JavaVM::from_raw(ctx.vm().cast()) }.ok()?;
+    let (vm_ptr, act_ptr) = am_platform::android_activity()?;
+    let vm = unsafe { JavaVM::from_raw(vm_ptr.cast()) }.ok()?;
     let mut env = vm.attach_current_thread().ok()?;
-    let activity = unsafe { JObject::from_raw(ctx.context().cast()) };
+    let activity = unsafe { JObject::from_raw(act_ptr.cast()) };
     let mime = env.new_string("*/*").ok()?;
     let result = env
         .call_method(

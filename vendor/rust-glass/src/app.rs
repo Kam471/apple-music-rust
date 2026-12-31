@@ -423,26 +423,47 @@ pub fn android_ime_key(keycode: i32) {
     }
 }
 
+/// Returns the `(JavaVM*, activity jobject)` for the current Android `MainActivity`.
+#[cfg(target_os = "android")]
+pub(crate) fn android_activity() -> Option<(*mut std::ffi::c_void, *mut std::ffi::c_void)> {
+    let app = ANDROID_APP
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .clone()?;
+    Some((app.vm_as_ptr(), app.activity_as_ptr()))
+}
+
 #[cfg(target_os = "android")]
 fn android_show_keyboard(show: bool) {
-    let ctx = ndk_context::android_context();
-    let Ok(vm) = (unsafe { jni::JavaVM::from_raw(ctx.vm().cast()) }) else {
+    let Some((vm_ptr, act_ptr)) = android_activity() else {
+        log::warn!("android_show_keyboard: ANDROID_APP not set");
         return;
     };
-    let Ok(mut env) = vm.attach_current_thread() else {
-        return;
+    let vm = match unsafe { jni::JavaVM::from_raw(vm_ptr.cast()) } {
+        Ok(vm) => vm,
+        Err(e) => {
+            log::warn!("android_show_keyboard: JavaVM error: {e}");
+            return;
+        }
     };
-    let activity = unsafe { jni::objects::JObject::from_raw(ctx.context().cast()) };
-    if env
-        .call_method(
-            &activity,
-            "showSoftKeyboard",
-            "(Z)V",
-            &[jni::objects::JValue::Bool(jni::sys::jboolean::from(show))],
-        )
-        .is_err()
-    {
+    let mut env = match vm.attach_current_thread() {
+        Ok(env) => env,
+        Err(e) => {
+            log::warn!("android_show_keyboard: attach_current_thread error: {e}");
+            return;
+        }
+    };
+    let activity = unsafe { jni::objects::JObject::from_raw(act_ptr.cast()) };
+    if let Err(e) = env.call_method(
+        &activity,
+        "showSoftKeyboard",
+        "(Z)V",
+        &[jni::objects::JValue::Bool(jni::sys::jboolean::from(show))],
+    ) {
         let _ = env.exception_clear();
+        log::warn!("android_show_keyboard({show}) JNI error: {e}");
+    } else {
+        log::info!("android_show_keyboard({show}) dispatched");
     }
 }
 
@@ -842,16 +863,18 @@ impl<A: App> Host<A> {
             match self.ctx.ime_area {
                 Some(r) => {
                     if live.ime.is_none() {
+                        #[cfg(not(target_os = "android"))]
                         live.window.set_ime_allowed(true);
+                        #[cfg(target_os = "android")]
+                        android_show_keyboard(true);
                     }
-                    #[cfg(target_os = "android")]
-                    android_show_keyboard(true);
                     live.window.set_ime_cursor_area(
                         LogicalPosition::new(r.min.x, r.min.y),
                         LogicalSize::new(r.width().max(1.0), r.height().max(1.0)),
                     );
                 }
                 None => {
+                    #[cfg(not(target_os = "android"))]
                     live.window.set_ime_allowed(false);
                     #[cfg(target_os = "android")]
                     android_show_keyboard(false);
@@ -1116,11 +1139,15 @@ impl<A: App> ApplicationHandler<HostEvent> for Host<A> {
     }
 
     fn resumed(&mut self, el: &ActiveEventLoop) {
-        if self.live.is_some() {
+        if let Some(_live) = &mut self.live {
             // Android gave the window a new surface.
             #[cfg(target_os = "android")]
             {
+                _live.ime = None;
                 self.surface_taken = false;
+                self.last = Instant::now();
+                self.was_animating = false;
+                self.next_frame = None;
                 self.update_suspension();
             }
             #[cfg(target_os = "android")]
@@ -1232,6 +1259,7 @@ impl<A: App> ApplicationHandler<HostEvent> for Host<A> {
                     // field still focused: a tap asks for it again.
                     if cfg!(target_os = "android") && t.phase == P::Ended {
                         live.ime = None;
+                        self.redraw = true;
                     }
                     if matches!(t.phase, P::Ended | P::Cancelled) {
                         live.finger = None;
@@ -1475,8 +1503,31 @@ fn open_url(url: &str) {
     let r = std::process::Command::new("rundll32").args(["url.dll,FileProtocolHandler", &u]).spawn();
     #[cfg(target_os = "macos")]
     let r = std::process::Command::new("open").arg(&u).spawn();
-    #[cfg(not(any(target_os = "windows", target_os = "macos")))]
+    #[cfg(target_os = "android")]
+    {
+        if let Some((vm_ptr, act_ptr)) = android_activity() {
+            if let Ok(vm) = unsafe { jni::JavaVM::from_raw(vm_ptr.cast()) } {
+                if let Ok(mut env) = vm.attach_current_thread() {
+                    let activity = unsafe { jni::objects::JObject::from_raw(act_ptr.cast()) };
+                    if let Ok(jurl) = env.new_string(&u) {
+                        if let Err(e) = env.call_method(
+                            &activity,
+                            "openUrl",
+                            "(Ljava/lang/String;)Z",
+                            &[jni::objects::JValue::Object(&jurl)],
+                        ) {
+                            let _ = env.exception_clear();
+                            log::warn!("could not open {u}: {e}");
+                        }
+                    }
+                }
+            }
+        }
+        return;
+    }
+    #[cfg(not(any(target_os = "windows", target_os = "macos", target_os = "android")))]
     let r = std::process::Command::new("xdg-open").arg(&u).spawn();
+    #[cfg(not(target_os = "android"))]
     match r {
         // Waiting for it keeps no finished process around on Linux.
         Ok(mut child) => {
