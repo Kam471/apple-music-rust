@@ -217,8 +217,14 @@ fn order(tracks: &[Track], sort: PlaylistSort) -> Vec<usize> {
     out
 }
 
-#[cfg(test)]
-pub fn sorted(tracks: &[Track], sort: PlaylistSort) -> Vec<Track> {
+pub(crate) fn sorted(tracks: &[Track], sort: PlaylistSort) -> Vec<Track> {
+    if sort.key == SortKey::Added {
+        return if sort.descending {
+            tracks.iter().rev().cloned().collect()
+        } else {
+            tracks.to_vec()
+        };
+    }
     order(tracks, sort)
         .into_iter()
         .map(|i| tracks[i].clone())

@@ -510,7 +510,7 @@ pub enum Message {
         id: String,
         result: Result<(), String>,
     },
-    /// Opens a playlist and starts it as soon as its first page is in.
+    /// Plays an open playlist or starts it when all its pages are in.
     PlayPlaylist {
         id: String,
         shuffle: bool,
@@ -1464,6 +1464,7 @@ pub struct App {
     /// ID of tracks whose removal from the library is still running.
     removal_pending: HashSet<String>,
     local_covers: HashMap<i64, Artwork>,
+    cover_uploads: HashMap<String, playlist_cover::Upload>,
     local_editor: local_editor::LocalEditor,
     pub(crate) new_playlist: NewPlaylist,
     /// Room taken on the disk, once measured.
@@ -1751,6 +1752,7 @@ impl App {
             removal_pending: HashSet::new(),
             uploads: std::collections::HashMap::new(),
             local_covers: HashMap::new(),
+            cover_uploads: HashMap::new(),
             local_editor: Default::default(),
             new_playlist: NewPlaylist::default(),
             storage: None,
@@ -1989,6 +1991,7 @@ impl App {
     /// Drops the detail working set when its route is left. Returning to the
     /// route loads a fresh page instead of retaining hidden pagination.
     fn invalidate_detail(&mut self) {
+        self.play_after_load = None;
         self.playlist_refresh = None;
         self.library_cache.opening = None;
         self.detail_generation += 1;
@@ -2005,6 +2008,10 @@ impl App {
 
     /// Makes `owner` the playlist being loaded and drops older page requests.
     fn replace_detail(&mut self, owner: Option<String>) {
+        // The first page also replaces the detail, keeping the same owner.
+        if self.detail_owner != owner {
+            self.play_after_load = None;
+        }
         self.playlist_refresh = None;
         self.library_cache.opening = None;
         if owner.is_none() {
@@ -2071,6 +2078,7 @@ impl App {
     /// Drops what was read from the account: it is another one, or none.
     fn forget_account_library(&mut self) {
         self.library_cache.leave();
+        self.cover_uploads.clear();
         self.pinned_songs.clear();
         self.song_pin_pending.clear();
         if self
@@ -2423,17 +2431,8 @@ impl App {
                         .iter()
                         .any(|playlist| playlist.id.0.as_str() == open.id.as_str())
             });
-        let artworks: Vec<Artwork> = if playlists_changed {
-            snapshot
-                .playlists
-                .iter()
-                .filter_map(|playlist| playlist.artwork.clone())
-                .collect()
-        } else {
-            Vec::new()
-        };
         if playlists_changed {
-            self.playlists = snapshot.playlists.clone();
+            self.playlists = snapshot.playlists;
             self.refresh_playlist_links();
         }
         let mut folders_changed = false;
@@ -2463,16 +2462,8 @@ impl App {
             playlists_changed || folders_changed || (pins_changed && self.pin_pending.is_empty()),
             playlists_changed,
         );
-        let mut tasks = Vec::new();
-        if playlists_changed {
-            tasks.push(self.prefetch_artworks(artworks));
-        }
-        if let Some(open) = snapshot.open_playlist {
-            // The request may have started before the user changed screens.
-            // Never navigate away or replace a page the user left behind.
-            if !open_is_current {
-                return Task::batch(tasks);
-            }
+        // Never navigate away or replace a page the user left behind.
+        if let Some(open) = snapshot.open_playlist.filter(|_| open_is_current) {
             if missing_open {
                 let title = if self.detail_title.is_empty() {
                     open.id.clone()
@@ -2483,17 +2474,38 @@ impl App {
                 self.detail_loading = false;
                 self.detail_playlist = None;
                 self.status = Some(fill("Playlist removed by another device: {0}", &[&title]));
-                tasks.push(Task::done(Message::Navigate(Screen::Playlists)));
-            } else if self.open_playlist_changed(&open)
+                return Task::done(Message::Navigate(Screen::Playlists));
+            }
+            if self.open_playlist_changed(&open)
                 || (open.result.is_err() && self.detail_playlist.is_none())
             {
-                tasks.push(self.refresh_playlist(open));
+                return self.refresh_playlist(open);
             }
         }
-        Task::batch(tasks)
+        Task::none()
     }
 
     fn update(&mut self, message: Message) -> Task<Message> {
+        // An explicit playback choice takes precedence over a playlist still loading.
+        if self.play_after_load.is_some()
+            && matches!(
+                &message,
+                Message::PlayTrack(_)
+                    | Message::PlayFound { .. }
+                    | Message::PlayTracks { .. }
+                    | Message::PlayShuffled(_)
+                    | Message::PlayQueued(_)
+                    | Message::PlayStation(_)
+                    | Message::PlaySavedStation(_)
+                    | Message::PlayRadio(_)
+                    | Message::Next
+                    | Message::Previous
+                    | Message::TogglePlay
+                    | Message::Pause
+            )
+        {
+            self.play_after_load = None;
+        }
         match message {
             // The media keys still arrive while the app is closed off.
             Message::TogglePlay | Message::Next | Message::Previous
@@ -2683,8 +2695,7 @@ impl App {
             Message::TrackMenu(message) => return self.update_track_menu(message),
             Message::Collection(message) => return self.update_collection_menu(message),
             Message::PlayPlaylist { id, shuffle } => {
-                self.play_after_load = Some((id.clone(), shuffle));
-                return Task::done(Message::OpenPlaylist(id));
+                return self.request_playlist_play(id, shuffle)
             }
             message @ (Message::LoadCollections
             | Message::CollectionsLoaded(_)
@@ -3360,6 +3371,7 @@ impl App {
                     }
                     Err(error) => {
                         self.detail_loading = false;
+                        self.play_after_load = None;
                         tracing::error!(playlist_id = %id, %error, "loading the playlist failed");
                         self.error = Some(error);
                     }
@@ -3422,9 +3434,6 @@ impl App {
                         self.detail_next = next.clone();
                         self.detail_tracks.extend(tracks);
                         self.detail_loading = next.is_some();
-                        if next.is_none() {
-                            self.remember_open_playlist();
-                        }
                         if let Some(next) = next {
                             return Task::done(Message::LoadPlaylistPage {
                                 generation,
@@ -3432,9 +3441,12 @@ impl App {
                                 next,
                             });
                         }
+                        self.remember_open_playlist();
+                        return self.play_requested_playlist();
                     }
                     Err(error) => {
                         self.detail_loading = false;
+                        self.play_after_load = None;
                         tracing::error!(playlist_id = %id, %error, "playlist page failed");
                         self.error = Some(error);
                     }
@@ -5500,6 +5512,11 @@ impl App {
     /// The cover of the open album or playlist. Without one of its own, that
     /// of its first song that has one.
     pub(crate) fn page_artwork(&self) -> Option<&Artwork> {
+        if let Screen::Playlist(id) = &self.screen {
+            if let Some(upload) = self.cover_uploads.get(id) {
+                return Some(&upload.preview);
+            }
+        }
         if let Screen::Artist(name) = &self.screen {
             if let Some(page) = self.artists.pages.get(name) {
                 return page.portrait.as_ref();
