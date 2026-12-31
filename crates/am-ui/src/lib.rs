@@ -414,6 +414,7 @@ pub enum Message {
     /// Confirmed in the dialog: removes the local song and its cloud twin.
     RemoveTrackFromLibrary(Box<Track>),
     TrackRemovalFinished {
+        account: u64,
         id: String,
         result: Result<String, String>,
     },
@@ -2137,6 +2138,7 @@ impl App {
         self.library.account_tracks.clear();
         self.library.account_albums = None;
         self.library_items.forget();
+        self.removal_pending.clear();
         self.artist_pictures.forget();
         self.account_songs_read = false;
         self.library_lists.forget();
@@ -2561,6 +2563,7 @@ impl App {
             Message::Forward => return self.forward(),
             Message::Editor(message) => return self.update_local_editor(message),
             Message::RemoveTrackFromLibrary(track) => {
+                let account = self.library_items.generation();
                 let id = track.id.0.clone();
                 // Clicked twice: the first request is still on its way.
                 if !self.removal_pending.insert(id.clone()) {
@@ -2578,10 +2581,26 @@ impl App {
                             .map_err(|error| library_items::not_removed(&error))?;
                         Ok(fill("“{0}” removed from the library", &[&title]))
                     },
-                    move |result| Message::TrackRemovalFinished { id, result },
+                    move |result| Message::TrackRemovalFinished {
+                        account,
+                        id,
+                        result,
+                    },
                 );
             }
-            Message::TrackRemovalFinished { id, result } => {
+            Message::TrackRemovalFinished {
+                account,
+                id,
+                result,
+            } => {
+                if account != self.library_items.generation() {
+                    // The local catalogue is shared. A deleted local row still
+                    // needs a refresh, without editing the new account.
+                    if result.is_ok() && am_catalog::is_local(&id) {
+                        return Task::done(Message::RefreshLibrary);
+                    }
+                    return Task::none();
+                }
                 self.removal_pending.remove(&id);
                 match result {
                     Ok(status) => {
