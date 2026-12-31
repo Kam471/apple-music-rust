@@ -436,11 +436,15 @@ impl GlassApp {
                 self.discord_settings(ui, app, &config, app.discord_status);
             }
             Page::Shortcuts => {
-                let (buttons, speed) = {
+                let (buttons, speed, double_click) = {
                     let config = app.services.config.lock();
-                    (config.ui.mouse_buttons, config.ui.wheel_speed)
+                    (
+                        config.ui.mouse_buttons,
+                        config.ui.wheel_speed,
+                        config.ui.double_click_songs,
+                    )
                 };
-                self.mouse_settings(ui, buttons, speed);
+                self.mouse_settings(ui, buttons, speed, double_click);
                 keyboard_shortcuts(ui);
             }
             Page::Advanced => group(ui, "", |ui| {

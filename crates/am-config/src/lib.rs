@@ -704,6 +704,9 @@ pub struct UiConfig {
     pub mouse_buttons: MouseButtons,
     #[serde(skip_serializing_if = "is_default")]
     pub wheel_speed: WheelSpeed,
+    /// A single mouse click focuses the song instead of starting playback.
+    #[serde(skip_serializing_if = "is_default")]
+    pub double_click_songs: bool,
     /// The window hides behind an icon next to the clock when it is closed, and
     /// when it is minimised. Written only when on, for the same reason.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
@@ -747,6 +750,7 @@ impl Default for UiConfig {
             square_covers: false,
             mouse_buttons: MouseButtons::default(),
             wheel_speed: WheelSpeed::default(),
+            double_click_songs: false,
             close_to_tray: false,
             minimise_to_tray: false,
             language: None,
@@ -1292,6 +1296,18 @@ mod tests {
         cfg.save(&path).expect("save");
         let read = Config::load_strict(&path).expect("load");
         assert_eq!(read.ui.playlist_sort, cfg.ui.playlist_sort);
+    }
+
+    #[test]
+    fn double_click_is_opt_in_and_round_trips() {
+        let mut config: Config = toml::from_str("[ui]").unwrap();
+        assert!(!config.ui.double_click_songs);
+        assert!(!toml::to_string(&config)
+            .unwrap()
+            .contains("double_click_songs"));
+        config.ui.double_click_songs = true;
+        let restored: Config = toml::from_str(&toml::to_string(&config).unwrap()).unwrap();
+        assert!(restored.ui.double_click_songs);
     }
 
     #[test]
