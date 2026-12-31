@@ -284,6 +284,10 @@ impl App {
                 }
                 self.library.account_tracks = tracks;
                 self.rebuild_library_tracks();
+                // Favourites can arrive before the library rows they mark.
+                if !self.favourites.is_empty() {
+                    self.rebuild_favourites();
+                }
                 true
             }
             Items::Albums(albums) => {
@@ -305,12 +309,14 @@ impl App {
                 self.freshen(&mut tracks);
                 self.account_favourites_complete = complete;
                 // A partial answer adds songs but takes none away.
-                if !complete {
-                    for known in self.account_favourites.iter().flatten() {
-                        if !tracks.iter().any(|track| track.id == known.id) {
-                            tracks.push(known.clone());
-                        }
-                    }
+                if let Some(known) = self.account_favourites.as_ref().filter(|_| !complete) {
+                    let mut seen: std::collections::HashSet<_> =
+                        tracks.iter().map(|track| track.id.as_str()).collect();
+                    let missing: Vec<_> = known
+                        .iter()
+                        .filter(|track| seen.insert(track.id.as_str()))
+                        .collect();
+                    tracks.extend(missing.into_iter().cloned());
                 }
                 let changed = self.account_favourites.as_ref() != Some(&tracks);
                 if complete {

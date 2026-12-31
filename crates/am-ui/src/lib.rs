@@ -2125,37 +2125,11 @@ impl App {
     /// consistent whichever row is being drawn.
     fn rebuild_favourites(&mut self) {
         self.smart.library_changed();
-        let mut favourites = self.local_favourites.clone();
-        if let Some(account) = &self.account_favourites {
-            for track in account {
-                if !favourites
-                    .iter()
-                    .any(|existing| Self::same_song(existing, track))
-                {
-                    favourites.push(track.clone());
-                }
-            }
-        }
-        let mut ids: HashSet<String> = favourites.iter().map(|track| track.id.0.clone()).collect();
-        // Twins always share title and artist, so bucketing by those turns the
-        // favourites x library comparison (millions of lower-casing pairs on a
-        // big library) into a handful of comparisons per favourite.
-        let key = |track: &Track| (track.title.to_lowercase(), track.artist.to_lowercase());
-        let mut buckets: HashMap<(String, String), Vec<&Track>> = HashMap::new();
-        for track in self.library.tracks.iter().chain(favourites.iter()) {
-            buckets.entry(key(track)).or_default().push(track);
-        }
-        for favourite in &favourites {
-            if let Some(candidates) = buckets.get(&key(favourite)) {
-                for track in candidates {
-                    if Self::same_song(favourite, track) {
-                        ids.insert(track.id.0.clone());
-                    }
-                }
-            }
-        }
-        self.favourite_ids = ids;
-        self.favourites = favourites;
+        (self.favourites, self.favourite_ids) = merge_favourites(
+            &self.local_favourites,
+            self.account_favourites.as_deref().unwrap_or_default(),
+            &self.library.tracks,
+        );
         self.lastfm_favourites_loaded();
     }
 
@@ -5107,6 +5081,47 @@ async fn download_artwork(
     (cache_key, bytes)
 }
 
+/// Keep the first row for display, but a heart belongs to every explicit
+/// favourite ID, including a cloud song hidden behind a local copy.
+fn merge_favourites(
+    local: &[Track],
+    account: &[Track],
+    library: &[Track],
+) -> (Vec<Track>, HashSet<String>) {
+    if local.is_empty() && account.is_empty() {
+        return (Vec::new(), HashSet::new());
+    }
+    let mut rows = local.to_vec();
+    let mut ids = HashSet::with_capacity(local.len() + account.len());
+    // Only favourites need an index. The library can be much larger.
+    let key = |t: &Track| (t.title.to_lowercase(), t.artist.to_lowercase());
+    let mut named: HashMap<_, Vec<&Track>> = HashMap::new();
+    for track in local {
+        ids.insert(track.id.0.clone());
+        named.entry(key(track)).or_default().push(track);
+    }
+    for track in account {
+        if !ids.insert(track.id.0.clone()) {
+            continue;
+        }
+        let candidates = named.entry(key(track)).or_default();
+        if !candidates.iter().any(|other| App::same_song(other, track)) {
+            candidates.push(track);
+            rows.push(track.clone());
+        }
+    }
+    for track in library {
+        if !ids.contains(track.id.as_str())
+            && named.get(&key(track)).is_some_and(|candidates| {
+                candidates.iter().any(|other| App::same_song(other, track))
+            })
+        {
+            ids.insert(track.id.0.clone());
+        }
+    }
+    (rows, ids)
+}
+
 /// Merges the two library sources without duplicating a local/cloud twin.
 fn merge_library_tracks(local: &[Track], account: &[Track]) -> (Vec<Track>, HashSet<String>) {
     let mut tracks = local.to_vec();
@@ -5663,6 +5678,30 @@ mod account_sync_tests {
     }
 
     #[test]
+    fn favourite_twins_share_a_heart_even_when_the_library_only_shows_one_copy() {
+        let local = track("local:1", "Song", 180_000);
+        let cloud = track("42", "SONG", 180_001);
+        let duplicate = track("42", "Updated metadata", 180_001);
+        let other = track("43", "Other", 190_000);
+        let library = [
+            local.clone(),
+            track("i.own", "Song", 183_000),
+            track("i.live", "Song", 183_001),
+        ];
+        let (rows, ids) = merge_favourites(
+            std::slice::from_ref(&local),
+            &[cloud, duplicate, other.clone()],
+            &library,
+        );
+        assert_eq!(rows, [local, other]);
+        assert_eq!(
+            ids,
+            ["local:1", "42", "43", "i.own"].map(str::to_owned).into()
+        );
+        assert_eq!(merge_favourites(&[], &[], &library), Default::default());
+    }
+
+    #[test]
     fn cloud_refresh_keeps_the_local_twin_and_adds_new_cloud_rows() {
         let local = track("local:1", "Song", 1_000);
         let cloud_twin = track("i.cloud", "Song", 1_000);
@@ -5675,6 +5714,33 @@ mod account_sync_tests {
         let (_, shared) = merge_library_tracks(&local, &[track("i.cloud", "Song", 1_000)]);
         assert!(shared.contains("local:1") && shared.len() == 1);
         assert_eq!(merged[1].id, new_cloud.id);
+    }
+
+    #[tokio::test]
+    async fn favourites_received_first_mark_late_library_rows_and_preserve_partial_answers() {
+        let (mut app, _) = App::new(crate::glass::preview_tests::services().await);
+        let favourites = |tracks, complete| {
+            Ok(Items::Favourites(am_catalog::AppleFavourites {
+                tracks,
+                complete,
+            }))
+        };
+        let song = track("42", "Song", 180_000);
+        app.receive(List::Favourites, favourites(vec![song.clone()], true));
+        app.receive(
+            List::Songs,
+            Ok(Items::Songs(vec![track("i.other", "Song", 180_000)])),
+        );
+        assert!(app.favourite_ids.contains("i.other"));
+        let more = track("43", "Other", 180_000);
+        app.receive(List::Favourites, favourites(vec![more.clone()], false));
+        assert_eq!(app.favourites, [more.clone(), song]);
+        assert!(app.favourite_ids.contains("i.other"));
+        app.receive(List::Favourites, favourites(vec![more], true));
+        assert!(!app.favourite_ids.contains("i.other"));
+        assert!(!app.favourite_ids.contains("42"));
+        assert!(app.favourite_ids.contains("43"));
+        app.services.engine.shutdown();
     }
 
     #[test]
