@@ -3,6 +3,8 @@
 //! Deliberately transport-agnostic: nothing here knows about playback. The audio
 //! engine talks to the database only between tracks, never from the audio callback.
 
+pub mod listening;
+
 use std::collections::HashMap;
 use std::path::Path;
 
@@ -97,6 +99,8 @@ pub struct Play {
 pub struct PlaySummary {
     pub plays: i64,
     pub unique: usize,
+    pub listened_ms: u64,
+    pub finished: i64,
     pub top: Vec<(String, i64)>,
 }
 
@@ -146,6 +150,28 @@ pub fn playlist_cover_key(row: i64) -> String {
 #[derive(Debug, Clone)]
 pub struct Db {
     pool: SqlitePool,
+}
+
+/// The history row belonging to one playback, including consecutive plays of
+/// the same song. Consuming it prevents a second finish. This is never restored
+/// from an older history row or a saved queue.
+pub struct StartedPlay {
+    db: Db,
+    row: i64,
+}
+
+impl StartedPlay {
+    pub async fn finish(self, heard: std::time::Duration, completed: bool) -> Result<(), DbError> {
+        // A clear during playback removes the row. Never recreate it on exit.
+        let ms = i64::try_from(heard.as_millis()).unwrap_or(i64::MAX);
+        sqlx::query("UPDATE plays SET ms_played = ?1, completed = ?2 WHERE id = ?3")
+            .bind(ms)
+            .bind(i64::from(completed))
+            .bind(self.row)
+            .execute(self.db.pool())
+            .await?;
+        Ok(())
+    }
 }
 
 impl Db {
@@ -520,7 +546,9 @@ impl Db {
         // read those totals even when only the counts were requested.
         let mut query = sqlx::QueryBuilder::new(
             "SELECT entity_id, COUNT(*) AS n, SUM(COUNT(*)) OVER () AS total,
-                    COUNT(*) OVER () AS items
+                    COUNT(*) OVER () AS items,
+                    SUM(SUM(MAX(ms_played, 0))) OVER () AS heard,
+                    SUM(SUM(ms_played > 0 AND completed = 1)) OVER () AS finished
              FROM plays WHERE entity_kind = ",
         );
         query.push_bind(entity_kind);
@@ -546,6 +574,8 @@ impl Db {
         Ok(PlaySummary {
             plays: first.get("total"),
             unique: first.get::<i64, _>("items") as usize,
+            listened_ms: first.get::<i64, _>("heard") as u64,
+            finished: first.get("finished"),
             top: rows
                 .iter()
                 .take(limit as usize)
@@ -592,6 +622,14 @@ impl Db {
 
     // -- history ---------------------------------------------------------
 
+    pub async fn begin_play(&self, kind: &str, id: &str) -> Result<StartedPlay, DbError> {
+        let row = self.insert_play(kind, id, 0, false).await?;
+        Ok(StartedPlay {
+            db: self.clone(),
+            row,
+        })
+    }
+
     pub async fn record_play(
         &self,
         entity_kind: &str,
@@ -599,7 +637,19 @@ impl Db {
         ms: u64,
         completed: bool,
     ) -> Result<(), DbError> {
-        sqlx::query(
+        self.insert_play(entity_kind, entity_id, ms, completed)
+            .await?;
+        Ok(())
+    }
+
+    async fn insert_play(
+        &self,
+        entity_kind: &str,
+        entity_id: &str,
+        ms: u64,
+        completed: bool,
+    ) -> Result<i64, DbError> {
+        let inserted = sqlx::query(
             "INSERT INTO plays (entity_kind, entity_id, played_at, ms_played, completed)
              VALUES (?1, ?2, datetime('now'), ?3, ?4)",
         )
@@ -609,7 +659,7 @@ impl Db {
         .bind(i64::from(completed))
         .execute(&self.pool)
         .await?;
-        Ok(())
+        Ok(inserted.last_insert_rowid())
     }
 
     /// Most recently played entity ids (already de-duplicated, newest first).
@@ -1281,6 +1331,38 @@ mod tests {
         let rows = db.list_local_tracks().await.expect("list");
         assert_eq!(rows[0].codec, Codec::Flac);
         assert_eq!(rows[0].sample_rate, 96_000);
+    }
+
+    #[tokio::test]
+    async fn listening_time_only_updates_the_play_that_started_it() {
+        use std::time::Duration;
+        let db = Db::open_memory().await.unwrap();
+        db.record_play("track", "same", 0, false).await.unwrap();
+        let first = db.begin_play("track", "same").await.unwrap();
+        let second = db.begin_play("track", "same").await.unwrap();
+        second.finish(Duration::from_secs(12), false).await.unwrap();
+        first.finish(Duration::from_secs(80), true).await.unwrap();
+        let rows: Vec<(i64, bool)> =
+            sqlx::query_as("SELECT ms_played, completed FROM plays ORDER BY id")
+                .fetch_all(db.pool())
+                .await
+                .unwrap();
+        assert_eq!(rows, [(0, false), (80_000, true), (12_000, false)]);
+
+        let total = db.play_summary("track", None, 0).await.unwrap();
+        assert_eq!(
+            (total.plays, total.listened_ms, total.finished),
+            (3, 92_000, 1)
+        );
+        let late = db.begin_play("track", "same").await.unwrap();
+        db.clear_history().await.unwrap();
+        db.record_play("track", "same", 0, false).await.unwrap();
+        late.finish(Duration::from_secs(20), true).await.unwrap();
+        let rows: Vec<(i64, bool)> = sqlx::query_as("SELECT ms_played, completed FROM plays")
+            .fetch_all(db.pool())
+            .await
+            .unwrap();
+        assert_eq!(rows, [(0, false)]);
     }
 
     #[tokio::test]
