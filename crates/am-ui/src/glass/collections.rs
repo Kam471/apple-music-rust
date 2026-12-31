@@ -162,16 +162,12 @@ impl GlassApp {
     /// Asks for the artists and the album of a song, unless they are known or
     /// on their way. After a failure they are asked for again, but not at once.
     pub(super) fn request_links(&mut self, app: &App, track: &am_core::Track) {
-        const AGAIN: std::time::Duration = std::time::Duration::from_secs(15);
         let id = &track.id.0;
         let radio = am_applemusic::radio::is_radio(id);
         if radio || am_catalog::is_local(id) || app.links_for(track).is_some() {
             return;
         }
-        self.links_requested.retain(|_, at| at.elapsed() < AGAIN);
-        if !self.links_requested.contains_key(id) {
-            self.links_requested
-                .insert(id.clone(), std::time::Instant::now());
+        if self.links_requested.links(id) {
             self.send(Message::LoadTrackLinks(id.clone()));
         }
     }

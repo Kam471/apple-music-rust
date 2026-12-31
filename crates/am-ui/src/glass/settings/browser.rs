@@ -132,6 +132,7 @@ fn find(query: &str) -> Vec<Hit> {
                 "Window Buttons",
                 "Window Corners",
                 "Square Covers",
+                "Sidebar",
                 "Font",
                 "Emoji",
             ],
@@ -173,7 +174,6 @@ fn find(query: &str) -> Vec<Hit> {
                 "Queue in 3D",
                 "Covers in the Middle",
                 "Lyrics in the Middle",
-                "Sidebar",
             ],
             Library => &[
                 "Music Folders",
@@ -664,6 +664,8 @@ mod tests {
             ("schermo intero", Page::Immersive, "Open in Full Screen"),
             ("fullscreen", Page::Immersive, "Open in Full Screen"),
             ("album artwork", Page::Appearance, "Square Covers"),
+            ("barra laterale", Page::Appearance, "Sidebar"),
+            ("hide pages", Page::Appearance, "Sidebar"),
             ("tray", Page::General, "Keep Running When Closed"),
             ("minimize tray", Page::General, "Hide When Minimised"),
         ] {
@@ -688,6 +690,7 @@ mod tests {
             for (page, key) in [
                 (Page::Shortcuts, "Keyboard Shortcuts"),
                 (Page::Library, "Remember Library"),
+                (Page::Appearance, "Sidebar"),
             ] {
                 assert!(find(key)
                     .iter()
