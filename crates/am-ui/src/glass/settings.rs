@@ -286,6 +286,8 @@ fn keyboard_shortcuts(ui: &mut Ui) {
         shortcut(ui, tr("Seek 5 Seconds"), "← / →");
         shortcut(ui, tr("Volume"), "+ / −");
         shortcut(ui, tr("Mute"), "M");
+        #[cfg(windows)]
+        shortcut(ui, tr("Switch to Mini Player"), "Ctrl + Shift + M");
         shortcut(ui, tr("Shuffle"), "S");
         shortcut(ui, tr("Repeat"), "R");
     });
