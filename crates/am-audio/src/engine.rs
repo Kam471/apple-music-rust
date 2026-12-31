@@ -662,9 +662,8 @@ pub struct Mixer {
     splice: Option<u64>,
     /// True when `b` is queued for zero-fade gapless handoff at `a`'s EOF.
     gapless_pending: bool,
-    /// Set by the audio callback after swapping `b` into `a`, cleared by control loop.
-    gapless_swapped: bool,
-    /// Retired `a` deck parked here so deallocation happens off the audio thread.
+    /// An unannounced gapless handoff. The control thread takes the previous
+    /// deck before arming another swap, so the callback never frees it.
     retired: Option<Arc<Deck>>,
     volume: f32,
     scratch_a: Vec<u8>,
@@ -688,7 +687,6 @@ impl Mixer {
             fade: None,
             splice: None,
             gapless_pending: false,
-            gapless_swapped: false,
             retired: None,
             volume,
             scratch_a: Vec::new(),
@@ -708,7 +706,7 @@ impl Mixer {
     /// on the audio thread. When `exact` is `Some`, exclusive mode requires an exact
     /// device format match before swapping.
     fn swap_gapless(&mut self, exact: Option<DeviceFormat>) -> Option<Arc<Deck>> {
-        if !self.gapless_pending || self.fade.is_some() {
+        if !self.gapless_pending || self.fade.is_some() || self.retired.is_some() {
             return None;
         }
         let a = self.a.as_ref()?;
@@ -730,13 +728,7 @@ impl Mixer {
             return None;
         }
         self.gapless_pending = false;
-        self.gapless_swapped = true;
-        // Park the old deck for the control loop to drop (never free on callback).
-        let old = std::mem::replace(&mut self.a, self.b.take());
-        if let Some(prev) = self.retired.replace(old?) {
-            // Unlikely back-to-back swap before a tick; keep retiring safe.
-            drop(prev);
-        }
+        self.retired = std::mem::replace(&mut self.a, self.b.take());
         self.a.clone()
     }
 
@@ -1511,7 +1503,6 @@ fn control_loop(
                     m.b = None;
                     m.splice = None;
                     m.gapless_pending = false;
-                    m.gapless_swapped = false;
                     let retired = m.retired.take();
                     drop(m);
                     drop(retired);
@@ -1579,7 +1570,6 @@ fn control_loop(
                     m.fade = None;
                     m.splice = None;
                     m.gapless_pending = false;
-                    m.gapless_swapped = false;
                     m.retired.take()
                 };
                 drop(retired);
@@ -1655,49 +1645,7 @@ fn control_loop(
             Ok(Command::QueueBlend { .. } | Command::Crossfade(_)) if ctl.is_exclusive() => {}
             Ok(Command::QueueNext { fade, .. }) if ctl.is_exclusive() && !fade.is_zero() => {}
             Ok(Command::QueueNext { id, source, fade }) => {
-                let mut m = ctl.mixer.lock();
-                let current = m.a.as_ref().map(|deck| deck.quality);
-                if let Some(current) = current.filter(|_| m.fade.is_none()) {
-                    let quality = source.quality();
-                    let gapless = fade.is_zero();
-                    let capacity = buffer_capacity(&ctl.config);
-                    if ctl.is_exclusive() {
-                        // Exclusive gapless never resamples or alters samples. Only queue
-                        // when the next track matches the open device format exactly.
-                        let next_fmt = format_of(&quality);
-                        if next_fmt != format_of(&current) || ctl.sink_format != Some(next_fmt) {
-                            continue;
-                        }
-                        let deck = Deck::converted(source, quality, capacity);
-                        deck.begin();
-                        m.b = Some(deck);
-                        m.gapless_pending = true;
-                        m.gapless_swapped = false;
-                        drop(m);
-                        ctl.next = Some(Next {
-                            id,
-                            quality,
-                            fade,
-                            mix: None,
-                            current: None,
-                        });
-                        continue;
-                    }
-                    let source = crate::matched::matched(source, current);
-                    let deck = Deck::converted(source, quality, capacity);
-                    deck.begin();
-                    m.b = Some(deck);
-                    m.gapless_pending = gapless;
-                    m.gapless_swapped = false;
-                    drop(m);
-                    ctl.next = Some(Next {
-                        id,
-                        quality,
-                        fade,
-                        mix: None,
-                        current: None,
-                    });
-                }
+                queue_next_deck(&mut ctl, id, source, fade, &events);
             }
             Ok(Command::QueueBlend { id, blend }) => {
                 let mut m = ctl.mixer.lock();
@@ -1719,7 +1667,9 @@ fn control_loop(
                         m.b = Some(deck);
                         m.splice = Some(at);
                         m.gapless_pending = false;
+                        let retired = m.retired.take();
                         drop(m);
+                        finish_gapless(&mut ctl, &events, retired);
                         ctl.next = Some(Next {
                             id,
                             quality: blend.quality,
@@ -1814,7 +1764,6 @@ fn silence(ctl: &mut Control, events: &Sender<Event>) {
         m.fade = None;
         m.splice = None;
         m.gapless_pending = false;
-        m.gapless_swapped = false;
         m.end_seek_fade();
         (m.a.take(), m.b.take(), m.retired.take())
     };
@@ -1969,17 +1918,69 @@ impl Mixing {
     }
 }
 
-/// Drops any deck parked by a gapless callback swap and emits [`Event::NextStarted`].
-fn follow_gapless(ctl: &mut Control, events: &Sender<Event>) {
-    let (swapped, retired) = {
-        let mut m = ctl.mixer.lock();
-        let swapped = std::mem::take(&mut m.gapless_swapped);
-        (swapped, m.retired.take())
+/// Build the decoder without holding the lock the output callback takes.
+/// The previous handoff can finish while this one is being prepared.
+fn queue_next_deck(
+    ctl: &mut Control,
+    id: String,
+    source: Box<dyn TrackSource>,
+    fade: Duration,
+    events: &Sender<Event>,
+) {
+    let current = {
+        let m = ctl.mixer.lock();
+        let Some(a) = m.a.as_ref().filter(|_| m.fade.is_none()) else {
+            return;
+        };
+        a.quality
     };
+    let quality = source.quality();
+    let source = if ctl.is_exclusive() {
+        // Bit-perfect playback only accepts an exact match.
+        let format = format_of(&quality);
+        if format != format_of(&current) || ctl.sink_format != Some(format) {
+            return;
+        }
+        source
+    } else {
+        crate::matched::matched(source, current)
+    };
+    let deck = Deck::converted(source, quality, buffer_capacity(&ctl.config));
+    deck.begin();
+    let (retired, replaced) = {
+        let mut m = ctl.mixer.lock();
+        if m.fade.is_some()
+            || m.a
+                .as_ref()
+                .is_none_or(|a| format_of(&a.quality) != format_of(&current))
+        {
+            return;
+        }
+        m.splice = None;
+        m.gapless_pending = fade.is_zero();
+        (m.retired.take(), m.b.replace(deck))
+    };
+    drop(replaced);
+    finish_gapless(ctl, events, retired);
+    ctl.next = Some(Next {
+        id,
+        quality,
+        fade,
+        mix: None,
+        current: None,
+    });
+}
+
+fn follow_gapless(ctl: &mut Control, events: &Sender<Event>) {
+    let retired = ctl.mixer.lock().retired.take();
+    finish_gapless(ctl, events, retired);
+}
+
+/// The callback can only swap once per prepared deck. Drain its one
+/// retirement slot on a tick or before replacing the identity of the song.
+fn finish_gapless(ctl: &mut Control, events: &Sender<Event>, retired: Option<Arc<Deck>>) {
+    let Some(retired) = retired else { return };
     drop(retired);
-    if !swapped {
-        return;
-    }
     if let Some(next) = ctl
         .next
         .take_if(|next| next.mix.is_none() && next.fade.is_zero())
@@ -2240,7 +2241,6 @@ fn load_deck(
         m.fade = None;
         m.splice = None;
         m.gapless_pending = false;
-        m.gapless_swapped = false;
         m.a = Some(deck);
         (old, m.retired.take())
     };
@@ -2572,7 +2572,6 @@ mod tests {
         let mut out = vec![0u8; 8 * 8];
         let frames = mixer.pull(&mut out, 8);
         assert_eq!(frames, 8);
-        assert!(mixer.gapless_swapped);
         assert!(!mixer.gapless_pending);
         assert!(mixer.retired.is_some());
         assert!(mixer.b.is_none());
@@ -2581,6 +2580,58 @@ mod tests {
         let mut expected = first;
         expected.extend_from_slice(&second);
         assert_eq!(actual, expected);
+    }
+
+    #[test]
+    fn a_second_gapless_handoff_before_a_tick_preserves_both_songs() {
+        for mode in [OpenMode::Shared, OpenMode::Exclusive] {
+            let first = Deck::start(Box::new(PatternSource::new(Vec::new())), 8192);
+            first.join();
+            let second = Deck::start(Box::new(PatternSource::new(vec![0; 4])), 8192);
+            wait_for_fill(&second, 4);
+            second.join();
+            let first_held = Arc::downgrade(&first);
+            let second_held = Arc::downgrade(&second);
+            let format = format_of(&second.quality);
+            let mut ctl = control(first, second, Duration::ZERO);
+            ctl.config.mode = mode;
+            let exact = ctl.is_exclusive().then_some(format);
+            ctl.sink_format = exact;
+            let (events, seen) = std::sync::mpsc::channel();
+
+            {
+                let mut mixer = ctl.mixer.lock();
+                mixer.gapless_pending = true;
+                let deck = mixer.swap_gapless(exact).expect("second song");
+                assert_eq!(deck.take_untouched(&mut [0; 4]), 1);
+            }
+            assert!(first_held.upgrade().is_some());
+            queue_next_deck(
+                &mut ctl,
+                "3".into(),
+                Box::new(PatternSource::new(vec![0; 4])),
+                Duration::ZERO,
+                &events,
+            );
+            assert!(first_held.upgrade().is_none());
+            {
+                let mut mixer = ctl.mixer.lock();
+                wait_for_fill(mixer.b.as_ref().unwrap(), 4);
+                assert!(mixer.swap_gapless(exact).is_some());
+            }
+            assert!(second_held.upgrade().is_some());
+            follow_gapless(&mut ctl, &events);
+            follow_gapless(&mut ctl, &events);
+            assert!(second_held.upgrade().is_none());
+            let started: Vec<_> = seen
+                .try_iter()
+                .filter_map(|event| match event {
+                    Event::NextStarted { id } => Some(id),
+                    _ => None,
+                })
+                .collect();
+            assert_eq!(started, ["2", "3"]);
+        }
     }
 
     #[test]
@@ -2609,7 +2660,7 @@ mod tests {
         let mut expected = first.clone();
         expected.extend_from_slice(&second);
         assert_eq!(out, expected);
-        assert!(mixer.lock().gapless_swapped);
+        assert!(mixer.lock().retired.is_some());
 
         // Mismatched sample rate must NOT swap into the exclusive sink.
         let deck_a = Deck::start(Box::new(PatternSource::new(first.clone())), 8192);
@@ -2628,7 +2679,7 @@ mod tests {
         let mut packer = DirectPacker::new(mixer.clone(), fmt);
         let mut out = vec![0u8; 32];
         assert_eq!(packer.fill(&mut out, 8), 4);
-        assert!(!mixer.lock().gapless_swapped);
+        assert!(mixer.lock().retired.is_none());
         assert!(mixer.lock().b.is_some());
     }
 
