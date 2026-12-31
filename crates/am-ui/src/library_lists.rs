@@ -138,6 +138,17 @@ impl Lists {
     }
 }
 
+/// The live answer keeps its order and metadata in either arrival order.
+/// A partial answer can add a heart, but cannot take one away.
+pub(crate) fn add_missing_favourites(tracks: &mut Vec<Track>, known: &[Track]) {
+    let mut seen: std::collections::HashSet<_> = tracks.iter().map(|t| t.id.as_str()).collect();
+    let missing: Vec<_> = known
+        .iter()
+        .filter(|t| seen.insert(t.id.as_str()))
+        .collect();
+    tracks.extend(missing.into_iter().cloned());
+}
+
 fn lists_of(scope: SyncScope) -> impl Iterator<Item = List> {
     LISTS.into_iter().filter(move |list| match list {
         List::Songs => scope.songs,
@@ -310,13 +321,7 @@ impl App {
                 self.account_favourites_complete = complete;
                 // A partial answer adds songs but takes none away.
                 if let Some(known) = self.account_favourites.as_ref().filter(|_| !complete) {
-                    let mut seen: std::collections::HashSet<_> =
-                        tracks.iter().map(|track| track.id.as_str()).collect();
-                    let missing: Vec<_> = known
-                        .iter()
-                        .filter(|track| seen.insert(track.id.as_str()))
-                        .collect();
-                    tracks.extend(missing.into_iter().cloned());
+                    add_missing_favourites(&mut tracks, known);
                 }
                 let changed = self.account_favourites.as_ref() != Some(&tracks);
                 if complete {

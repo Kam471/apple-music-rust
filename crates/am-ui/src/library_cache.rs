@@ -339,7 +339,12 @@ impl App {
                     Record::Favourites(mut tracks) if !self.library_cache.favourites_live => {
                         self.freshen(&mut tracks);
                         self.library_cache.favourites_live = true;
-                        self.account_favourites = Some(tracks);
+                        if let Some(live) = &mut self.account_favourites {
+                            // A partial answer can finish before the disk read.
+                            crate::library_lists::add_missing_favourites(live, &tracks);
+                        } else {
+                            self.account_favourites = Some(tracks);
+                        }
                         self.rebuild_favourites();
                     }
                     Record::SongPins(pins)
