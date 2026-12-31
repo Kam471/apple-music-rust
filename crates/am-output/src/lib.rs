@@ -253,6 +253,24 @@ pub fn find_for(mode: OpenMode, key: Option<&str>) -> Result<Option<DeviceInfo>,
     }
 }
 
+/// Whether a stream opened in `mode` stays on its device when the system changes its
+/// default one, and [`default_output`] tells it. Linux moves the streams by itself, and
+/// a Mac gives itself another default while a device is ours alone.
+pub fn must_follow_default(mode: OpenMode) -> bool {
+    cfg!(windows) || (cfg!(target_os = "macos") && mode == OpenMode::Shared)
+}
+
+/// Which device is the default one of the system, only to notice when it changes: it is
+/// not a key to open it with. It is quick to ask.
+pub fn default_output() -> Option<String> {
+    #[cfg(windows)]
+    return wasapi::default_id();
+    #[cfg(target_os = "macos")]
+    return shared::default_key();
+    #[cfg(not(any(windows, target_os = "macos")))]
+    None
+}
+
 /// The sound card in the name of an ALSA device.
 fn card_of(name: &str) -> Option<&str> {
     let (_, parts) = name.split_once(':')?;

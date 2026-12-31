@@ -408,6 +408,8 @@ In exclusive mode, the *Bit-perfect* switch of the settings, `DirectPacker` hand
 samples to the device without passing from the mixer: equalizer, effects, even volume and
 transitions don't apply. The device is given back when the music pauses.
 
+- With *System Default* the song moves when the system changes its default output: the engine
+  asks for it twice a second on Windows, and on macOS in shared mode. A chosen device stays.
 - Shared output is never bit-perfect: the system mixer is in the path.
 - `PathReport::is_bit_perfect` needs the rate of the song, a layout with room for all its bits,
   the volume at its maximum and exclusive access. A song of 16 bits in a container of 24 or 32

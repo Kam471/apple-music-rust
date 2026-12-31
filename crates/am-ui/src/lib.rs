@@ -4626,6 +4626,13 @@ impl App {
                 self.path.source = Some(quality);
             }
             Event::PathChanged(path) => self.path = path,
+            Event::DefaultOutputChanged => {
+                // The list of the outputs says which one it is.
+                let page = self.preferences.page;
+                if self.screen == Screen::Settings && page == Some(preferences::Page::Quality) {
+                    return Task::done(Message::LoadDevices);
+                }
+            }
             Event::Stats {
                 quality,
                 sink_format,

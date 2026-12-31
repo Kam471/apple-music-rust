@@ -752,6 +752,7 @@ async fn play_headless(
                 am_audio::Event::TransportChanged(transport) => {
                     println!("transport: {transport:?}")
                 }
+                am_audio::Event::DefaultOutputChanged => println!("the default output changed"),
                 am_audio::Event::TrackEnded => println!("song ended"),
                 am_audio::Event::Mixing(since) => println!("mix: {since:?}"),
                 am_audio::Event::NextStarted { id } => println!("next song: {id}"),

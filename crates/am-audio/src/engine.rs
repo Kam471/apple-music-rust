@@ -73,6 +73,9 @@ pub enum Event {
     /// The verdict on the path changed while the song goes on: the volume left its
     /// maximum, or the device was taken again after a pause.
     PathChanged(PathReport),
+    /// The system has another default output. The song is already on it, unless a device
+    /// was chosen.
+    DefaultOutputChanged,
     /// The active track finished.
     TrackEnded,
     /// The song given to [`Engine::queue_next`] began over the end of the other.
@@ -1345,8 +1348,16 @@ struct Control {
     released: Option<Instant>,
     /// Since when a device of ours has nothing to play.
     idle: Option<Instant>,
+    /// The default output of the system, once it is known. There may be none.
+    default: Option<Option<String>>,
+    /// Since when the output is broken, while the system may still name another one.
+    broken: Option<Instant>,
 }
 
+/// How often the system is asked for its default output.
+const WATCH: Duration = Duration::from_millis(500);
+/// How long a device that went away waits for the system to name another one.
+const REPLACED: Duration = Duration::from_secs(2);
 /// The sound server takes a while to notice a device that was given back: until then,
 /// its default output is another one.
 const SETTLING: Duration = Duration::from_secs(10);
@@ -1363,6 +1374,18 @@ impl Control {
 
     fn is_exclusive(&self) -> bool {
         self.config.mode == OpenMode::Exclusive
+    }
+
+    /// Whether the song has to be moved when the system changes its default output.
+    fn follows_default(&self) -> bool {
+        self.config.device.is_none() && am_output::must_follow_default(self.config.mode)
+    }
+
+    /// Notes the default output of the system, and tells whether it is another one.
+    fn note_default(&mut self, now: Option<String>) -> bool {
+        // The first answer is the one the output was opened with.
+        let before = self.default.replace(now);
+        before.is_some() && before != self.default
     }
 
     /// Gives a device that is ours alone back to the other programs.
@@ -1440,7 +1463,10 @@ fn control_loop(
         refusal: None,
         released: None,
         idle: None,
+        default: None,
+        broken: None,
     };
+    let defaults = watch_default();
     // Asking a device what it takes may last seconds: only a song has to wait for it.
     let config = ctl.config.clone();
     let finding = std::thread::Builder::new().name("audio-device".into());
@@ -1455,6 +1481,9 @@ fn control_loop(
         match received {
             Err(RecvTimeoutError::Disconnected) => break,
             Err(RecvTimeoutError::Timeout) => {
+                if let Some(default) = defaults.try_iter().last() {
+                    follow_default(&mut ctl, default, &events);
+                }
                 fall_asleep(&mut ctl, &events);
                 follow_gapless(&mut ctl, &events);
                 begin_next(&mut ctl, &events);
@@ -1520,18 +1549,9 @@ fn control_loop(
                 // Rebuild for whatever is loaded, so the change is audible at once.
                 let deck = ctl.mixer.lock().a.clone();
                 if let Some(deck) = deck {
-                    let playing = ctl.transport == Transport::Playing;
-                    if playing || !ctl.is_exclusive() {
-                        ensure_sink(&mut ctl, &deck.quality, &events);
-                    }
+                    open_again(&mut ctl, &deck.quality, &events);
                     let quality = deck.origin;
                     let path = ctl.path_of(&quality, &deck.quality, false);
-                    // A paused song stays silent on the new output too.
-                    if playing {
-                        if let Some(sink) = ctl.sink.as_mut() {
-                            let _ = sink.start();
-                        }
-                    }
                     let _ = events.send(Event::Prepared {
                         label: deck.label.clone(),
                         quality,
@@ -2054,9 +2074,69 @@ fn announce(
     });
 }
 
+/// Asks the system for its default output every now and then, on a thread of its own: the
+/// answer may be late, and the control loop must not wait for it. It ends with the loop.
+fn watch_default() -> Receiver<Option<String>> {
+    let (tell, told) = std::sync::mpsc::channel();
+    let modes = [OpenMode::Shared, OpenMode::Exclusive];
+    if modes.into_iter().any(am_output::must_follow_default) {
+        let watch = std::thread::Builder::new().name("audio-default".into());
+        let watch = watch.spawn(move || {
+            while tell.send(am_output::default_output()).is_ok() {
+                std::thread::sleep(WATCH);
+            }
+        });
+        if let Err(error) = watch {
+            tracing::warn!(%error, "the default output can't be watched");
+        }
+    }
+    told
+}
+
+/// Moves the song to the default output of the system when that is another one.
+fn follow_default(ctl: &mut Control, now: Option<String>, events: &Sender<Event>) {
+    if !ctl.note_default(now) {
+        return;
+    }
+    // Without any device there is nowhere to go: the next one will be a change too.
+    if ctl.follows_default() && ctl.default.as_ref().is_some_and(Option::is_some) {
+        ctl.know_device();
+        ctl.sink = None;
+        ctl.sink_format = None;
+        ctl.idle = None;
+        ctl.refusal = None;
+        ctl.device = resolve_device(&ctl.config);
+        let deck = ctl.mixer.lock().a.clone();
+        if let Some(deck) = deck {
+            open_again(ctl, &deck.quality, events);
+            if let Some(path) = ctl.current_path() {
+                let _ = events.send(Event::PathChanged(path));
+            }
+        }
+    }
+    let _ = events.send(Event::DefaultOutputChanged);
+}
+
+/// Opens the output that was just chosen for the song there is.
+fn open_again(ctl: &mut Control, quality: &SourceQuality, events: &Sender<Event>) {
+    let playing = ctl.transport == Transport::Playing;
+    if playing || !ctl.is_exclusive() {
+        ensure_sink(ctl, quality, events);
+    }
+    if let Some(sink) = ctl.sink.as_mut() {
+        // A new output is already running: a paused song stays silent on it too.
+        let _ = if playing { sink.start() } else { sink.stop() };
+    }
+}
+
 fn report_position(ctl: &mut Control, events: &Sender<Event>) {
     let error = ctl.sink.as_ref().and_then(|sink| sink.last_error());
-    if error.is_some() && error != ctl.last_sink_error {
+    // A device that was unplugged: the system is about to name another one.
+    let replaced = error.is_some() && ctl.follows_default() && {
+        let since = *ctl.broken.get_or_insert_with(Instant::now);
+        since.elapsed() < REPLACED
+    };
+    if error.is_some() && !replaced && error != ctl.last_sink_error {
         let _ = events.send(Event::OutputFailed(error.clone().unwrap_or_default()));
         ctl.last_sink_error = error;
     }
@@ -2322,6 +2402,7 @@ fn ensure_sink(ctl: &mut Control, quality: &SourceQuality, events: &Sender<Event
     ctl.sink_format = None;
     ctl.last_sink_error = None;
     ctl.idle = None;
+    ctl.broken = None;
 
     let request = OpenRequest {
         mode: ctl.config.mode,
@@ -2723,6 +2804,8 @@ mod tests {
             refusal: None,
             released: None,
             idle: None,
+            default: None,
+            broken: None,
             next: Some(Next {
                 id: "2".into(),
                 quality,
@@ -2812,6 +2895,68 @@ mod tests {
             let heard = std::fs::read(&file).expect("heard");
             let begin = heard.iter().position(|byte| *byte != 0).expect("sound");
             assert!(heard[begin..].starts_with(&song), "{kind:?} was changed");
+        }
+    }
+
+    #[test]
+    fn only_another_default_output_is_a_change() {
+        let mut ctl = control(second(1), second(2), Duration::ZERO);
+        let key = |name: &str| Some(name.to_string());
+        assert!(!ctl.note_default(key("speakers")));
+        assert!(!ctl.note_default(key("speakers")));
+        assert!(ctl.note_default(key("dac")));
+        // Unplugged with nothing in its place, then plugged in again.
+        assert!(ctl.note_default(None));
+        assert!(ctl.note_default(key("dac")));
+    }
+
+    #[test]
+    fn a_chosen_device_does_not_follow_the_default_output() {
+        let (events, seen) = std::sync::mpsc::channel();
+        let mut ctl = control(second(1), second(2), Duration::ZERO);
+        ctl.config.device = Some("dac".into());
+        follow_default(&mut ctl, Some("speakers".into()), &events);
+        assert!(seen.try_recv().is_err());
+        follow_default(&mut ctl, Some("headphones".into()), &events);
+        assert_eq!(seen.try_recv(), Ok(Event::DefaultOutputChanged));
+        assert!(seen.try_recv().is_err() && ctl.sink.is_none());
+    }
+
+    /// The song is on an output that is no longer the default one.
+    #[cfg(windows)]
+    #[test]
+    #[ignore = "requires two audio devices"]
+    fn the_song_moves_to_the_new_default_output() {
+        for mode in [OpenMode::Shared, OpenMode::Exclusive] {
+            for transport in [Transport::Playing, Transport::Paused] {
+                let (events, seen) = std::sync::mpsc::channel();
+                // Nearly silent.
+                let mut ctl = control(second(1), second(1), Duration::ZERO);
+                ctl.next = None;
+                ctl.transport = transport;
+                ctl.config.mode = mode;
+                let devices = am_output::enumerate_for(mode).expect("devices");
+                let default = devices.iter().find(|d| d.is_default).expect("default");
+                let other = devices.iter().find(|d| !d.is_default).expect("another");
+                ctl.device = Some(other.clone());
+                ctl.default = Some(Some("the one before".into()));
+                follow_default(&mut ctl, am_output::default_output(), &events);
+                let device = ctl.device.as_ref().expect("device");
+                assert_eq!(device.key, default.key);
+                let told: Vec<_> = seen.try_iter().collect();
+                assert_eq!(told.last(), Some(&Event::DefaultOutputChanged), "{told:?}");
+                let failed = |event: &Event| matches!(event, Event::OutputFailed(_));
+                assert!(!told.iter().any(failed), "{told:?}");
+                let deck = ctl.mixer.lock().a.clone().expect("song");
+                std::thread::sleep(Duration::from_millis(300));
+                let before = deck.consumed.load(Ordering::Relaxed);
+                std::thread::sleep(Duration::from_millis(300));
+                let after = deck.consumed.load(Ordering::Relaxed);
+                let playing = transport == Transport::Playing;
+                assert_eq!(after > before, playing, "{mode} {transport:?}");
+                let sink = ctl.sink.as_ref().map(|sink| sink.describe());
+                println!("{mode} {transport:?}: {} on {sink:?}", device.name);
+            }
         }
     }
 
