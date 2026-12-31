@@ -397,10 +397,17 @@ async fn dispatch_loop(
         handle.shutdown();
     }
     // A change made right before closing has not seen a tick yet.
-    {
+    let mut writes = {
         let mut app = app.lock();
         app.save_config_if_changed();
         app.save_session_state();
+        app.listening_time.close()
+    };
+    // This is application exit. A window hidden in the tray is still playing.
+    while let Some(result) = writes.join_next().await {
+        if let Err(error) = result {
+            tracing::warn!(%error, "listening update stopped");
+        }
     }
 }
 
@@ -4904,6 +4911,8 @@ pub(crate) mod preview_tests {
             state.listening = Some(std::array::from_fn(|_| crate::Listening {
                 plays: 1284,
                 songs: 173,
+                listened_ms: 0,
+                finished: 0,
                 most_played: (0..5).map(|n| (track(n), 42 - n as i64 * 7)).collect(),
             }));
         }
