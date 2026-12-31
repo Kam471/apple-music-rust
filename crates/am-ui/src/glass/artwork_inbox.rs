@@ -132,9 +132,9 @@ mod tests {
         let disk = format!("{}{key}", crate::library_cache::DISK_ART);
         let existing = ctx.add_image(1, 1, vec![255; 4]);
         app.covers.insert("resident".into(), existing, None);
-        app.artwork_requested
-            .get_mut()
-            .extend([key.clone(), disk.clone(), "resident".into()]);
+        for name in [key.clone(), disk.clone(), "resident".into()] {
+            assert!(app.artwork_requested.get_mut().artwork(name));
+        }
         app.pending_artwork.lock().push(cover(&key));
         app.app
             .lock()
@@ -214,6 +214,103 @@ mod tests {
         app.upload_artwork(&mut ctx);
         assert!(app.large_artwork(Some(&picture)).is_some());
         assert!(sent.try_recv().is_err());
+        services.engine.shutdown();
+    }
+
+    #[tokio::test]
+    async fn malformed_art_is_released_without_repeating_on_every_frame() {
+        let services = services().await;
+        let mut view = preview_app(services.clone());
+        let (send, mut receive) = tokio::sync::mpsc::unbounded_channel();
+        view.input = send;
+        let picture = track(0).artwork.unwrap();
+        let key = picture.sized(ARTWORK_DETAIL_SIZE);
+        assert!(view.large_artwork(Some(&picture)).is_none());
+        assert!(matches!(receive.try_recv(), Ok(Message::LoadArtwork(_))));
+        dispatch_message(
+            &view.app,
+            &view.input,
+            &view.waker,
+            &view.pending_artwork,
+            Message::ArtworkLoaded {
+                url: key.clone(),
+                bytes: b"not a picture".to_vec(),
+            },
+        );
+        let released = tokio::time::timeout(std::time::Duration::from_secs(5), receive.recv())
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(
+            matches!(&released, Message::ArtworksEvicted(keys) if keys == std::slice::from_ref(&key))
+        );
+        drop(view.app.lock().update(released));
+        assert!(!view.app.lock().artwork_loaded.contains(&key));
+        assert!(view.pending_artwork.lock().ready.is_empty());
+        for _ in 0..100 {
+            assert!(view.large_artwork(Some(&picture)).is_none());
+        }
+        assert!(receive.try_recv().is_err());
+        services.engine.shutdown();
+    }
+
+    #[tokio::test]
+    async fn a_long_browse_sends_one_request_per_size_and_song() {
+        let services = services().await;
+        let mut view = preview_app(services.clone());
+        let state = view.app.clone();
+        let (send, mut receive) = tokio::sync::mpsc::unbounded_channel();
+        view.input = send;
+        let mut song = track(0);
+        let mut picture = song.artwork.take().unwrap();
+        for i in 0..2048 {
+            song.id = am_core::Id::new(format!("item-{i}"));
+            picture.url_template = format!("preview://missing-{i}/{{w}}/{{h}}");
+            for _ in 0..2 {
+                assert!(view.artwork(Some(&picture)).is_none());
+                assert!(view.large_artwork(Some(&picture)).is_none());
+                view.request_links(&state.lock(), &song);
+            }
+            assert!(matches!(
+                receive.try_recv(),
+                Ok(Message::PrefetchArtworks(_))
+            ));
+            assert!(matches!(receive.try_recv(), Ok(Message::LoadArtwork(_))));
+            assert!(
+                matches!(receive.try_recv(), Ok(Message::LoadTrackLinks(id)) if id == song.id.0)
+            );
+            assert!(receive.try_recv().is_err());
+        }
+        assert!(view.artwork_requested.borrow().len() <= 1024);
+        assert!(view.links_requested.len() <= 1024);
+        services.engine.shutdown();
+    }
+
+    #[tokio::test]
+    async fn tall_cover_history_evicts_completed_entries_and_protects_pending_ones() {
+        let services = services().await;
+        let (mut app, _) = crate::App::new(services.clone());
+        let limit = crate::TALL_COVERS_KEPT;
+        for n in 0..limit {
+            drop(app.update(Message::LoadTallCover(n.to_string())));
+        }
+        assert!(!app.room_for_tall_cover());
+        drop(app.update(Message::LoadTallCover("overflow".into())));
+        assert_eq!(app.tall_covers.len(), limit);
+        for n in 1..(limit * 3) {
+            let key = n.to_string();
+            drop(app.update(Message::LoadTallCover(key.clone())));
+            drop(app.update(Message::TallCoverLoaded(key, Some(Default::default()))));
+            assert!(app.tall_covers.len() <= limit);
+            assert!(app.tall_cover_order.len() < limit);
+        }
+        assert!(app.tall_covers.contains_key("0"));
+        assert!(!app.tall_covers.contains_key("1"));
+        assert!(app.room_for_tall_cover());
+        drop(app.update(Message::TallCoverLoaded("0".into(), None)));
+        assert!(!app.tall_covers.contains_key("0"));
+        drop(app.update(Message::LoadTallCover("0".into())));
+        assert!(matches!(app.tall_covers.get("0"), Some(None)));
         services.engine.shutdown();
     }
 }

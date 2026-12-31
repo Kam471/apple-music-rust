@@ -290,8 +290,17 @@ impl App {
         let mut window = Vec::with_capacity(preload_count);
         let mut cursor = self.queue_index;
         let len = self.queue.len();
+        // Past a shuffled boundary only the opener is known. Once it starts
+        // the new queue will supply the rest of the preload window.
+        let preload_count = if self.shuffled_repeat() {
+            preload_count.min(len.saturating_sub(cursor + 1).max(1))
+        } else {
+            preload_count
+        };
         for offset in 0..preload_count {
-            let next_index = if cursor + 1 < len {
+            let next_index = if offset == 0 {
+                self.following_index()
+            } else if cursor + 1 < len {
                 Some(cursor + 1)
             } else if self.repeat == Repeat::All && len > 1 {
                 Some(0)

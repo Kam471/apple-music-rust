@@ -1160,7 +1160,10 @@ unsafe fn public_window_callback_inner(
     // the git blame and history would be preserved.
     let callback = || match msg {
         WM_NCCALCSIZE => {
-            let window_flags = userdata.window_state_lock().window_flags;
+            let (window_flags, fullscreen) = {
+                let window_state = userdata.window_state_lock();
+                (window_state.window_flags, window_state.fullscreen.is_some())
+            };
             if wparam == 0 || window_flags.contains(WindowFlags::MARKER_DECORATIONS) {
                 result = ProcResult::DefWindowProc(wparam);
                 return;
@@ -1168,7 +1171,9 @@ unsafe fn public_window_callback_inner(
 
             let params = unsafe { &mut *(lparam as *mut NCCALCSIZE_PARAMS) };
 
-            if util::is_maximized(window) {
+            // A maximized window that goes fullscreen is still maximized, but it covers the
+            // taskbar: its client area is the whole monitor.
+            if util::is_maximized(window) && !fullscreen {
                 // Limit the window size when maximized to the current monitor.
                 // Otherwise it would include the non-existent decorations.
                 //
