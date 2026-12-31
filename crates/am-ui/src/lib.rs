@@ -781,7 +781,7 @@ pub enum Message {
         request: u64,
         result: Result<Box<ListeningReport>, String>,
     },
-    HistoryCleared(Result<Box<Collections>, String>),
+    HistoryCleared(Result<(), String>),
     Scanned(Result<String, String>),
     ImportFolder,
     FolderPicked(Option<PathBuf>),
@@ -825,6 +825,11 @@ pub enum Message {
     DismissStatus,
     LoadCollections,
     CollectionsLoaded(Result<Box<Collections>, String>),
+    PlayRecorded(Result<(), String>),
+    RecentLoaded {
+        request: u64,
+        result: Result<Vec<Track>, String>,
+    },
     /// Result of the best-effort MusicKit recent-played telemetry write.
     /// Whether Apple was told of a play, and so has a new "recent" shelf.
     PlayActivitySent(Result<bool, String>),
@@ -1480,6 +1485,7 @@ pub struct App {
     favourite_ids: HashSet<String>,
     /// Recently played tracks, newest first.
     played: Vec<Track>,
+    recent: collections::History,
     local_playlists: Vec<am_db::Playlist>,
     smart: smart_playlists::Playlists,
     /// Visible account playlist ID to the local copy made at creation.
@@ -1776,6 +1782,7 @@ impl App {
             account_favourites_complete: false,
             favourite_ids: HashSet::new(),
             played: Vec::new(),
+            recent: Default::default(),
             local_playlists: Vec::new(),
             smart,
             playlist_links: HashMap::new(),
@@ -2718,6 +2725,8 @@ impl App {
             }
             message @ (Message::LoadCollections
             | Message::CollectionsLoaded(_)
+            | Message::PlayRecorded(_)
+            | Message::RecentLoaded { .. }
             | Message::PlayActivitySent(_)
             | Message::LocalPlaylistChanged { .. }
             | Message::SyncLocalPlaylist { .. }

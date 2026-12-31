@@ -414,18 +414,12 @@ impl App {
             }
             Message::ClearHistory => {
                 self.clear_listening();
-                let db = self.db();
-                return Task::perform(
-                    async move {
-                        db.clear_history().await.map_err(|e| e.to_string())?;
-                        crate::collections::load(db).await
-                    },
-                    Message::HistoryCleared,
-                );
+                self.played.clear();
+                return self.recent.clear(self.db());
             }
-            Message::HistoryCleared(result) => {
-                self.clear_listening();
-                return self.update_collections(Message::CollectionsLoaded(result));
+            Message::HistoryCleared(Err(error)) => {
+                self.error = Some(error);
+                return self.recent.read(self.db());
             }
             Message::PlayHighlights(request)
                 if self.screen == Screen::Account && self.listening_request == request =>
@@ -447,8 +441,13 @@ impl App {
             Message::LoadListening if self.screen == Screen::Account => {
                 self.listening_request = self.listening_request.wrapping_add(1);
                 let request = self.listening_request;
+                let ready = self.recent.ready();
+                let db = self.db();
                 return Task::perform(
-                    listening_report(self.db(), chrono::Local::now().date_naive()),
+                    async move {
+                        ready.await;
+                        listening_report(db, chrono::Local::now().date_naive()).await
+                    },
                     move |result| Message::ListeningLoaded { request, result },
                 );
             }
@@ -569,8 +568,10 @@ mod tests {
             result: result.clone(),
         }));
         assert!(app.listening_week.is_some());
-        db.clear_history().await.unwrap();
-        drop(app.dispatch(Message::HistoryCleared(crate::collections::load(db).await)));
+        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+        app.dispatch(Message::ClearHistory).spawn(tx);
+        drop(app.dispatch(rx.recv().await.unwrap()));
+        assert_eq!(db.play_count(KIND).await.unwrap(), 0);
         drop(app.dispatch(Message::ListeningLoaded { request, result }));
         assert!(app.listening.is_none());
         assert!(app.listening_week.is_none());
