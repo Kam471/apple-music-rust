@@ -13034,6 +13034,32 @@ pt Distância percorrida a cada passo da roda do mouse.
 ko 휠을 한 칸 돌렸을 때 스크롤되는 거리입니다.
 tr Tekerleğin bir adımda ne kadar kaydırdığı.
 
+Double-Click to Play Songs
+it Doppio clic per riprodurre i brani
+zh-Hans 双击播放歌曲
+zh-Hant 按兩下來播放歌曲
+ja ダブルクリックで曲を再生
+es Doble clic para reproducir canciones
+fr Double-clic pour lire les morceaux
+de Titel mit Doppelklick abspielen
+ru Воспроизводить песни двойным щелчком
+pt Clique duplo para reproduzir músicas
+ko 이중 클릭으로 노래 재생
+tr Şarkıları Çift Tıklayarak Çal
+
+Click once to select a song. You can still tap or use the Play button.
+it Fai clic una volta per selezionare un brano. Puoi comunque toccarlo o usare il pulsante Riproduci.
+zh-Hans 单击可选择歌曲。你仍可轻点歌曲或使用播放按钮。
+zh-Hant 按一下來選取歌曲。你仍可點一下歌曲或使用播放按鈕。
+ja 1回クリックすると曲が選択されます。タップや再生ボタンでも再生できます。
+es Haz clic una vez para seleccionar una canción. También puedes tocarla o usar el botón de reproducción.
+fr Cliquez une fois pour sélectionner un morceau. Vous pouvez aussi le toucher ou utiliser le bouton Lecture.
+de Klicke einmal, um einen Titel auszuwählen. Du kannst ihn weiterhin antippen oder die Wiedergabetaste verwenden.
+ru Один щелчок выбирает песню. Её по-прежнему можно запустить касанием или кнопкой воспроизведения.
+pt Clique uma vez para selecionar uma música. Você também pode tocar nela ou usar o botão Reproduzir.
+ko 한 번 클릭하면 노래가 선택됩니다. 탭하거나 재생 버튼을 눌러도 재생할 수 있습니다.
+tr Şarkıyı seçmek için bir kez tıklayın. Dokunarak veya Çal düğmesini kullanarak da çalabilirsiniz.
+
 Mouse Side Buttons
 it Tasti laterali del mouse
 zh-Hans 鼠标侧键

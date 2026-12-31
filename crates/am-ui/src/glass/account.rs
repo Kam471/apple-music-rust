@@ -223,7 +223,7 @@ impl GlassApp {
                     let at = at - vec2(0.0, layout.size.y * 0.5);
                     ui.painter().text(at, &layout, soft);
                 });
-                if response.clicked() {
+                if super::song_click::play(ui, app, &response, track, false) {
                     self.send(Message::PlayTrack(Box::new(track.clone())));
                 }
                 self.track_menu(ui, &response, track, app);

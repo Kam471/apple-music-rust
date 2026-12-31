@@ -809,7 +809,7 @@ impl GlassApp {
 
         ui.opacity = opacity;
 
-        if row.clicked() && !unavailable {
+        if !unavailable && super::song_click::play(ui, app, &row, track, false) {
             self.send(Message::PlayTracks {
                 tracks: tracks.to_vec(),
                 start: index,

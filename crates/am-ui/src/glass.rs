@@ -138,6 +138,7 @@ mod settings;
 mod shell;
 mod side_buttons;
 mod smart_playlists;
+mod song_click;
 mod song_order;
 mod sound;
 mod tray;
@@ -1128,7 +1129,9 @@ impl GlassApp {
                 }
             }
             // A click that became a drag plays nothing.
-            if self.track_drag.is_none() && response.clicked() {
+            if self.track_drag.is_none()
+                && song_click::play(ui, app, &response, track, row.show_play && !active)
+            {
                 let (tracks, start) = if let Some((order, start)) = smart {
                     (crate::smart_playlists::queue(app, order), start)
                 } else {
