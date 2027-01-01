@@ -239,10 +239,19 @@ in Settings before sharing. Choose what to hide and how long to show a paused so
 
 ### Last.fm
 
-Last.fm is off by default. To connect it, open **Settings → Last.fm → Set Up**. Choose
-**Get API Key** to [register a desktop app](https://www.last.fm/api/account/create).
-Last.fm [requires Pro for API access](https://www.last.fm/api/authentication). Enter your API key
-and shared secret, choose **Connect**, approve access on Last.fm in your browser, then choose **Finish**.
+Last.fm is off by default. Open **Settings → Integrations** and find **Last.fm**.
+
+- If you see **Connect**, choose it and approve access in your browser. The player shows
+  your Last.fm account name when sign-in is complete.
+- If you see **Set Up**, enter your own API key and shared secret. Choose **Get API Key**
+  to [register a new application](https://www.last.fm/api/account/create) if you need one.
+  Then choose **Connect** and approve access in your browser.
+
+If an older registration can’t return to the player automatically, enable **Manual Finish**
+before connecting. After approval, return to the player and choose **Finish**.
+
+[Last.fm allows existing keys to scrobble without Pro](https://support.last.fm/t/api-update-pro-will-not-be-required-to-use-scrobbling-methods/121188).
+The application owner needs Pro to create a key or use **Love** and **Unlove**.
 
 **Love Favourites** is on for new connections. Adding a favourite or listening to one
 for two seconds marks it as loved on Last.fm. You can turn this off before connecting.
