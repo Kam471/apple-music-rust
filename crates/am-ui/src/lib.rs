@@ -724,11 +724,11 @@ pub enum Message {
     SetVolumeStep(f32),
     ToggleSlowNetwork,
     ToggleShuffle,
+    PlayShuffled(Vec<Track>),
+    CycleRepeat,
     /// Asked for by the system, which says what it wants instead of the next state.
     SetShuffle(bool),
     SetRepeat(Repeat),
-    PlayShuffled(Vec<Track>),
-    CycleRepeat,
     /// Similar songs after the end of the queue.
     ToggleAutoplay,
     /// Moves an upcoming song; both places count from the next one.
@@ -3885,6 +3885,14 @@ impl App {
                 self.services.ram_cache.set_enabled(enabled);
             }
             Message::ToggleShuffle => self.toggle_shuffle(),
+            Message::CycleRepeat => {
+                self.repeat = match self.repeat {
+                    Repeat::Off => Repeat::All,
+                    Repeat::All => Repeat::One,
+                    Repeat::One => Repeat::Off,
+                };
+                self.sync_preloader();
+            }
             Message::SetShuffle(on) => {
                 if self.shuffle != on {
                     self.toggle_shuffle();
@@ -3892,14 +3900,6 @@ impl App {
             }
             Message::SetRepeat(repeat) => {
                 self.repeat = repeat;
-                self.sync_preloader();
-            }
-            Message::CycleRepeat => {
-                self.repeat = match self.repeat {
-                    Repeat::Off => Repeat::All,
-                    Repeat::All => Repeat::One,
-                    Repeat::One => Repeat::Off,
-                };
                 self.sync_preloader();
             }
             Message::SetHistoryMode(mode) => {

@@ -170,12 +170,12 @@ async fn the_queue_here_comes_back_after_controlling_another_device() {
     a.send(Message::Seek(90_000.0));
     until(&mut [&mut a, &mut b], |s| s[0].app.queue.len() == 4).await;
     until(&mut [&mut a, &mut b], |s| s[0].app.shuffle).await;
-    until(&mut [&mut a, &mut b], |s| s[0].app.repeat == Repeat::One).await;
-    assert_eq!(b.app.repeat, Repeat::One);
     assert_eq!(a.ids(), b.ids());
     assert!(b.app.shuffle);
     assert_eq!((b.app.volume, b.app.position_ms), (0.5, 90_000));
     assert_eq!(a.app.services.config.lock().audio.volume, before);
+    until(&mut [&mut a, &mut b], |s| s[0].app.repeat == Repeat::One).await;
+    assert_eq!(b.app.repeat, Repeat::One);
     a.send(Message::QueueClear);
     until(&mut [&mut a, &mut b], |s| s[0].app.queue.len() == 1).await;
     a.send(Message::PlayTracks {
