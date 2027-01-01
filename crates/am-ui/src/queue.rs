@@ -4,6 +4,7 @@ mod entries;
 pub(crate) use entries::Entries;
 
 use crate::lang::tr;
+use am_connect::RemoteCommand;
 use am_core::Track;
 use rand::seq::SliceRandom;
 use rand::Rng;
@@ -88,6 +89,14 @@ impl App {
         }
         let start = tracks[..start].iter().filter(|t| playable(t)).count();
         tracks.retain(playable);
+        if self.is_remote_controlling() {
+            self.command_remote(RemoteCommand::PlayTracks {
+                tracks,
+                start,
+                queue_source: self.page_title(),
+            });
+            return Task::none();
+        }
         self.skipped = 0;
         // A normal playlist or album replaces the station continuation.
         self.station = None;
@@ -109,6 +118,7 @@ impl App {
         if tracks.is_empty() {
             return Task::none();
         }
+        self.command_remote(RemoteCommand::SetShuffle { enabled: true });
         self.shuffle = true;
         let wanted: Vec<usize> = (0..tracks.len())
             .filter(|index| !self.left_out_of_shuffle(&tracks[*index]))
@@ -124,6 +134,10 @@ impl App {
 
     pub(crate) fn append_tracks(&mut self, mut tracks: Vec<Track>, suggested: bool) {
         tracks.retain(playable);
+        if self.is_remote_controlling() {
+            self.command_remote(RemoteCommand::Enqueue { tracks });
+            return;
+        }
         self.align_entries();
         let original_at = self.unshuffled.as_ref().map(Vec::len);
         if let Some(original) = self.unshuffled.as_mut() {
@@ -177,8 +191,12 @@ impl App {
         if from >= count || from == to {
             return;
         }
-        let chosen = self.chosen_upcoming();
         let to = to.min(count - 1);
+        let id = self.queue[first + from].id.0.clone();
+        if self.command_remote(RemoteCommand::Move { from, to, id }) {
+            return;
+        }
+        let chosen = self.chosen_upcoming();
         self.align_entries();
         self.queue_entries.move_to(first + from, first + to);
         let track = self.queue.remove(first + from);
@@ -225,6 +243,11 @@ impl App {
         if !playable(&track) {
             return;
         }
+        if self.is_remote_controlling() {
+            let track = Box::new(track);
+            self.command_remote(RemoteCommand::PlayNext { track });
+            return;
+        }
         self.align_entries();
         let current = self.queue_entries.original_index(self.queue_index);
         let at = if self.queue.is_empty() {
@@ -246,6 +269,9 @@ impl App {
     pub(crate) fn enqueue_random(&mut self, track: Track) {
         if !playable(&track) {
             return;
+        }
+        if self.is_remote_controlling() {
+            return self.enqueue(vec![track]);
         }
         self.align_entries();
         let current = self.queue_entries.original_index(self.queue_index);
@@ -287,6 +313,9 @@ impl App {
         else {
             return false;
         };
+        if self.command_remote(RemoteCommand::Remove { id: id.into() }) {
+            return true;
+        }
         self.align_entries();
         self.queue_entries.remove(index, self.unshuffled.as_mut());
         self.queue.remove(index);
@@ -311,6 +340,9 @@ impl App {
         if self.upcoming().is_empty() {
             return false;
         }
+        if self.command_remote(RemoteCommand::ClearUpcoming) {
+            return true;
+        }
         self.drop_upcoming_where(|_, _| true);
         self.queue_entries.forget_suggestions();
         self.station = None;
@@ -321,6 +353,10 @@ impl App {
 
     /// Shuffles what is still to come, or puts the queue back in order.
     pub(crate) fn toggle_shuffle(&mut self) {
+        let enabled = !self.shuffle;
+        if self.command_remote(RemoteCommand::SetShuffle { enabled }) {
+            return;
+        }
         self.align_entries();
         self.shuffle = !self.shuffle;
         if self.shuffle {

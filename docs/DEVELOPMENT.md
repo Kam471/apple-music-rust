@@ -370,6 +370,7 @@ am-core and am-config are used everywhere
 | `am-automix` | chooses how two songs join, and renders it |
 | `am-catalog` | one face for Apple's catalogue and the local library |
 | `am-local`, `am-meta` | local files, tags and covers |
+| `am-connect` | pairing, remote control and handoff between devices of the same network |
 | `am-platform` | what differs between systems |
 | `am-ui` | the interface, on `rust-glass` |
 | `am-app` | the program: arguments, runtime, wiring |
