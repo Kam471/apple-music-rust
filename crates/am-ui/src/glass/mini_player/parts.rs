@@ -2,10 +2,12 @@
 
 use rust_glass::accessibility::Role;
 use rust_glass::prelude::*;
+use rust_glass::geometry::lerp;
 use rust_glass::Painter;
 
-use super::{theme::colors, GlassApp, Look};
+use super::{GlassApp, Look};
 use crate::song_tone;
+use crate::theme::colors;
 
 /// Behind a song without a cover.
 const NO_COVER: Color = Color::hex(0x6A6A70);

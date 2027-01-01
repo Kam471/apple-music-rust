@@ -4,6 +4,7 @@
 use am_applemusic::lyrics::active_line;
 use am_config::{MiniLayout, MiniLyricsStyle};
 use rust_glass::accessibility::Role;
+use rust_glass::geometry::lerp;
 use rust_glass::paint::Feather;
 use rust_glass::prelude::*;
 use rust_glass::widgets::segmented::Segmented;

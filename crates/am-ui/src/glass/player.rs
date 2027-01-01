@@ -417,7 +417,8 @@ impl GlassApp {
             return;
         };
         if app.is_mixing() {
-            mixing(ui, area, style.size, centred, app.mix_bpm());
+            let playing = app.transport == am_audio::Transport::Playing;
+            mixing(ui, area, style.size, centred, app.mix_bpm(), playing);
             return;
         }
         let links = app.links_for(track);
@@ -758,7 +759,8 @@ fn time_left_counts_down_to_zero_without_wrapping() {
 }
 
 /// Two circles that pass through each other, as long as two songs are mixed.
-fn mixing(ui: &mut Ui, area: Rect, size: f32, centred: bool, bpm: Option<u32>) {
+/// They stand still while the music is paused.
+fn mixing(ui: &mut Ui, area: Rect, size: f32, centred: bool, bpm: Option<u32>, playing: bool) {
     let color = crate::song_tone::accent(colors::SYSTEM_BLUE);
     let text = match bpm {
         Some(bpm) => format!("{} · {bpm} BPM", tr("Mixing")),
@@ -774,7 +776,11 @@ fn mixing(ui: &mut Ui, area: Rect, size: f32, centred: bool, bpm: Option<u32>) {
         area.min.x
     };
     let middle = area.center().y;
-    let turn = (ui.ctx.time as f32 * std::f32::consts::TAU / 2.4).sin();
+    let turn = if playing {
+        (ui.ctx.time as f32 * std::f32::consts::TAU / 2.4).sin()
+    } else {
+        1.0
+    };
     let center = left + radius * 2.0;
     for (side, alpha) in [(turn, 0.95), (-turn, 0.45)] {
         let at = vec2(center + side * radius, middle);
@@ -784,7 +790,12 @@ fn mixing(ui: &mut Ui, area: Rect, size: f32, centred: bool, bpm: Option<u32>) {
     }
     let top = middle - layout.size.y * 0.5;
     ui.painter().text(vec2(left + mark, top), &layout, color);
-    ui.ctx.request_repaint();
+    // 30 frames a second are enough for two slow circles. Every frame of the
+    // screen kept the graphics card busy.
+    if playing {
+        ui.ctx
+            .request_repaint_after(std::time::Duration::from_millis(33));
+    }
 }
 
 /// Where the animated cover of a song is asked for. By its album when that is
