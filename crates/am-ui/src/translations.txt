@@ -17394,3 +17394,33 @@ pt Agora não
 ko 나중에
 tr Şimdi Değil
 ar ليس الآن
+
+No Favourite Albums
+it Nessun album preferito
+zh-Hans 没有喜爱的专辑
+zh-Hant 沒有喜好的專輯
+ja お気に入りのアルバムなし
+es No hay álbumes favoritos
+fr Aucun album favori
+de Keine Lieblingsalben
+ru Нет избранных альбомов
+pt Nenhum álbum favorito
+ko 즐겨찾는 앨범 없음
+en-US No Favorite Albums
+tr Favori Albüm Yok
+ar لا توجد ألبومات مفضلة
+
+Albums with a favourite song appear here.
+it Qui compaiono gli album con un brano preferito.
+zh-Hans 含有喜爱歌曲的专辑会显示在这里。
+zh-Hant 含有喜好歌曲的專輯會顯示在這裡。
+ja お気に入りの曲があるアルバムがここに表示されます。
+es Aquí aparecen los álbumes con una canción favorita.
+fr Les albums contenant un morceau favori apparaissent ici.
+de Hier erscheinen Alben mit einem Lieblingstitel.
+ru Здесь появляются альбомы с избранными песнями.
+pt Os álbuns com uma música favorita aparecem aqui.
+ko 즐겨찾는 노래가 있는 앨범이 여기에 표시됩니다.
+en-US Albums with a favorite song appear here.
+tr Favori şarkı içeren albümler burada görünür.
+ar تظهر هنا الألبومات التي تحتوي على أغنية مفضلة.
