@@ -1523,6 +1523,8 @@ pub struct App {
     lyrics_missing: bool,
     /// Addresses whose image the interface already holds.
     artwork_loaded: HashSet<String>,
+    /// Addresses of local songs that turned out to have no picture.
+    artwork_absent: HashSet<String>,
     recently_added: Vec<Track>,
     artwork_pending: HashSet<String>,
     detail_artwork: Option<Artwork>,
@@ -1859,6 +1861,7 @@ impl App {
             lyrics: Vec::new(),
             lyrics_missing: false,
             artwork_loaded: HashSet::new(),
+            artwork_absent: HashSet::new(),
             recently_added: Vec::new(),
             artwork_pending: HashSet::new(),
             detail_artwork: None,
@@ -5325,6 +5328,11 @@ impl App {
         }
     }
 
+    /// Leaves out the cover of a local song that turned out to have none.
+    pub(crate) fn present<'a>(&self, artwork: Option<&'a Artwork>) -> Option<&'a Artwork> {
+        artwork.filter(|artwork| !self.artwork_absent.contains(&artwork.url_template))
+    }
+
     /// Starts loading artwork in the background; already-cached urls are skipped.
     fn load_artwork(&mut self, artwork: Option<&Artwork>) -> Task<Message> {
         let Some(artwork) = artwork else {
@@ -5448,6 +5456,11 @@ async fn download_artwork(
     if let Some(path) = url.strip_prefix("file:") {
         let bytes = tokio::fs::read(path).await.unwrap_or_default();
         return (cache_key, bytes);
+    }
+    if let Some(audio) = url.strip_prefix(am_catalog::AUDIO_ART) {
+        let audio = PathBuf::from(audio);
+        let cover = tokio::task::spawn_blocking(move || am_local::cover(&audio)).await;
+        return (cache_key, cover.ok().flatten().unwrap_or_default());
     }
     if let Some(bytes) = artwork_disk::read(&dir, &cache_key).await {
         return (cache_key, bytes);
@@ -5953,9 +5966,10 @@ impl App {
                 .downloaded_group(id)
                 .and_then(|(group, _)| group.artwork.as_ref());
         }
-        self.detail_artwork
-            .as_ref()
-            .or_else(|| self.detail_tracks.iter().find_map(|t| t.artwork.as_ref()))
+        self.present(self.detail_artwork.as_ref()).or_else(|| {
+            let mut covers = self.detail_tracks.iter().map(|t| t.artwork.as_ref());
+            covers.find_map(|cover| self.present(cover))
+        })
     }
 
     pub(crate) fn queue(&self) -> &[Track] {

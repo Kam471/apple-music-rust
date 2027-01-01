@@ -506,6 +506,7 @@ impl GlassApp {
     /// page shows is there. Called for the next songs too, ahead of time.
     fn picture_ready(&self, app: &App, track: &am_core::Track) -> bool {
         let square = |artwork: Option<&am_core::Artwork>| {
+            let artwork = app.present(artwork);
             artwork.is_none() || self.large_artwork(artwork).is_some()
         };
         let Some(key) = super::player::motion_key(track) else {
