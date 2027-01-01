@@ -456,6 +456,7 @@ impl SongResource {
         };
         TrackInfo {
             composer: composer(own).or_else(|| twin.and_then(composer)),
+            library_added_order: None,
             added_at: own
                 .date_added
                 .as_deref()

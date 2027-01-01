@@ -1867,6 +1867,19 @@ pt Ordem da playlist atualizada
 ko 플레이리스트 순서 업데이트됨
 tr Çalma listesi sırası güncellendi
 
+The playlist changed. The song wasn’t moved.
+it La playlist è cambiata. Il brano non è stato spostato.
+zh-Hans 歌单已更改。歌曲未移动。
+zh-Hant 播放列表已更改。歌曲未移動。
+ja プレイリストが変更されたため、曲は移動されませんでした。
+es La playlist ha cambiado. No se ha movido la canción.
+fr La playlist a changé. Le morceau n’a pas été déplacé.
+de Die Playlist wurde geändert. Der Titel wurde nicht verschoben.
+ru Плейлист изменился. Песня не была перемещена.
+pt A playlist mudou. A música não foi movida.
+ko 플레이리스트가 변경되어 노래가 이동되지 않았습니다.
+tr Çalma listesi değişti. Parça taşınmadı.
+
 Playlist not found on this PC
 it Playlist locale non trovata
 ru Плейлист не найден на этом ПК
@@ -3444,18 +3457,18 @@ pt Após salvar, ative o Rich Presence para compartilhar.
 ko 저장한 후 Rich Presence를 켜면 공유됩니다.
 tr Kaydettikten sonra paylaşmak için Rich Presence'ı açın.
 
-Time stays still when paused.
-it Il tempo si ferma durante la pausa.
-zh-Hans 暂停时，时间保持不变。
-zh-Hant 暫停時，時間保持不變。
-ja 一時停止中は時間表示が止まります。
-es El tiempo se detiene al pausar.
-fr Le temps se fige pendant la pause.
-de Bei einer Pause bleibt die Zeit stehen.
-ru На паузе время останавливается.
-pt O tempo para durante a pausa.
-ko 일시 정지하면 시간 표시도 멈춥니다.
-tr Duraklatıldığında süre sabit kalır.
+When paused, hover over the badge to see the time.
+it In pausa, passa il puntatore sul simbolo per vedere il tempo.
+zh-Hans 暂停时，将指针悬停在暂停标记上可查看播放时间。
+zh-Hant 暫停時，將指標移到暫停標記上可查看播放時間。
+ja 一時停止中はバッジにポインタを合わせると再生時間が表示されます。
+es En pausa, coloca el puntero sobre el icono para ver el tiempo.
+fr En pause, survolez l’icône pour voir le temps de lecture.
+de Bewege den Zeiger in der Pause über das Symbol, um die Wiedergabezeit zu sehen.
+ru Во время паузы наведите указатель на значок, чтобы увидеть время.
+pt Em pausa, passe o cursor sobre o ícone para ver o tempo de reprodução.
+ko 일시 정지 중에는 배지 위에 포인터를 올리면 재생 시간이 표시됩니다.
+tr Duraklatıldığında süreyi görmek için imleci rozetin üzerine getirin.
 
 Add a button for albums with a public Apple Music link.
 it Aggiungi un pulsante per gli album con un link pubblico ad Apple Music.
@@ -3794,6 +3807,201 @@ ru Обложка альбома
 pt Capa do álbum
 ko 앨범 표지
 tr Albüm Kapağı
+
+Always
+it Sempre
+zh-Hans 始终
+zh-Hant 永遠
+ja 常に
+es Siempre
+fr Toujours
+de Immer
+ru Всегда
+pt Sempre
+ko 항상
+tr Her zaman
+
+Share public album artwork.
+it Condivide la copertina pubblica dell’album.
+zh-Hans 分享公开的专辑封面。
+zh-Hant 分享公開的專輯封面。
+ja 公開されているアルバムのジャケットを共有します。
+es Comparte la portada pública del álbum.
+fr Partage la pochette publique de l’album.
+de Teilt das öffentliche Albumcover.
+ru Показывает общедоступную обложку альбома.
+pt Compartilha a capa pública do álbum.
+ko 공개된 앨범 표지를 공유합니다.
+tr Herkese açık albüm kapağını paylaş.
+
+Album Title
+it Titolo dell’album
+zh-Hans 专辑名称
+zh-Hant 專輯名稱
+ja アルバム名
+es Título del álbum
+fr Titre de l’album
+de Albumtitel
+ru Название альбома
+pt Título do álbum
+ko 앨범 제목
+tr Albüm Adı
+
+Under the song and the artist.
+it Sotto il brano e l’artista.
+zh-Hans 显示在歌曲和艺人下方。
+zh-Hant 顯示在歌曲和藝人下方。
+ja 曲とアーティストの下に表示します。
+es Debajo de la canción y el artista.
+fr Sous le morceau et l’artiste.
+de Unter Titel und Künstler.
+ru Под песней и артистом.
+pt Abaixo da música e do artista.
+ko 노래와 아티스트 아래에 표시됩니다.
+tr Şarkı ve sanatçının altında.
+
+Apple Music Icon
+it Icona di Apple Music
+zh-Hans Apple Music 图标
+zh-Hant Apple Music 圖像
+ja Apple Musicのアイコン
+es Icono de Apple Music
+fr Icône Apple Music
+de Apple Music-Symbol
+ru Значок Apple Music
+pt Ícone do Apple Music
+ko Apple Music 아이콘
+tr Apple Music Simgesi
+
+On the corner of the cover.
+it Nell’angolo della copertina.
+zh-Hans 显示在封面角落。
+zh-Hant 顯示在封面角落。
+ja ジャケットの隅に表示します。
+es En la esquina de la portada.
+fr Dans le coin de la pochette.
+de In der Ecke des Covers.
+ru В углу обложки.
+pt No canto da capa.
+ko 표지 모서리에 표시됩니다.
+tr Kapağın köşesinde.
+
+Add a button for the artist. Discord shows two buttons at most.
+it Aggiunge un pulsante per l’artista. Discord mostra al massimo due pulsanti.
+zh-Hans 添加前往艺人的按钮。Discord 最多显示两个按钮。
+zh-Hant 加入前往藝人的按鈕。Discord 最多顯示兩個按鈕。
+ja アーティストへのボタンを追加します。Discordに表示されるボタンは2つまでです。
+es Añade un botón para el artista. Discord muestra dos botones como máximo.
+fr Ajoute un bouton vers l’artiste. Discord affiche deux boutons au maximum.
+de Fügt eine Taste für den Künstler hinzu. Discord zeigt höchstens zwei Tasten.
+ru Добавляет кнопку артиста. Discord показывает не больше двух кнопок.
+pt Adiciona um botão para o artista. O Discord mostra no máximo dois botões.
+ko 아티스트 버튼을 추가합니다. Discord는 버튼을 두 개까지 표시합니다.
+tr Sanatçı için bir düğme ekle. Discord en fazla iki düğme gösterir.
+
+Send To|discord
+it Invia a
+zh-Hans 发送到
+zh-Hant 傳送到
+ja 送信先
+es Enviar a
+fr Envoyer à
+de Senden an
+ru Отправлять в
+pt Enviar para
+ko 보낼 앱
+tr Gönderilecek Uygulama
+
+For when several Discord apps are open.
+it Se sono aperte più app Discord.
+zh-Hans 适用于同时打开多个 Discord 时。
+zh-Hant 適用於同時開啟多個 Discord 時。
+ja 複数のDiscordを開いているときに使います。
+es Para cuando hay varias apps de Discord abiertas.
+fr Utile quand plusieurs apps Discord sont ouvertes.
+de Wenn mehrere Discord-Apps geöffnet sind.
+ru Если открыто несколько приложений Discord.
+pt Para quando há vários apps do Discord abertos.
+ko 여러 Discord 앱이 열려 있을 때 사용합니다.
+tr Birden fazla Discord uygulaması açıksa.
+
+The words being sung, in place of the album title. Discord takes a new line every 4 seconds at most.
+it Le parole cantate, al posto del titolo dell’album. Discord accetta una nuova riga al massimo ogni 4 secondi.
+zh-Hans 用正在演唱的歌词代替专辑名称。Discord 最快每 4 秒更新一行。
+zh-Hant 以正在演唱的歌詞取代專輯名稱。Discord 最快每 4 秒更新一行。
+ja アルバム名の代わりに、歌われている歌詞を表示します。Discordの更新は最短で4秒ごとです。
+es La letra que suena, en lugar del título del álbum. Discord acepta una línea nueva cada 4 segundos como máximo.
+fr Les paroles chantées, à la place du titre de l’album. Discord accepte une nouvelle ligne toutes les 4 secondes au maximum.
+de Die gesungenen Zeilen statt des Albumtitels. Discord nimmt höchstens alle 4 Sekunden eine neue Zeile an.
+ru Слова песни вместо названия альбома. Discord принимает новую строку не чаще раза в 4 секунды.
+pt A letra cantada, no lugar do título do álbum. O Discord aceita uma nova linha a cada 4 segundos, no máximo.
+ko 앨범 제목 대신 현재 가사를 표시합니다. Discord는 최대 4초마다 한 줄을 받습니다.
+tr Albüm adının yerine söylenen sözler. Discord en fazla 4 saniyede bir yeni satır alır.
+
+Keep During Breaks
+it Mantieni nelle pause
+zh-Hans 间奏时保留
+zh-Hant 間奏時保留
+ja 間奏中も表示
+es Mantener en las pausas
+fr Garder pendant les pauses
+de In Pausen behalten
+ru Оставлять в проигрышах
+pt Manter nos intervalos
+ko 간주 중 유지
+tr Aralarda Tut
+
+The last words stay until the next ones.
+it Le ultime parole restano fino alle successive.
+zh-Hans 上一句歌词会保留到下一句出现。
+zh-Hant 上一句歌詞會保留到下一句出現。
+ja 次の歌詞まで直前の歌詞を表示します。
+es La última línea se queda hasta la siguiente.
+fr Les dernières paroles restent jusqu’aux suivantes.
+de Die letzte Zeile bleibt bis zur nächsten.
+ru Последняя строка остаётся до следующей.
+pt A última linha fica até a próxima.
+ko 다음 가사가 나올 때까지 마지막 가사를 표시합니다.
+tr Son sözler, yenileri gelene kadar kalır.
+
+The words being sung
+it Le parole cantate
+zh-Hans 正在演唱的歌词
+zh-Hant 正在演唱的歌詞
+ja 歌われている歌詞
+es La letra que suena
+fr Les paroles chantées
+de Die gesungene Zeile
+ru Слова песни
+pt A letra cantada
+ko 현재 가사
+tr Söylenen sözler
+
+Composer for Classical Music
+it Compositore per la musica classica
+zh-Hans 古典音乐显示作曲者
+zh-Hant 古典音樂顯示作曲者
+ja クラシックは作曲者を表示
+es Compositor en la música clásica
+fr Compositeur pour la musique classique
+de Komponist bei klassischer Musik
+ru Композитор для классики
+pt Compositor na música clássica
+ko 클래식은 작곡가 표시
+tr Klasik Müzikte Besteci
+
+In place of the artist.
+it Al posto dell’artista.
+zh-Hans 代替艺人。
+zh-Hant 取代藝人。
+ja アーティストの代わりに表示します。
+es En lugar del artista.
+fr À la place de l’artiste.
+de Anstelle des Künstlers.
+ru Вместо артиста.
+pt No lugar do artista.
+ko 아티스트 대신 표시됩니다.
+tr Sanatçının yerine.
 
 Playback Progress
 it Avanzamento
@@ -6464,6 +6672,45 @@ pt Remover regra
 ko 규칙 제거
 tr Kuralı Kaldır
 
+Add Group
+it Aggiungi gruppo
+zh-Hans 添加组
+zh-Hant 加入群組
+ja グループを追加
+es Añadir grupo
+fr Ajouter un groupe
+de Gruppe hinzufügen
+ru Добавить группу
+pt Adicionar grupo
+ko 그룹 추가
+tr Grup Ekle
+
+Add to Group
+it Aggiungi al gruppo
+zh-Hans 添加到组
+zh-Hant 加入群組中
+ja グループに追加
+es Añadir al grupo
+fr Ajouter au groupe
+de Zur Gruppe hinzufügen
+ru Добавить в группу
+pt Adicionar ao grupo
+ko 그룹에 추가
+tr Gruba Ekle
+
+Remove Group
+it Rimuovi gruppo
+zh-Hans 移除组
+zh-Hant 移除群組
+ja グループを削除
+es Eliminar grupo
+fr Supprimer le groupe
+de Gruppe entfernen
+ru Удалить группу
+pt Remover grupo
+ko 그룹 제거
+tr Grubu Kaldır
+
 Match All
 it Tutte le regole
 zh-Hans 符合所有规则
@@ -6475,7 +6722,7 @@ de Alle Regeln
 ru Все правила
 pt Todas as regras
 ko 모두 일치
-tr Tüm Kurallar Eşleşsin
+tr Tüm Kurallar
 
 Match Any
 it Una qualsiasi
@@ -6488,7 +6735,7 @@ de Beliebige Regel
 ru Любое правило
 pt Qualquer regra
 ko 하나 이상 일치
-tr Herhangi Bir Kural Eşleşsin
+tr Herhangi Bir Kural
 
 Contains
 it Contiene
@@ -7154,6 +7401,58 @@ pt Continuam sozinhas depois desta música
 ko 이 노래 다음에 자동으로 이어집니다
 tr Bu şarkıdan sonra kendiliğinden devam eder
 
+Play Queued Songs First
+it Dai precedenza ai brani in coda
+zh-Hans 优先播放队列中的歌曲
+zh-Hant 優先播放佇列中的歌曲
+ja キューに追加した曲を優先
+es Reproducir primero la cola
+fr Lire les ajouts en priorité
+de Titel in der Warteliste zuerst
+ru Сначала песни из очереди
+pt Reproduzir primeiro as músicas da fila
+ko 대기 목록에 추가한 곡 먼저 재생
+tr Sıraya Eklenenleri Önce Çal
+
+Songs you add play before the rest of the album or playlist.
+it I brani che aggiungi vengono riprodotti prima del resto dell’album o della playlist.
+zh-Hans 先播放你添加的歌曲，然后继续播放专辑或播放列表中的其他歌曲。
+zh-Hant 先播放你加入的歌曲，然後繼續播放專輯或播放列表中的其他歌曲。
+ja 追加した曲を再生してから、アルバムやプレイリストの続きを再生します。
+es Las canciones que añadas se reproducen antes que el resto del álbum o la playlist.
+fr Les morceaux ajoutés sont lus avant la suite de l’album ou de la playlist.
+de Hinzugefügte Titel werden vor dem Rest des Albums oder der Playlist gespielt.
+ru Добавленные песни звучат перед остальными песнями альбома или плейлиста.
+pt As músicas adicionadas tocam antes das demais faixas do álbum ou da playlist.
+ko 추가한 곡을 먼저 재생한 다음 앨범이나 플레이리스트의 나머지 곡을 재생합니다.
+tr Eklediğin parçalar albümün veya çalma listesinin geri kalanından önce çalınır.
+
+Avoid Artist Repeats
+it Distanzia gli artisti
+zh-Hans 避免连续播放同一艺人的歌曲
+zh-Hant 避免連續播放同一藝人的歌曲
+ja 同じアーティストの連続再生を避ける
+es Evitar repetir artistas
+fr Espacer les artistes
+de Künstlerwechsel bevorzugen
+ru Не повторять исполнителей
+pt Evitar repetir artistas
+ko 같은 아티스트 연속 재생 피하기
+tr Sanatçı Tekrarını Önle
+
+Next time you shuffle, keep songs by the same artist apart when possible.
+it Alla prossima riproduzione casuale, separa quando possibile i brani dello stesso artista.
+zh-Hans 下次随机播放时，尽量将同一艺人的歌曲隔开。
+zh-Hant 下次隨機播放時，盡量將同一藝人的歌曲隔開。
+ja 次にシャッフルするとき、同じアーティストの曲ができるだけ続かないようにします。
+es La próxima vez que uses el modo aleatorio, intenta separar las canciones del mismo artista.
+fr À la prochaine lecture aléatoire, espacez autant que possible les titres du même artiste.
+de Bei der nächsten Zufallswiedergabe Titel derselben Person oder Band nach Möglichkeit trennen.
+ru При следующем перемешивании по возможности разделять песни одного исполнителя.
+pt Na próxima reprodução aleatória, separe as músicas do mesmo artista sempre que possível.
+ko 다음에 임의 재생할 때 같은 아티스트의 곡을 가급적 떨어뜨려 놓습니다.
+tr Sonraki karıştırmada aynı sanatçının parçalarını mümkün olduğunca ayrı çal.
+
 Similar Songs
 it Brani simili
 zh-Hans 相似歌曲
@@ -7244,6 +7543,201 @@ ru Включите ∞, чтобы продолжить похожими пес
 pt Ative ∞ para continuar com músicas parecidas
 ko ∞를 켜면 비슷한 노래가 이어집니다
 tr Benzer şarkılarla devam etmek için ∞ simgesini açın
+
+Saved Queues
+it Code salvate
+zh-Hans 已存队列
+zh-Hant 已儲存的佇列
+ja 保存したキュー
+es Colas guardadas
+fr Files enregistrées
+de Gesicherte Wartelisten
+ru Сохранённые очереди
+pt Filas salvas
+ko 저장된 대기 목록
+tr Kaydedilen Sıralar
+
+Save Queue on This Device…
+it Salva coda su questo dispositivo…
+zh-Hans 将队列存到此设备…
+zh-Hant 將佇列儲存到此裝置…
+ja このデバイスにキューを保存…
+es Guardar cola en este dispositivo…
+fr Enregistrer la file sur cet appareil…
+de Warteliste hier sichern…
+ru Сохранить очередь на устройстве…
+pt Salvar fila neste dispositivo…
+ko 이 기기에 대기 목록 저장…
+tr Sırayı Bu Aygıta Kaydet…
+
+Your queue and library will stay the same.
+it La coda e la libreria non cambieranno.
+zh-Hans 你的队列和资料库将保持不变。
+zh-Hant 你的佇列和資料庫不會變更。
+ja 現在のキューとライブラリは変更されません。
+es La cola y la biblioteca no cambiarán.
+fr La file en cours et la bibliothèque resteront inchangées.
+de Deine aktuelle Warteliste und Mediathek bleiben unverändert.
+ru Текущая очередь и медиатека не изменятся.
+pt Sua fila e biblioteca permanecerão iguais.
+ko 현재 대기 목록과 보관함은 변경되지 않습니다.
+tr Geçerli sıra ve arşivin değişmeyecek.
+
+Save Queue
+it Salva coda
+zh-Hans 保存队列
+zh-Hant 儲存佇列
+ja キューを保存
+es Guardar cola
+fr Enregistrer la file
+de Warteliste sichern
+ru Сохранить очередь
+pt Salvar fila
+ko 대기 목록 저장
+tr Sırayı Kaydet
+
+Includes the current song and your choices in order, including repeats. Suggestions are left out.
+it Salva il brano attuale e quelli che hai scelto, nello stesso ordine e con le ripetizioni. Esclude i suggerimenti.
+zh-Hans 按顺序保留当前歌曲和你选择的歌曲，包括重复项。不会保存推荐歌曲。
+zh-Hant 依序保留目前歌曲和你選取的歌曲，包含重複項目。建議歌曲不會儲存。
+ja 現在の曲と選んだ曲を、重複も含めて順番どおりに保存します。おすすめの曲は含まれません。
+es Incluye la canción actual y las que has elegido en orden, con las repeticiones. Excluye las sugerencias.
+fr Le morceau en cours et vos choix sont conservés dans l’ordre, doublons compris. Les suggestions sont exclues.
+de Sichert den aktuellen und die gewählten Titel in Reihenfolge, auch bei Wiederholungen. Vorschläge werden ausgelassen.
+ru Текущая и выбранные вами песни сохранятся по порядку, включая повторы. Рекомендации не сохраняются.
+pt Inclui a música atual e suas escolhas em ordem, com repetições. As sugestões ficam de fora.
+ko 현재 곡과 직접 선택한 곡을 중복을 포함해 순서대로 저장합니다. 추천 곡은 제외합니다.
+tr Çalan parça ve seçtiğin parçalar, tekrarlar dahil sırasıyla kaydedilir. Öneriler dahil edilmez.
+
+Save a queue here to return to it later.
+it Salva una coda per riprenderla più tardi.
+zh-Hans 在此保存队列，以便稍后使用。
+zh-Hant 在此儲存佇列，方便稍後使用。
+ja 後で聴きたいキューをここに保存できます。
+es Guarda una cola aquí para volver a ella más tarde.
+fr Enregistrez une file ici pour la retrouver plus tard.
+de Sichere hier eine Warteliste für später.
+ru Сохраните здесь очередь, чтобы вернуться к ней позже.
+pt Salve uma fila aqui para voltar a ela mais tarde.
+ko 나중에 다시 들을 대기 목록을 여기에 저장하세요.
+tr Daha sonra dönmek için buraya bir sıra kaydet.
+
+{0} of {1} songs available
+it {0} brani disponibili su {1}
+zh-Hans {1} 首歌曲中有 {0} 首可用
+zh-Hant {1} 首歌曲中有 {0} 首可用
+ja {1}曲中{0}曲を利用可能
+es {0} de {1} canciones disponibles
+fr {0} morceaux disponibles sur {1}
+de {0} von {1} Titeln verfügbar
+ru Доступно {0} из {1} песен
+pt {0} de {1} músicas disponíveis
+ko {1}곡 중 {0}곡 사용 가능
+tr {1} parçadan {0} tanesi kullanılabilir
+
+Load Queue
+it Carica coda
+zh-Hans 载入队列
+zh-Hant 載入佇列
+ja キューを読み込む
+es Cargar cola
+fr Charger la file
+de Warteliste laden
+ru Загрузить очередь
+pt Carregar fila
+ko 대기 목록 불러오기
+tr Sırayı Yükle
+
+Protected storage is unavailable. Nothing was saved.
+it La memoria protetta non è disponibile. Non è stato salvato nulla.
+zh-Hans 安全储存空间不可用。未保存任何内容。
+zh-Hant 無法使用受保護的儲存空間。未儲存任何內容。
+ja 保護されたストレージを利用できないため、保存されませんでした。
+es El almacenamiento protegido no está disponible. No se ha guardado nada.
+fr Le stockage protégé est indisponible. Rien n’a été enregistré.
+de Geschützter Speicher ist nicht verfügbar. Es wurde nichts gesichert.
+ru Защищённое хранилище недоступно. Ничего не сохранено.
+pt O armazenamento protegido não está disponível. Nada foi salvo.
+ko 보호된 저장 공간을 사용할 수 없어 저장되지 않았습니다.
+tr Korumalı saklama alanı kullanılamıyor. Hiçbir şey kaydedilmedi.
+
+Couldn’t open or save this queue. The original is unchanged.
+it Impossibile aprire o salvare la coda. L’originale non è stata modificata.
+zh-Hans 无法打开或保存此队列。原队列未改动。
+zh-Hant 無法打開或儲存此佇列。原佇列未更動。
+ja キューを開くか保存できませんでした。元のキューは変更されていません。
+es No se ha podido abrir o guardar esta cola. La original no ha cambiado.
+fr Impossible d’ouvrir ou d’enregistrer cette file. L’original est intact.
+de Warteliste konnte nicht geöffnet oder gesichert werden. Das Original ist unverändert.
+ru Не удалось открыть или сохранить очередь. Исходная очередь не изменена.
+pt Não foi possível abrir ou salvar esta fila. A original não foi alterada.
+ko 대기 목록을 열거나 저장할 수 없습니다. 원본은 변경되지 않았습니다.
+tr Sıra açılamadı veya kaydedilemedi. Özgün sıra değişmedi.
+
+The queue changed. Open it again to see the latest songs.
+it La coda è cambiata. Riaprila per vedere i brani aggiornati.
+zh-Hans 队列已更改。重新打开以查看最新歌曲。
+zh-Hant 佇列已變更。重新打開以查看最新歌曲。
+ja キューが変更されました。もう一度開いて曲を確認してください。
+es La cola ha cambiado. Vuelve a abrirla para ver las canciones actuales.
+fr La file a changé. Ouvrez-la à nouveau pour voir les morceaux à jour.
+de Die Warteliste hat sich geändert. Öffne sie erneut, um die aktuellen Titel zu sehen.
+ru Очередь изменилась. Откройте её снова, чтобы увидеть текущие песни.
+pt A fila mudou. Abra-a novamente para ver as músicas atuais.
+ko 대기 목록이 변경되었습니다. 다시 열어 최신 곡을 확인하세요.
+tr Sıra değişti. Güncel parçaları görmek için yeniden aç.
+
+Choose a different name.
+it Scegli un altro nome.
+zh-Hans 请换一个名称。
+zh-Hant 請選擇其他名稱。
+ja 別の名前を選択してください。
+es Elige otro nombre.
+fr Choisissez un autre nom.
+de Wähle einen anderen Namen.
+ru Выберите другое имя.
+pt Escolha outro nome.
+ko 다른 이름을 선택하세요.
+tr Farklı bir ad seç.
+
+This queue is too large or storage for saved queues is full.
+it La coda è troppo lunga o lo spazio per le code salvate è esaurito.
+zh-Hans 队列过长或已存队列的储存空间已满。
+zh-Hant 佇列太長，或已儲存佇列的空間已滿。
+ja キューが長すぎるか、キューの保存領域に空きがありません。
+es La cola es demasiado larga o no queda espacio para guardarla.
+fr La file est trop longue ou l’espace de stockage des files est plein.
+de Die Warteliste ist zu lang oder der Speicher für Wartelisten ist voll.
+ru Очередь слишком длинная или хранилище очередей заполнено.
+pt A fila é longa demais ou o espaço para filas salvas está cheio.
+ko 대기 목록이 너무 길거나 저장 공간이 가득 찼습니다.
+tr Sıra çok uzun veya kayıtlı sıralar için yer kalmadı.
+
+Some songs can’t be saved on this device.
+it Alcuni brani non possono essere salvati su questo dispositivo.
+zh-Hans 部分歌曲无法存到此设备。
+zh-Hant 有些歌曲無法儲存到此裝置。
+ja 一部の曲はこのデバイスに保存できません。
+es Algunas canciones no se pueden guardar en este dispositivo.
+fr Certains morceaux ne peuvent pas être enregistrés sur cet appareil.
+de Einige Titel können auf diesem Gerät nicht gesichert werden.
+ru Некоторые песни нельзя сохранить на этом устройстве.
+pt Algumas músicas não podem ser salvas neste dispositivo.
+ko 이 기기에 저장할 수 없는 곡이 있습니다.
+tr Bazı parçalar bu aygıta kaydedilemiyor.
+
+Queue Saved
+it Coda salvata
+zh-Hans 队列已保存
+zh-Hant 已儲存佇列
+ja キューを保存しました
+es Cola guardada
+fr File enregistrée
+de Warteliste gesichert
+ru Очередь сохранена
+pt Fila salva
+ko 대기 목록이 저장됨
+tr Sıra Kaydedildi
 
 Save Queue as Playlist…
 it Salva coda come playlist…
@@ -7738,6 +8232,19 @@ ru Авто
 pt Automático
 ko 자동
 tr Otomatik
+
+Auto follows your Mac.
+it Automatico segue quello del Mac.
+zh-Hans “自动”会跟随 Mac。
+zh-Hant 「自動」會跟隨 Mac。
+ja 「自動」はMacの設定に従います。
+es Automático sigue a tu Mac.
+fr Automatique suit votre Mac.
+de „Automatisch“ folgt deinem Mac.
+ru «Авто» следует настройке Mac.
+pt Automático segue o Mac.
+ko ‘자동’은 Mac 설정을 따릅니다.
+tr Otomatik tema Mac ayarlarına göre değişir.
 
 Auto follows Windows.
 it Automatico segue quello di Windows.
@@ -9340,6 +9847,110 @@ pt Músicas baixadas
 ko 다운로드한 노래
 tr İndirilen Şarkılar
 
+Keep History
+it Conserva cronologia
+zh-Hans 保留历史记录
+zh-Hant 保留記錄
+ja 履歴の保存期間
+es Conservar historial
+fr Conserver l’historique
+de Verlauf behalten
+ru Хранить историю
+pt Manter histórico
+ko 기록 보관 기간
+tr Geçmişi Sakla
+
+How long to keep plays and listening statistics on this PC.
+it Per quanto tempo conservare gli ascolti e le statistiche su questo PC.
+zh-Hans 在这台电脑上保留播放记录和收听统计数据的时长。
+zh-Hant 在這部電腦上保留播放記錄和聆聽統計資料的時間。
+ja このPCに再生履歴と視聴統計を保存する期間です。
+es Durante cuánto tiempo se guardan las reproducciones y las estadísticas en este PC.
+fr Durée de conservation des écoutes et des statistiques sur ce PC.
+de So lange bleiben Wiedergaben und Hörstatistiken auf diesem PC gespeichert.
+ru Срок хранения прослушиваний и статистики на этом ПК.
+pt Por quanto tempo manter as reproduções e estatísticas neste PC.
+ko 이 PC에 재생 기록과 감상 통계를 보관할 기간입니다.
+tr Bu bilgisayardaki çalma geçmişinin ve dinleme istatistiklerinin saklanacağı süre.
+
+Forever
+it Per sempre
+zh-Hans 永久
+zh-Hant 永久
+ja 無期限
+es Siempre
+fr Toujours
+de Unbegrenzt
+ru Бессрочно
+pt Para sempre
+ko 계속
+tr Süresiz
+
+30 Days
+it 30 giorni
+zh-Hans 30 天
+zh-Hant 30 天
+ja 30日間
+es 30 días
+fr 30 jours
+de 30 Tage
+ru 30 дней
+pt 30 dias
+ko 30일
+tr 30 Gün
+
+90 Days
+it 90 giorni
+zh-Hans 90 天
+zh-Hant 90 天
+ja 90日間
+es 90 días
+fr 90 jours
+de 90 Tage
+ru 90 дней
+pt 90 dias
+ko 90일
+tr 90 Gün
+
+365 Days
+it 365 giorni
+zh-Hans 365 天
+zh-Hant 365 天
+ja 365日間
+es 365 días
+fr 365 jours
+de 365 Tage
+ru 365 дней
+pt 365 dias
+ko 365일
+tr 365 Gün
+
+Keep only the last {0} days?
+it Conservare solo gli ultimi {0} giorni?
+zh-Hans 只保留最近 {0} 天的记录？
+zh-Hant 只保留最近 {0} 天的記錄？
+ja 過去{0}日間のみ保存しますか？
+es ¿Conservar solo los últimos {0} días?
+fr Ne conserver que les {0} derniers jours ?
+de Nur die letzten {0} Tage behalten?
+ru Оставить только последние {0} дней?
+pt Manter apenas os últimos {0} dias?
+ko 최근 {0}일간의 기록만 보관하겠습니까?
+tr Yalnızca son {0} gün saklansın mı?
+
+Older plays and their statistics will be permanently deleted from this PC as you use the app. Your history on Apple Music and Last.fm won’t change.
+it Quando usi l’app, gli ascolti meno recenti e le relative statistiche verranno eliminati definitivamente da questo PC. La cronologia su Apple Music e Last.fm non cambierà.
+zh-Hans 使用本应用时，较早的播放记录和相关统计数据将从这台电脑上永久删除。Apple Music 和 Last.fm 上的历史记录不会改变。
+zh-Hant 使用此 App 時，較早的播放記錄和相關統計資料將從這部電腦永久刪除。Apple Music 和 Last.fm 上的記錄不會變更。
+ja アプリの使用時に、保存期間を過ぎた再生履歴と統計がこのPCから完全に削除されます。Apple MusicとLast.fmの履歴は変わりません。
+es Al usar la app, las reproducciones anteriores y sus estadísticas se eliminarán permanentemente de este PC. Tu historial de Apple Music y Last.fm no cambiará.
+fr Lorsque vous utilisez l’app, les écoutes plus anciennes et leurs statistiques sont définitivement supprimées de ce PC. Votre historique sur Apple Music et Last.fm reste inchangé.
+de Bei der Nutzung der App werden ältere Wiedergaben und ihre Statistiken dauerhaft von diesem PC gelöscht. Dein Verlauf bei Apple Music und Last.fm bleibt erhalten.
+ru При использовании приложения более старые прослушивания и их статистика будут безвозвратно удалены с этого ПК. История в Apple Music и Last.fm не изменится.
+pt Ao usar o app, as reproduções mais antigas e suas estatísticas serão excluídas permanentemente deste PC. Seu histórico no Apple Music e no Last.fm não mudará.
+ko 앱을 사용할 때 이전 재생 기록과 해당 통계가 이 PC에서 영구적으로 삭제됩니다. Apple Music 및 Last.fm의 기록은 변경되지 않습니다.
+tr Uygulamayı kullandıkça eski çalma kayıtları ve istatistikleri bu bilgisayardan kalıcı olarak silinir. Apple Music ve Last.fm geçmişiniz değişmez.
+
 Listening History
 it Cronologia ascolti
 zh-Hans 收听历史
@@ -9392,18 +10003,31 @@ pt As novas reproduções não serão salvas aqui. Os ajustes de compartilhament
 ko 새로운 재생 기록이 이 기기에 저장되지 않습니다. 공유 설정은 변경되지 않습니다.
 tr Yeni dinlemeler buraya kaydedilmez. Paylaşım ayarları değişmez.
 
-Detailed also saves listening time and songs finished on this PC.
-it Con Dettagli, su questo PC vengono salvati anche il tempo di ascolto e i brani ascoltati fino alla fine.
-zh-Hans 选择“详细”还会在此电脑上保存收听时长和听完的歌曲数。
-zh-Hant 選擇「詳細」也會在此電腦上儲存聆聽時間和聽完的歌曲數。
-ja 「詳細」では、このPCでの再生時間と最後まで聴いた曲数も保存します。
-es Con Detalles, también se guardan en este PC el tiempo de escucha y las canciones escuchadas hasta el final.
-fr Avec Détails, la durée d’écoute et les morceaux écoutés jusqu’au bout sont aussi enregistrés sur ce PC.
-de Unter „Details“ werden auch die Hördauer und vollständig gehörte Titel auf diesem PC erfasst.
-ru В режиме «Подробно» на этом ПК также сохраняются время прослушивания и число дослушанных песен.
-pt Com Detalhes, o tempo de reprodução e as músicas ouvidas até o fim também são salvos neste PC.
-ko 상세를 선택하면 이 PC에서 음악을 들은 시간과 끝까지 들은 노래 수도 저장됩니다.
-tr Ayrıntılı seçeneği bu bilgisayarda dinleme süresini ve sonuna kadar dinlenen parçaları da kaydeder.
+Detailed also saves listening time, songs finished and skips with Next on this PC.
+it Con Dettagli, questo PC salva anche il tempo di ascolto, i brani completati e quelli saltati con Successivo.
+zh-Hans 选择“详细”还会在此电脑上记录收听时长、听完的歌曲数和按“下一首”跳过的歌曲数。
+zh-Hant 選擇「詳細」也會在這部電腦上記錄聆聽時間、聽完的歌曲數和按「下一首」略過的歌曲數。
+ja 「詳細」では、このPCでの再生時間、最後まで聴いた曲数、「次へ」でスキップした曲数も保存します。
+es Con Detalles, este PC también guarda el tiempo de escucha y las canciones terminadas u omitidas con Siguiente.
+fr Avec Détails, ce PC enregistre aussi la durée d’écoute, les titres écoutés en entier et ceux passés avec Suivant.
+de Unter „Details“ erfasst dieser PC auch die Hördauer, vollständig gehörte und mit „Weiter“ übersprungene Titel.
+ru В режиме «Подробно» на этом ПК также сохраняются время прослушивания, число дослушанных песен и пропусков кнопкой «Следующая».
+pt Com Detalhes, este PC também salva o tempo de reprodução e as músicas concluídas ou puladas com Próxima.
+ko 상세를 선택하면 이 PC에서 음악을 들은 시간과 끝까지 들은 노래 수, 다음 버튼으로 건너뛴 노래 수도 저장됩니다.
+tr Ayrıntılı seçeneği, bu bilgisayarda dinleme süresini, tamamlanan parçaları ve Sonraki ile atlananları da kaydeder.
+
+Skipped {0}
+it Saltati {0}
+zh-Hans 跳过 {0} 首
+zh-Hant 略過 {0} 首
+ja スキップ {0}曲
+es Omitidas {0}
+fr Titres passés {0}
+de Übersprungen {0}
+ru Пропущено {0}
+pt Puladas {0}
+ko 건너뜀 {0}곡
+tr Atlanan {0}
 
 Listening time {0} · Finished {1}
 it Tempo di ascolto {0} · Completati {1}
@@ -12072,6 +12696,19 @@ pt Outra app está a usar o dispositivo: feche-a, depois pause e volte a tocar.
 ko 다른 앱이 기기를 사용 중입니다. 그 앱을 닫은 다음 일시 정지했다가 다시 재생하세요.
 tr Başka bir uygulama aygıtı kullanıyor; kapatın, ardından duraklatıp tekrar çalın.
 
+Bluetooth compresses the sound, so it can't arrive intact. Other apps can use the device too.
+it Il Bluetooth comprime il suono, che quindi non può arrivare intatto. Anche le altre app possono usare il dispositivo.
+zh-Hans 蓝牙会压缩声音，因此无法原样传送。其他应用也可以使用此设备。
+zh-Hant 藍牙會壓縮聲音，因此無法原樣傳送。其他 App 也可以使用此裝置。
+ja Bluetoothは音声を圧縮するため、元のままでは届きません。ほかのアプリもこのデバイスを使用できます。
+es El Bluetooth comprime el sonido, así que no puede llegar intacto. Las demás apps también pueden usar el dispositivo.
+fr Le Bluetooth compresse le son, qui ne peut donc pas arriver intact. Les autres apps peuvent aussi utiliser l’appareil.
+de Bluetooth komprimiert den Ton, daher kann er nicht unverändert ankommen. Andere Apps können das Gerät ebenfalls benutzen.
+ru Bluetooth сжимает звук, поэтому он не может дойти без изменений. Другие приложения тоже могут использовать это устройство.
+pt O Bluetooth comprime o som, por isso não pode chegar intacto. As outras apps também podem usar o dispositivo.
+ko Bluetooth는 소리를 압축하므로 원본 그대로 전달될 수 없습니다. 다른 앱도 이 기기를 사용할 수 있습니다.
+tr Bluetooth sesi sıkıştırır, bu yüzden ses olduğu gibi ulaşamaz. Diğer uygulamalar da aygıtı kullanabilir.
+
 Windows doesn't let apps use this device alone. In its properties, under Advanced, allow exclusive control.
 it Windows non permette alle app di usare da sole questo dispositivo. Nelle sue proprietà, in Avanzate, consenti il controllo esclusivo.
 zh-Hans Windows 不允许应用独占此设备。请在设备属性的“高级”中允许独占控制。
@@ -13099,6 +13736,45 @@ pt Integrações
 ko 연동
 tr Entegrasyonlar
 
+Switch to Mini Player
+it Passa al mini player
+zh-Hans 切换到迷你播放器
+zh-Hant 切換至迷你播放器
+ja ミニプレーヤーに切り替え
+es Cambiar al minirreproductor
+fr Passer au mini-lecteur
+de Zum Miniplayer wechseln
+ru Переключиться на мини-плеер
+pt Mudar para o minirreprodutor
+ko 미니 플레이어로 전환
+tr Mini Oynatıcıya Geç
+
+Keep on Top
+it Mantieni in primo piano
+zh-Hans 置顶显示
+zh-Hant 置於最上層
+ja 常に手前に表示
+es Mantener en primer plano
+fr Toujours au premier plan
+de Immer im Vordergrund
+ru Поверх всех окон
+pt Manter à frente
+ko 항상 위에 표시
+tr Her Zaman Üstte Tut
+
+Full Player
+it Lettore completo
+zh-Hans 完整播放器
+zh-Hant 完整播放器
+ja フルプレーヤー
+es Reproductor completo
+fr Lecteur complet
+de Vollansicht
+ru Полный плеер
+pt Reprodutor completo
+ko 전체 플레이어
+tr Tam Oynatıcı
+
 Open the Immersive Player
 it Apri il player immersivo
 zh-Hans 打开沉浸式播放器
@@ -13436,6 +14112,19 @@ ru Окно
 pt Janela
 ko 윈도우
 tr Pencere
+
+Mini Player
+it Mini player
+zh-Hans 迷你播放程序
+zh-Hant 迷你播放器
+ja ミニプレーヤー
+es Minirreproductor
+fr Mini-lecteur
+de Mini-Player
+ru Мини-плеер
+pt Mini-leitor
+ko 미니 플레이어
+tr Mini Çalar
 
 Show Window
 it Mostra finestra
@@ -14025,6 +14714,448 @@ pt Colaborações
 ko 협업
 tr İş Birlikleri
 
+Remote device
+it Altro dispositivo
+zh-Hans 其他设备
+zh-Hant 其他裝置
+ja ほかのデバイス
+es Otro dispositivo
+fr Autre appareil
+de Anderes Gerät
+ru Другое устройство
+pt Outro dispositivo
+ko 다른 기기
+tr Diğer aygıt
+
+Control between devices did not start: {0}
+it Il controllo tra dispositivi non si è avviato: {0}
+zh-Hans 设备间控制未启动：{0}
+zh-Hant 裝置間控制未啟動：{0}
+ja デバイス間の操作を開始できませんでした: {0}
+es El control entre dispositivos no se inició: {0}
+fr Le contrôle entre appareils n’a pas démarré : {0}
+de Steuerung zwischen Geräten nicht gestartet: {0}
+ru Управление между устройствами не запущено: {0}
+pt O controle entre dispositivos não foi iniciado: {0}
+ko 기기 간 제어를 시작하지 못함: {0}
+tr Aygıtlar arası denetim başlamadı: {0}
+
+Paired devices not saved: {0}
+it Dispositivi abbinati non salvati: {0}
+zh-Hans 未存储已配对设备：{0}
+zh-Hant 未儲存已配對裝置：{0}
+ja ペアリング済みデバイスを保存できませんでした: {0}
+es Dispositivos enlazados no guardados: {0}
+fr Appareils jumelés non enregistrés : {0}
+de Gekoppelte Geräte nicht gesichert: {0}
+ru Список сопряжённых устройств не сохранён: {0}
+pt Dispositivos emparelhados não salvos: {0}
+ko 쌍으로 연결된 기기가 저장되지 않음: {0}
+tr Eşlenen aygıtlar kaydedilmedi: {0}
+
+Pairing is closed again
+it L’abbinamento è di nuovo chiuso
+zh-Hans 配对已重新关闭
+zh-Hant 配對已重新關閉
+ja ペアリングの受付を終了しました
+es El enlace vuelve a estar cerrado
+fr Le jumelage est de nouveau fermé
+de Koppeln ist wieder geschlossen
+ru Сопряжение снова закрыто
+pt O emparelhamento foi fechado novamente
+ko 쌍으로 연결하기가 다시 닫힘
+tr Eşleme yeniden kapandı
+
+Paired with “{0}”
+it Abbinato a “{0}”
+zh-Hans 已与“{0}”配对
+zh-Hant 已與「{0}」配對
+ja “{0}”とペアリングしました
+es Enlazado con “{0}”
+fr Jumelé avec « {0} »
+de Mit „{0}“ gekoppelt
+ru Сопряжено с «{0}»
+pt Emparelhado com “{0}”
+ko “{0}”와(과) 쌍으로 연결됨
+tr “{0}” ile eşlendi
+
+Playing on “{0}”
+it In riproduzione su “{0}”
+zh-Hans 正在“{0}”上播放
+zh-Hant 正在「{0}」上播放
+ja “{0}”で再生中
+es Reproduciendo en “{0}”
+fr Lecture sur « {0} »
+de Wiedergabe auf „{0}“
+ru Играет на «{0}»
+pt Reproduzindo em “{0}”
+ko “{0}”에서 재생 중
+tr “{0}” üzerinde çalınıyor
+
+“{0}” can’t play these songs
+it “{0}” non può riprodurre questi brani
+zh-Hans “{0}”无法播放这些歌曲
+zh-Hant 「{0}」無法播放這些歌曲
+ja “{0}”ではこれらの曲を再生できません
+es “{0}” no puede reproducir estas canciones
+fr « {0} » ne peut pas lire ces morceaux
+de „{0}“ kann diese Titel nicht wiedergeben
+ru «{0}» не может воспроизвести эти песни
+pt “{0}” não pode reproduzir estas músicas
+ko “{0}”에서 이 노래를 재생할 수 없음
+tr “{0}” bu şarkıları çalamıyor
+
+Wrong code. The other device now shows a new one.
+it Codice errato. L’altro dispositivo ora ne mostra uno nuovo.
+zh-Hans 代码错误。另一台设备现在显示新的代码。
+zh-Hant 代碼錯誤。另一部裝置現在顯示新的代碼。
+ja コードが違います。もう一方のデバイスに新しいコードが表示されています。
+es Código incorrecto. El otro dispositivo muestra ahora uno nuevo.
+fr Code incorrect. L’autre appareil en affiche un nouveau.
+de Falscher Code. Das andere Gerät zeigt jetzt einen neuen an.
+ru Неверный код. На другом устройстве показан новый.
+pt Código incorreto. O outro dispositivo mostra agora um novo.
+ko 잘못된 코드입니다. 다른 기기에 새 코드가 표시됩니다.
+tr Yanlış kod. Diğer aygıt şimdi yeni bir kod gösteriyor.
+
+Remote device disconnected
+it L’altro dispositivo si è disconnesso
+zh-Hans 其他设备已断开连接
+zh-Hant 其他裝置已中斷連線
+ja ほかのデバイスとの接続が切れました
+es El otro dispositivo se ha desconectado
+fr L’autre appareil s’est déconnecté
+de Anderes Gerät getrennt
+ru Другое устройство отключилось
+pt O outro dispositivo se desconectou
+ko 다른 기기의 연결이 끊어짐
+tr Diğer aygıtın bağlantısı kesildi
+
+System default
+it Predefinita di sistema
+zh-Hans 系统默认
+zh-Hant 系統預設
+ja システムのデフォルト
+es Predeterminada del sistema
+fr Par défaut du système
+de Systemstandard
+ru По умолчанию в системе
+pt Padrão do sistema
+ko 시스템 기본값
+tr Sistem saptanmışı
+
+Some local files of the other device aren’t on this one
+it Alcuni file locali dell’altro dispositivo non sono su questo
+zh-Hans 另一台设备的部分本地文件不在此设备上
+zh-Hant 另一部裝置的部分本機檔案不在此裝置上
+ja もう一方のデバイスのローカルファイルの一部がこのデバイスにありません
+es Algunos archivos locales del otro dispositivo no están en este
+fr Certains fichiers locaux de l’autre appareil ne sont pas sur celui-ci
+de Einige lokale Dateien des anderen Geräts sind auf diesem nicht vorhanden
+ru Некоторых локальных файлов другого устройства здесь нет
+pt Alguns arquivos locais do outro dispositivo não estão neste
+ko 다른 기기의 일부 로컬 파일이 이 기기에 없음
+tr Diğer aygıtın bazı yerel dosyaları bu aygıtta yok
+
+On “{0}”, open Settings > Integrations > Other Devices and choose Pair a Device. Then try again.
+it Su “{0}”, apri Impostazioni > Integrazioni > Altri dispositivi e scegli Abbina un dispositivo. Poi riprova.
+zh-Hans 在“{0}”上，打开“设置”>“集成”>“其他设备”，然后选取“配对设备”。之后再试一次。
+zh-Hant 在「{0}」上，打開「設定」>「整合」>「其他裝置」，然後選擇「配對裝置」。之後再試一次。
+ja “{0}”で「設定」>「連携」>「ほかのデバイス」を開き、「デバイスをペアリング」を選んでから、もう一度お試しください。
+es En “{0}”, abre Ajustes > Integraciones > Otros dispositivos y elige Enlazar un dispositivo. Luego inténtalo de nuevo.
+fr Sur « {0} », ouvrez Réglages > Intégrations > Autres appareils et choisissez Jumeler un appareil. Puis réessayez.
+de Öffne auf „{0}“ Einstellungen > Integrationen > Andere Geräte und wähle „Gerät koppeln“. Versuche es dann erneut.
+ru На «{0}» откройте Настройки > Интеграции > Другие устройства и выберите «Сопряжение устройства». Затем повторите попытку.
+pt Em “{0}”, abra Ajustes > Integrações > Outros dispositivos e escolha Emparelhar um dispositivo. Depois tente novamente.
+ko “{0}”에서 설정 > 연동 > 다른 기기를 열고 기기 쌍으로 연결을 선택하십시오. 그런 다음 다시 시도하십시오.
+tr “{0}” üzerinde Ayarlar > Entegrasyonlar > Diğer Aygıtlar’ı açıp Aygıt Eşle’yi seçin. Sonra yeniden deneyin.
+
+“{0}” is pairing with another device
+it “{0}” si sta abbinando a un altro dispositivo
+zh-Hans “{0}”正在与另一台设备配对
+zh-Hant 「{0}」正在與另一部裝置配對
+ja “{0}”は別のデバイスとペアリング中です
+es “{0}” se está enlazando con otro dispositivo
+fr « {0} » est en cours de jumelage avec un autre appareil
+de „{0}“ wird gerade mit einem anderen Gerät gekoppelt
+ru «{0}» выполняет сопряжение с другим устройством
+pt “{0}” está se emparelhando com outro dispositivo
+ko “{0}”이(가) 다른 기기와 쌍으로 연결 중임
+tr “{0}” başka bir aygıtla eşleniyor
+
+Pairing cancelled on “{0}”
+it Abbinamento annullato su “{0}”
+zh-Hans 已在“{0}”上取消配对
+zh-Hant 已在「{0}」上取消配對
+ja “{0}”でペアリングがキャンセルされました
+es Enlace cancelado en “{0}”
+fr Jumelage annulé sur « {0} »
+de Koppeln auf „{0}“ abgebrochen
+ru Сопряжение отменено на «{0}»
+pt Emparelhamento cancelado em “{0}”
+ko “{0}”에서 쌍으로 연결이 취소됨
+tr “{0}” üzerinde eşleme vazgeçildi
+
+“{0}” did not prove that it showed the code. It was not paired.
+it “{0}” non ha dimostrato di aver mostrato il codice. Non è stato abbinato.
+zh-Hans “{0}”未能证明代码由其显示。未进行配对。
+zh-Hant 「{0}」未能證明代碼由其顯示。未進行配對。
+ja “{0}”がコードを表示したデバイスだと確認できなかったため、ペアリングしませんでした。
+es “{0}” no ha demostrado que mostró el código. No se ha enlazado.
+fr « {0} » n’a pas prouvé avoir affiché le code. Il n’a pas été jumelé.
+de „{0}“ konnte nicht nachweisen, dass es den Code angezeigt hat. Es wurde nicht gekoppelt.
+ru «{0}» не подтвердило, что показало код. Сопряжение не выполнено.
+pt “{0}” não provou ter mostrado o código. Não foi emparelhado.
+ko “{0}”이(가) 코드를 표시했음을 증명하지 못해 쌍으로 연결하지 않았습니다.
+tr “{0}” kodu gösterdiğini kanıtlayamadı. Eşlenmedi.
+
+“{0}” can’t be reached
+it “{0}” non è raggiungibile
+zh-Hans 无法连接“{0}”
+zh-Hant 無法連接「{0}」
+ja “{0}”に接続できません
+es No se puede acceder a “{0}”
+fr « {0} » est injoignable
+de „{0}“ ist nicht erreichbar
+ru «{0}» недоступно
+pt Não é possível acessar “{0}”
+ko “{0}”에 연결할 수 없음
+tr “{0}” aygıtına ulaşılamıyor
+
+Not paired
+it Non abbinato
+zh-Hans 未配对
+zh-Hant 未配對
+ja 未ペアリング
+es No enlazado
+fr Non jumelé
+de Nicht gekoppelt
+ru Не сопряжено
+pt Não emparelhado
+ko 쌍으로 연결되지 않음
+tr Eşlenmedi
+
+Not connected
+it Non connesso
+zh-Hans 未连接
+zh-Hant 未連接
+ja 未接続
+es No conectado
+fr Non connecté
+de Nicht verbunden
+ru Не подключено
+pt Não conectado
+ko 연결 안 됨
+tr Bağlı değil
+
+Other Devices
+it Altri dispositivi
+zh-Hans 其他设备
+zh-Hant 其他裝置
+ja ほかのデバイス
+es Otros dispositivos
+fr Autres appareils
+de Andere Geräte
+ru Другие устройства
+pt Outros dispositivos
+ko 다른 기기
+tr Diğer Aygıtlar
+
+This device
+it Questo dispositivo
+zh-Hans 此设备
+zh-Hant 此裝置
+ja このデバイス
+es Este dispositivo
+fr Cet appareil
+de Dieses Gerät
+ru Это устройство
+pt Este dispositivo
+ko 이 기기
+tr Bu aygıt
+
+Play on This Device
+it Riproduci su questo dispositivo
+zh-Hans 在此设备上播放
+zh-Hant 在此裝置上播放
+ja このデバイスで再生
+es Reproducir en este dispositivo
+fr Lire sur cet appareil
+de Auf diesem Gerät wiedergeben
+ru Воспроизвести на этом устройстве
+pt Reproduzir neste dispositivo
+ko 이 기기에서 재생
+tr Bu Aygıtta Çal
+
+Stop Controlling
+it Smetti di controllare
+zh-Hans 停止控制
+zh-Hant 停止控制
+ja 操作を終了
+es Dejar de controlar
+fr Arrêter le contrôle
+de Steuerung beenden
+ru Прекратить управление
+pt Parar de controlar
+ko 제어 중단
+tr Denetlemeyi Durdur
+
+No other devices. Turn this on in Apple Music Rust on another device of the same network.
+it Nessun altro dispositivo. Attiva questa funzione in Apple Music Rust su un altro dispositivo della stessa rete.
+zh-Hans 没有其他设备。请在同一网络的另一台设备上的 Apple Music Rust 中打开此功能。
+zh-Hant 沒有其他裝置。請在同一網絡的另一部裝置上的 Apple Music Rust 中開啟此功能。
+ja ほかのデバイスはありません。同じネットワークの別のデバイスのApple Music Rustでこの機能をオンにしてください。
+es No hay otros dispositivos. Activa esta función en Apple Music Rust en otro dispositivo de la misma red.
+fr Aucun autre appareil. Activez cette fonction dans Apple Music Rust sur un autre appareil du même réseau.
+de Keine anderen Geräte. Aktiviere diese Funktion in Apple Music Rust auf einem anderen Gerät im selben Netzwerk.
+ru Других устройств нет. Включите эту функцию в Apple Music Rust на другом устройстве в той же сети.
+pt Nenhum outro dispositivo. Ative esta função no Apple Music Rust em outro dispositivo da mesma rede.
+ko 다른 기기가 없습니다. 같은 네트워크에 있는 다른 기기의 Apple Music Rust에서 이 기능을 켜십시오.
+tr Başka aygıt yok. Bu özelliği aynı ağdaki başka bir aygıtta Apple Music Rust içinde açın.
+
+Pair a Device
+it Abbina un dispositivo
+zh-Hans 配对设备
+zh-Hant 配對裝置
+ja デバイスをペアリング
+es Enlazar un dispositivo
+fr Jumeler un appareil
+de Gerät koppeln
+ru Сопряжение устройства
+pt Emparelhar um dispositivo
+ko 기기 쌍으로 연결
+tr Aygıt Eşle
+
+On the other device, open the list of devices in the player and choose this one.
+it Sull’altro dispositivo, apri l’elenco dei dispositivi nel player e scegli questo.
+zh-Hans 在另一台设备上，打开播放器中的设备列表并选取此设备。
+zh-Hant 在另一部裝置上，打開播放器中的裝置列表並選擇此裝置。
+ja もう一方のデバイスで、プレーヤーのデバイスリストを開いてこのデバイスを選んでください。
+es En el otro dispositivo, abre la lista de dispositivos del reproductor y elige este.
+fr Sur l’autre appareil, ouvrez la liste des appareils dans le lecteur et choisissez celui-ci.
+de Öffne auf dem anderen Gerät die Geräteliste im Player und wähle dieses aus.
+ru На другом устройстве откройте список устройств в плеере и выберите это.
+pt No outro dispositivo, abra a lista de dispositivos no player e escolha este.
+ko 다른 기기의 플레이어에서 기기 목록을 열고 이 기기를 선택하십시오.
+tr Diğer aygıtta oynatıcıdaki aygıt listesini açıp bunu seçin.
+
+Type this code on “{0}”. Whoever has it can control the playback here.
+it Scrivi questo codice su “{0}”. Chi lo ha può controllare la riproduzione qui.
+zh-Hans 在“{0}”上键入此代码。拥有此代码的人可以控制这里的播放。
+zh-Hant 在「{0}」上輸入此代碼。擁有此代碼的人可以控制這裏的播放。
+ja “{0}”でこのコードを入力してください。コードを知っている人は、ここでの再生を操作できます。
+es Escribe este código en “{0}”. Quien lo tenga puede controlar la reproducción aquí.
+fr Saisissez ce code sur « {0} ». Quiconque le possède peut contrôler la lecture ici.
+de Gib diesen Code auf „{0}“ ein. Wer ihn hat, kann die Wiedergabe hier steuern.
+ru Введите этот код на «{0}». Тот, у кого он есть, может управлять воспроизведением здесь.
+pt Digite este código em “{0}”. Quem o tiver pode controlar a reprodução aqui.
+ko “{0}”에서 이 코드를 입력하십시오. 코드를 아는 사람은 여기의 재생을 제어할 수 있습니다.
+tr Bu kodu “{0}” üzerinde yazın. Koda sahip olan buradaki çalmayı denetleyebilir.
+
+Type the code shown on “{0}”.
+it Scrivi il codice mostrato su “{0}”.
+zh-Hans 键入“{0}”上显示的代码。
+zh-Hant 輸入「{0}」上顯示的代碼。
+ja “{0}”に表示されたコードを入力してください。
+es Escribe el código que aparece en “{0}”.
+fr Saisissez le code affiché sur « {0} ».
+de Gib den auf „{0}“ angezeigten Code ein.
+ru Введите код, показанный на «{0}».
+pt Digite o código mostrado em “{0}”.
+ko “{0}”에 표시된 코드를 입력하십시오.
+tr “{0}” üzerinde gösterilen kodu yazın.
+
+6-digit code
+it Codice a 6 cifre
+zh-Hans 6 位数代码
+zh-Hant 6 位數代碼
+ja 6桁のコード
+es Código de 6 dígitos
+fr Code à 6 chiffres
+de 6-stelliger Code
+ru 6-значный код
+pt Código de 6 dígitos
+ko 6자리 코드
+tr 6 haneli kod
+
+Pair
+it Abbina
+zh-Hans 配对
+zh-Hant 配對
+ja ペアリング
+es Enlazar
+fr Jumeler
+de Koppeln
+ru Сопрячь
+pt Emparelhar
+ko 쌍으로 연결
+tr Eşle
+
+Control the playback of your other devices on the same network, and let them control this one. Off, this device is not visible to the others.
+it Controlla la riproduzione degli altri tuoi dispositivi sulla stessa rete e lascia che controllino questo. Se è spento, gli altri non vedono questo dispositivo.
+zh-Hans 控制同一网络上其他设备的播放，并允许它们控制此设备。关闭时，其他设备看不到此设备。
+zh-Hant 控制同一網絡上其他裝置的播放，並允許它們控制此裝置。關閉時，其他裝置看不到此裝置。
+ja 同じネットワークのほかのデバイスの再生を操作し、このデバイスも操作できるようにします。オフのときは、ほかのデバイスからこのデバイスは見えません。
+es Controla la reproducción de tus otros dispositivos en la misma red y deja que controlen este. Si está desactivado, los demás no ven este dispositivo.
+fr Contrôlez la lecture de vos autres appareils sur le même réseau et laissez-les contrôler celui-ci. Désactivé, cet appareil n’est pas visible par les autres.
+de Steuere die Wiedergabe deiner anderen Geräte im selben Netzwerk und lass sie dieses steuern. Ausgeschaltet ist dieses Gerät für die anderen nicht sichtbar.
+ru Управляйте воспроизведением на других своих устройствах в той же сети и разрешите им управлять этим. Если выключено, другие не видят это устройство.
+pt Controle a reprodução dos seus outros dispositivos na mesma rede e deixe que eles controlem este. Desativado, este dispositivo não é visível para os outros.
+ko 같은 네트워크에 있는 다른 기기의 재생을 제어하고 다른 기기가 이 기기를 제어하도록 허용합니다. 끄면 다른 기기에서 이 기기가 보이지 않습니다.
+tr Aynı ağdaki diğer aygıtlarınızın çalmasını denetleyin ve onların da bunu denetlemesine izin verin. Kapalıyken bu aygıt diğerlerine görünmez.
+
+Control Between Devices
+it Controllo tra dispositivi
+zh-Hans 设备间控制
+zh-Hant 裝置間控制
+ja デバイス間の操作
+es Control entre dispositivos
+fr Contrôle entre appareils
+de Steuerung zwischen Geräten
+ru Управление между устройствами
+pt Controle entre dispositivos
+ko 기기 간 제어
+tr Aygıtlar Arası Denetim
+
+Device Name
+it Nome del dispositivo
+zh-Hans 设备名称
+zh-Hant 裝置名稱
+ja デバイス名
+es Nombre del dispositivo
+fr Nom de l’appareil
+de Gerätename
+ru Имя устройства
+pt Nome do dispositivo
+ko 기기 이름
+tr Aygıt Adı
+
+Shown to the devices on the same network.
+it Visibile ai dispositivi sulla stessa rete.
+zh-Hans 向同一网络上的设备显示。
+zh-Hant 向同一網絡上的裝置顯示。
+ja 同じネットワークのデバイスに表示されます。
+es Visible para los dispositivos de la misma red.
+fr Visible par les appareils du même réseau.
+de Für Geräte im selben Netzwerk sichtbar.
+ru Видно устройствам в той же сети.
+pt Visível para os dispositivos na mesma rede.
+ko 같은 네트워크에 있는 기기에 표시됩니다.
+tr Aynı ağdaki aygıtlara gösterilir.
+
+Shows a code to type on the other device. Only for two minutes.
+it Mostra un codice da scrivere sull’altro dispositivo. Solo per due minuti.
+zh-Hans 显示要在另一台设备上键入的代码。仅限两分钟。
+zh-Hant 顯示要在另一部裝置上輸入的代碼。僅限兩分鐘。
+ja もう一方のデバイスで入力するコードを表示します。2分間だけ有効です。
+es Muestra un código para escribir en el otro dispositivo. Solo durante dos minutos.
+fr Affiche un code à saisir sur l’autre appareil. Pendant deux minutes seulement.
+de Zeigt einen Code an, der auf dem anderen Gerät eingegeben wird. Nur für zwei Minuten.
+ru Показывает код для ввода на другом устройстве. Только две минуты.
+pt Mostra um código para digitar no outro dispositivo. Somente por dois minutos.
+ko 다른 기기에 입력할 코드를 표시합니다. 2분 동안만 유효합니다.
+tr Diğer aygıtta yazılacak bir kod gösterir. Yalnızca iki dakika için.
+
 Sync
 it Sincronizzazione
 zh-Hans 同步
@@ -14065,210 +15196,470 @@ ko 다른 기기에서 변경된 노래, 앨범, 즐겨찾기를 확인하는 �
 en-US How often to look for songs, albums and favorites changed on other devices. They are also read when the app starts and after a change.
 tr Diğer aygıtlarda değiştirilen şarkıların, albümlerin ve favorilerin ne sıklıkta aranacağı. Uygulama başladığında ve bir değişiklikten sonra da okunurlar.
 
-Always
-it Sempre
-zh-Hans 始终
-zh-Hant 永遠
-ja 常に
-es Siempre
-fr Toujours
-de Immer
-ru Всегда
-pt Sempre
-ko 항상
-tr Her zaman
+Queue in Sidebar
+it Coda nella barra laterale
+zh-Hans 在侧边栏中显示队列
+zh-Hant 在側邊欄顯示待播清單
+ja サイドバーにキューを表示
+es Cola en la barra lateral
+fr File d’attente dans la barre latérale
+de Warteschlange in der Seitenleiste
+ru Очередь в боковом меню
+pt Fila na barra lateral
+ko 사이드바에 대기 목록 표시
+tr Kenar Çubuğunda Sıra
 
-Share public album artwork.
-it Condivide la copertina pubblica dell’album.
-zh-Hans 分享公开的专辑封面。
-zh-Hant 分享公開的專輯封面。
-ja 公開されているアルバムのジャケットを共有します。
-es Comparte la portada pública del álbum.
-fr Partage la pochette publique de l’album.
-de Teilt das öffentliche Albumcover.
-ru Показывает общедоступную обложку альбома.
-pt Compartilha a capa pública do álbum.
-ko 공개된 앨범 표지를 공유합니다.
-tr Herkese açık albüm kapağını paylaş.
+Open the queue beside the current page in wide windows.
+it Nelle finestre ampie, apri la coda accanto alla pagina corrente.
+zh-Hans 在宽窗口中，将队列显示在当前页面旁。
+zh-Hant 在寬視窗中，於目前頁面旁開啟待播清單。
+ja ウインドウが広いときは、現在のページの横にキューを開きます。
+es En ventanas anchas, abre la cola junto a la página actual.
+fr Dans les fenêtres larges, affiche la file d’attente à côté de la page active.
+de In breiten Fenstern die Warteschlange neben der aktuellen Seite öffnen.
+ru В широком окне очередь открывается рядом с текущей страницей.
+pt Em janelas largas, abra a fila ao lado da página atual.
+ko 창이 넓으면 현재 페이지 옆에 대기 목록을 엽니다.
+tr Geniş pencerelerde sırayı geçerli sayfanın yanında aç.
 
-Album Title
-it Titolo dell’album
-zh-Hans 专辑名称
-zh-Hant 專輯名稱
-ja アルバム名
-es Título del álbum
-fr Titre de l’album
-de Albumtitel
-ru Название альбома
-pt Título do álbum
-ko 앨범 제목
-tr Albüm Adı
+Playing Next
+it In coda
+zh-Hans 待播清单
+zh-Hant 待播清單
+ja 次に再生
+es A continuación
+fr À suivre
+de Als Nächstes
+ru Далее
+pt A Seguir
+ko 다음 재생
+tr Sıradaki
 
-Under the song and the artist.
-it Sotto il brano e l’artista.
-zh-Hans 显示在歌曲和艺人下方。
-zh-Hant 顯示在歌曲和藝人下方。
-ja 曲とアーティストの下に表示します。
-es Debajo de la canción y el artista.
-fr Sous le morceau et l’artiste.
-de Unter Titel und Künstler.
-ru Под песней и артистом.
-pt Abaixo da música e do artista.
-ko 노래와 아티스트 아래에 표시됩니다.
-tr Şarkı ve sanatçının altında.
+Undo Queue Edit
+it Annulla modifica alla coda
+zh-Hans 撤销队列编辑
+zh-Hant 還原佇列編輯
+ja キューの編集を取り消す
+es Deshacer cambio en la cola
+fr Annuler la modification de la file
+de Änderung der Warteliste rückgängig machen
+ru Отменить изменение очереди
+pt Desfazer alteração na fila
+ko 대기 목록 편집 실행 취소
+tr Sıra düzenlemesini geri al
 
-Apple Music Icon
-it Icona di Apple Music
-zh-Hans Apple Music 图标
-zh-Hant Apple Music 圖像
-ja Apple Musicのアイコン
-es Icono de Apple Music
-fr Icône Apple Music
-de Apple Music-Symbol
-ru Значок Apple Music
-pt Ícone do Apple Music
-ko Apple Music 아이콘
-tr Apple Music Simgesi
+Redo Queue Edit
+it Ripristina modifica alla coda
+zh-Hans 重做队列编辑
+zh-Hant 重做佇列編輯
+ja キューの編集をやり直す
+es Rehacer cambio en la cola
+fr Rétablir la modification de la file
+de Änderung der Warteliste wiederholen
+ru Повторить изменение очереди
+pt Refazer alteração na fila
+ko 대기 목록 편집 실행 복귀
+tr Sıra düzenlemesini yinele
 
-On the corner of the cover.
-it Nell’angolo della copertina.
-zh-Hans 显示在封面角落。
-zh-Hant 顯示在封面角落。
-ja ジャケットの隅に表示します。
-es En la esquina de la portada.
-fr Dans le coin de la pochette.
-de In der Ecke des Covers.
-ru В углу обложки.
-pt No canto da capa.
-ko 표지 모서리에 표시됩니다.
-tr Kapağın köşesinde.
+Close Queue
+it Chiudi coda
+zh-Hans 关闭队列
+zh-Hant 關閉待播清單
+ja キューを閉じる
+es Cerrar cola
+fr Fermer la file d’attente
+de Warteschlange schließen
+ru Закрыть очередь
+pt Fechar fila
+ko 대기 목록 닫기
+tr Sırayı Kapat
 
-Add a button for the artist. Discord shows two buttons at most.
-it Aggiunge un pulsante per l’artista. Discord mostra al massimo due pulsanti.
-zh-Hans 添加前往艺人的按钮。Discord 最多显示两个按钮。
-zh-Hant 加入前往藝人的按鈕。Discord 最多顯示兩個按鈕。
-ja アーティストへのボタンを追加します。Discordに表示されるボタンは2つまでです。
-es Añade un botón para el artista. Discord muestra dos botones como máximo.
-fr Ajoute un bouton vers l’artiste. Discord affiche deux boutons au maximum.
-de Fügt eine Taste für den Künstler hinzu. Discord zeigt höchstens zwei Tasten.
-ru Добавляет кнопку артиста. Discord показывает не больше двух кнопок.
-pt Adiciona um botão para o artista. O Discord mostra no máximo dois botões.
-ko 아티스트 버튼을 추가합니다. Discord는 버튼을 두 개까지 표시합니다.
-tr Sanatçı için bir düğme ekle. Discord en fazla iki düğme gösterir.
+No upcoming songs.
+it Nessun brano in coda.
+zh-Hans 没有待播放的歌曲。
+zh-Hant 沒有待播歌曲。
+ja 次に再生する曲はありません。
+es No hay canciones en cola.
+fr Aucun morceau à suivre.
+de Keine weiteren Titel.
+ru В очереди нет песен.
+pt Nenhuma música na fila.
+ko 다음 재생할 노래가 없습니다.
+tr Sırada parça yok.
 
-Send To|discord
-it Invia a
-zh-Hans 发送到
-zh-Hant 傳送到
-ja 送信先
-es Enviar a
-fr Envoyer à
-de Senden an
-ru Отправлять в
-pt Enviar para
-ko 보낼 앱
-tr Gönderilecek Uygulama
+Layout
+it Grafica
+zh-Hans 布局
+zh-Hant 佈局
+ja レイアウト
+es Diseño de la interfaz
+fr Disposition
+de Layout
+ru оформление
+pt Disposição
+ko 레이아웃
+tr Düzen
 
-For when several Discord apps are open.
-it Se sono aperte più app Discord.
-zh-Hans 适用于同时打开多个 Discord 时。
-zh-Hant 適用於同時開啟多個 Discord 時。
-ja 複数のDiscordを開いているときに使います。
-es Para cuando hay varias apps de Discord abiertas.
-fr Utile quand plusieurs apps Discord sont ouvertes.
-de Wenn mehrere Discord-Apps geöffnet sind.
-ru Если открыто несколько приложений Discord.
-pt Para quando há vários apps do Discord abertos.
-ko 여러 Discord 앱이 열려 있을 때 사용합니다.
-tr Birden fazla Discord uygulaması açıksa.
+Classic|layout
+it Classica
+zh-Hans 经典
+zh-Hant 經典
+ja クラシック
+es Clásico
+fr Classique
+de Klassisch
+ru классическое
+pt Clássica
+ko 클래식
+tr Klasik
+
+Of the sidebar and the player bar, in wide windows.
+it Della barra laterale e del player, nelle finestre larghe.
+zh-Hans 宽窗口中的边栏和播放栏。
+zh-Hant 寬視窗中的側邊欄和播放列。
+ja 幅の広いウインドウのサイドバーと再生バーに適用されます。
+es De la barra lateral y la barra de reproducción, en ventanas anchas.
+fr De la barre latérale et de la barre de lecture, dans les fenêtres larges.
+de Für Seitenleiste und Wiedergabeleiste in breiten Fenstern.
+ru боковой панели и панели воспроизведения в широких окнах.
+pt Da barra lateral e da barra de reprodução, em janelas largas.
+ko 넓은 윈도우의 사이드바와 재생 막대에 적용됩니다.
+tr Geniş pencerelerde kenar çubuğu ve oynatıcı çubuğu için.
+
+Increase Volume
+it Aumenta volume
+zh-Hans 提高音量
+zh-Hant 提高音量
+ja 音量を上げる
+es Subir volumen
+fr Augmenter le volume
+de Lauter
+ru Увеличить громкость
+pt Aumentar volume
+ko 음량 높이기
+tr Sesi Artır
+
+Decrease Volume
+it Riduci volume
+zh-Hans 降低音量
+zh-Hant 降低音量
+ja 音量を下げる
+es Bajar volumen
+fr Réduire le volume
+de Leiser
+ru Уменьшить громкость
+pt Diminuir volume
+ko 음량 낮추기
+tr Sesi Azalt
+
+Exit Mini Player
+it Esci dal Mini Player
+zh-Hans 退出迷你播放程序
+zh-Hant 退出迷你播放器
+ja ミニプレーヤーを終了
+es Salir del minirreproductor
+fr Quitter le mini-lecteur
+de Miniplayer beenden
+ru Выйти из мини-плеера
+pt Sair do miniplayer
+ko 미니 플레이어 종료
+tr Mini Player’dan Çık
+
+Always on Top
+it Sempre in primo piano
+zh-Hans 始终置顶
+zh-Hant 始終置頂
+ja 常に手前に表示
+es Siempre visible
+fr Toujours au premier plan
+de Immer im Vordergrund
+ru Поверх всех окон
+pt Sempre visível
+ko 항상 위에 표시
+tr Her Zaman Üstte
+
+Single-Line Lyrics
+it Testo su una riga
+zh-Hans 单行歌词
+zh-Hant 單行歌詞
+ja 1行歌詞
+es Letra en una línea
+fr Paroles sur une ligne
+de Einzeiliger Liedtext
+ru Текст в одну строку
+pt Letra em uma linha
+ko 한 줄 가사
+tr Tek Satır Sözler
+
+No synced lyrics
+it Nessun testo sincronizzato
+zh-Hans 暂无同步歌词
+zh-Hant 暫無同步歌詞
+ja 同期歌詞はありません
+es Sin letras sincronizadas
+fr Aucune parole synchronisée
+de Keine synchronisierten Liedtexte
+ru Нет синхронного текста
+pt Sem letras sincronizadas
+ko 실시간 가사 없음
+tr Eşzamanlı söz yok
+
+No upcoming songs
+it Nessun brano in coda
+zh-Hans 暂无待播歌曲
+zh-Hant 暫無待播歌曲
+ja 次の曲はありません
+es No hay canciones próximas
+fr Aucun morceau à suivre
+de Keine nächsten Titel
+ru Нет следующих треков
+pt Nenhuma próxima música
+ko 다음 곡 없음
+tr Sıradaki şarkı yok
+
+Keep the Mini Player above other windows.
+it Mantieni il Mini Player sopra le altre finestre.
+zh-Hans 让迷你播放程序保持在其他窗口上方。
+zh-Hant 讓迷你播放器保持在其他視窗上方。
+ja ミニプレーヤーを他のウィンドウの前面に表示します。
+es Mantén el minirreproductor sobre las demás ventanas.
+fr Garde le mini-lecteur au-dessus des autres fenêtres.
+de Miniplayer über anderen Fenstern halten.
+ru Держать мини-плеер поверх других окон.
+pt Manter o miniplayer acima das outras janelas.
+ko 미니 플레이어를 다른 창 위에 표시합니다.
+tr Mini Player’ı diğer pencerelerin üstünde tut.
+
+Stay Visible on Show Desktop
+it Resta visibile con Mostra desktop
+zh-Hans 显示桌面时保持可见
+zh-Hant 顯示桌面時保持可見
+ja デスクトップ表示中も表示
+es Seguir visible al mostrar escritorio
+fr Rester visible sur le bureau
+de Beim Desktop anzeigen sichtbar bleiben
+ru Не скрывать при показе рабочего стола
+pt Permanecer visível ao mostrar área de trabalho
+ko 바탕 화면 보기 시 유지
+tr Masaüstünü Göster’de Görünür Kal
+
+Prevent Show Desktop (Win+D) from hiding the Mini Player.
+it Impedisce a Mostra desktop (Win+D) di nascondere il Mini Player.
+zh-Hans 防止显示桌面 (Win+D) 隐藏迷你播放程序。
+zh-Hant 防止顯示桌面 (Win+D) 隱藏迷你播放器。
+ja デスクトップの表示 (Win+D) でミニプレーヤーが隠れないようにします。
+es Evita que Mostrar escritorio (Win+D) oculte el minirreproductor.
+fr Empêche Afficher le bureau (Win+D) de masquer le mini-lecteur.
+de Verhindert, dass Desktop anzeigen (Win+D) den Miniplayer ausblendet.
+ru Не даёт показу рабочего стола (Win+D) скрыть мини-плеер.
+pt Impede que Mostrar área de trabalho (Win+D) oculte o miniplayer.
+ko 바탕 화면 보기(Win+D) 시 미니 플레이어가 숨겨지지 않도록 합니다.
+tr Masaüstünü Göster (Win+D) kısayolunun Mini Player’ı gizlemesini engelle.
+
+Artwork Glow Backdrop
+it Sfondo sfocato della copertina
+zh-Hans 封面微光背景
+zh-Hant 封面微光背景
+ja アートワークの背景ブラー
+es Fondo difuminado de portada
+fr Arrière-plan flouté de la pochette
+de Cover-Farbverlauf im Hintergrund
+ru Размытый фон обложки
+pt Fundo desfocado da capa
+ko 앨범 아트 배경 효과
+tr Kapak Işıltısı Arka Planı
+
+Fill the Mini Player with the blurred album cover colors.
+it Riempi il Mini Player con i colori sfocati della copertina.
+zh-Hans 使用模糊的专辑封面颜色填充迷你播放程序背景。
+zh-Hant 使用模糊的專輯封面顏色填充迷你播放器背景。
+ja ぼかしたアルバムアートの色をミニプレーヤーの背景に表示します。
+es Rellena el minirreproductor con los colores difuminados de la portada.
+fr Remplit le mini-lecteur avec les couleurs floutées de la pochette.
+de Füllt den Miniplayer mit den weichgezeichneten Farben des Covers.
+ru Заполняет фон мини-плеера размытыми цветами обложки.
+pt Preenche o miniplayer com as cores desfocadas da capa.
+ko 흐릿한 앨범 커버 색상으로 미니 플레이어 배경을 채웁니다.
+tr Mini Player’ı bulanık albüm kapağı renkleriyle doldur.
+
+Show Lyrics by Default
+it Mostra testi per impostazione predefinita
+zh-Hans 默认显示歌词
+zh-Hant 預設顯示歌詞
+ja 既定で歌詞を表示
+es Mostrar letras por defecto
+fr Afficher les paroles par défaut
+de Liedtexte standardmäßig anzeigen
+ru Показывать тексты по умолчанию
+pt Mostrar letras por padrão
+ko 기본적으로 가사 표시
+tr Sözleri Varsayılan Olarak Göster
+
+Show Queue by Default
+it Mostra coda per impostazione predefinita
+zh-Hans 默认显示队列
+zh-Hant 預設顯示佇列
+ja 既定で再生待ちを表示
+es Mostrar cola por defecto
+fr Afficher la file par défaut
+de Warteliste standardmäßig anzeigen
+ru Показывать очередь по умолчанию
+pt Mostrar fila por padrão
+ko 기본적으로 재생목록 표시
+tr Sırayı Varsayılan Olarak Göster
 
 Synced Lyrics
 it Testi sincronizzati
 zh-Hans 同步歌词
 zh-Hant 同步歌詞
 ja 同期歌詞
-es Letra sincronizada
+es Letras sincronizadas
 fr Paroles synchronisées
-de Synchronisierter Liedtext
+de Synchronisierte Liedtexte
 ru Синхронный текст
-pt Letra sincronizada
-ko 동기화된 가사
-tr Eşzamanlı Şarkı Sözleri
+pt Letras sincronizadas
+ko 실시간 가사
+tr Eşzamanlı Sözler
 
-The words being sung, in place of the album title. Discord takes a new line every 4 seconds at most.
-it Le parole cantate, al posto del titolo dell’album. Discord accetta una nuova riga al massimo ogni 4 secondi.
-zh-Hans 用正在演唱的歌词代替专辑名称。Discord 最快每 4 秒更新一行。
-zh-Hant 以正在演唱的歌詞取代專輯名稱。Discord 最快每 4 秒更新一行。
-ja アルバム名の代わりに、歌われている歌詞を表示します。Discordの更新は最短で4秒ごとです。
-es La letra que suena, en lugar del título del álbum. Discord acepta una línea nueva cada 4 segundos como máximo.
-fr Les paroles chantées, à la place du titre de l’album. Discord accepte une nouvelle ligne toutes les 4 secondes au maximum.
-de Die gesungenen Zeilen statt des Albumtitels. Discord nimmt höchstens alle 4 Sekunden eine neue Zeile an.
-ru Слова песни вместо названия альбома. Discord принимает новую строку не чаще раза в 4 секунды.
-pt A letra cantada, no lugar do título do álbum. O Discord aceita uma nova linha a cada 4 segundos, no máximo.
-ko 앨범 제목 대신 현재 가사를 표시합니다. Discord는 최대 4초마다 한 줄을 받습니다.
-tr Albüm adının yerine söylenen sözler. Discord en fazla 4 saniyede bir yeni satır alır.
+Lyrics Style
+it Stile testi
+zh-Hans 歌词样式
+zh-Hant 歌詞樣式
+ja 歌詞スタイル
+es Estilo de letras
+fr Style des paroles
+de Liedtext-Stil
+ru Стиль текста
+pt Estilo das letras
+ko 가사 스타일
+tr Söz Stili
 
-Keep During Breaks
-it Mantieni nelle pause
-zh-Hans 间奏时保留
-zh-Hant 間奏時保留
-ja 間奏中も表示
-es Mantener en las pausas
-fr Garder pendant les pauses
-de In Pausen behalten
-ru Оставлять в проигрышах
-pt Manter nos intervalos
-ko 간주 중 유지
-tr Aralarda Tut
+Choose between Apple Music scrolling lyrics and a compact strip.
+it Scegli tra i testi scorrevoli in stile Apple Music e una riga compatta.
+zh-Hans 在 Apple Music 滚动歌词和单行歌词之间选择。
+zh-Hant 在 Apple Music 捲動歌詞和單行歌詞之間選擇。
+ja Apple Music 風のスクロール歌詞とコンパクトな1行表示を選択します。
+es Elige entre letras con desplazamiento estilo Apple Music y una línea compacta.
+fr Choisissez entre les paroles défilantes style Apple Music et une ligne compacte.
+de Wähle zwischen scrollenden Apple-Music-Liedtexten und einer kompakten Zeile.
+ru Выберите прокручиваемый текст в стиле Apple Music или компактную строку.
+pt Escolha entre letras roláveis estilo Apple Music e uma linha compacta.
+ko Apple Music 스타일 스크롤 가사와 한 줄 표시 중 선택합니다.
+tr Apple Music tarzı kayan sözler ile tek satırlık kompakt görünüm arasında seçim yap.
 
-The last words stay until the next ones.
-it Le ultime parole restano fino alle successive.
-zh-Hans 上一句歌词会保留到下一句出现。
-zh-Hant 上一句歌詞會保留到下一句出現。
-ja 次の歌詞まで直前の歌詞を表示します。
-es La última línea se queda hasta la siguiente.
-fr Les dernières paroles restent jusqu’aux suivantes.
-de Die letzte Zeile bleibt bis zur nächsten.
-ru Последняя строка остаётся до следующей.
-pt A última linha fica até a próxima.
-ko 다음 가사가 나올 때까지 마지막 가사를 표시합니다.
-tr Son sözler, yenileri gelene kadar kalır.
+Backdrop Strength
+it Intensità sfondo
+zh-Hans 背景强度
+zh-Hant 背景強度
+ja 背景の濃さ
+es Intensidad del fondo
+fr Intensité de l’arrière-plan
+de Hintergrundstärke
+ru Насыщенность фона
+pt Intensidade do fundo
+ko 배경 강도
+tr Arka Plan Yoğunluğu
 
-The words being sung
-it Le parole cantate
-zh-Hans 正在演唱的歌词
-zh-Hant 正在演唱的歌詞
-ja 歌われている歌詞
-es La letra que suena
-fr Les paroles chantées
-de Die gesungene Zeile
-ru Слова песни
-pt A letra cantada
-ko 현재 가사
-tr Söylenen sözler
+Compact Strip
+it Barra compatta
+zh-Hans 紧凑条
+zh-Hant 精簡列
+ja コンパクトバー
+es Barra compacta
+fr Barre compacte
+de Kompakte Leiste
+ru Компактная полоса
+pt Barra compacta
+ko 컴팩트 바
+tr Kompakt Şerit
 
-Composer for Classical Music
-it Compositore per la musica classica
-zh-Hans 古典音乐显示作曲者
-zh-Hant 古典音樂顯示作曲者
-ja クラシックは作曲者を表示
-es Compositor en la música clásica
-fr Compositeur pour la musique classique
-de Komponist bei klassischer Musik
-ru Композитор для классики
-pt Compositor na música clássica
-ko 클래식은 작곡가 표시
-tr Klasik Müzikte Besteci
+Card
+it Scheda
+zh-Hans 卡片
+zh-Hant 卡片
+ja カード
+es Tarjeta
+fr Carte
+de Karte
+ru Карточка
+pt Cartão
+ko 카드
+tr Kart
 
-In place of the artist.
-it Al posto dell’artista.
-zh-Hans 代替艺人。
-zh-Hant 取代藝人。
-ja アーティストの代わりに表示します。
-es En lugar del artista.
-fr À la place de l’artiste.
-de Anstelle des Künstlers.
-ru Вместо артиста.
-pt No lugar do artista.
-ko 아티스트 대신 표시됩니다.
-tr Sanatçının yerine.
+Layout
+it Layout
+zh-Hans 布局
+zh-Hant 排版
+ja レイアウト
+es Diseño
+fr Disposition
+de Layout
+ru Макет
+pt Layout
+ko 레이아웃
+tr Düzen
+
+Window Opacity
+it Opacità finestra
+zh-Hans 窗口不透明度
+zh-Hant 視窗不透明度
+ja ウィンドウの不透明度
+es Opacidad de la ventana
+fr Opacité de la fenêtre
+de Fensterdeckkraft
+ru Непрозрачность окна
+pt Opacidade da janela
+ko 창 불투명도
+tr Pencere Opaklığı
+
+Global Hotkey (Ctrl+Shift+M)
+it Scorciatoia globale (Ctrl+Shift+M)
+zh-Hans 全局快捷键 (Ctrl+Shift+M)
+zh-Hant 全域快捷鍵 (Ctrl+Shift+M)
+ja グローバルホットキー (Ctrl+Shift+M)
+es Atajo global (Ctrl+Shift+M)
+fr Raccourci global (Ctrl+Shift+M)
+de Globaler Hotkey (Ctrl+Shift+M)
+ru Глобальная клавиша (Ctrl+Shift+M)
+pt Atalho global (Ctrl+Shift+M)
+ko 전역 단축키 (Ctrl+Shift+M)
+tr Genel Kısayol (Ctrl+Shift+M)
+
+Toggle Mini Player anywhere; Ctrl+Shift+L unlocks click-through.
+it Mostra o nascondi il Mini Player ovunque; Ctrl+Shift+L sblocca i clic.
+zh-Hans 随时切换迷你播放程序；Ctrl+Shift+L 解除点击穿透锁定。
+zh-Hant 隨時切換迷你播放器；Ctrl+Shift+L 解除點擊穿透鎖定。
+ja どこからでもミニプレーヤーを開閉。Ctrl+Shift+L でクリック透過を解除。
+es Abre o cierra el minirreproductor desde cualquier lugar; Ctrl+Shift+L desbloquea los clics.
+fr Affiche ou masque le mini-lecteur partout ; Ctrl+Shift+L déverrouille les clics.
+de Miniplayer überall umschalten; Ctrl+Shift+L hebt die Klick-Sperre auf.
+ru Переключение мини-плеера откуда угодно; Ctrl+Shift+L снимает блокировку кликов.
+pt Alternar o miniplayer de qualquer lugar; Ctrl+Shift+L desbloqueia cliques.
+ko 어디서나 미니 플레이어 전환; Ctrl+Shift+L로 클릭 통과 잠금을 해제합니다.
+tr Mini Player’ı her yerden aç/kapat; Ctrl+Shift+L tıklama kilidini açar.
+
+Click-Through Lock
+it Blocco trasparente ai clic
+zh-Hans 点击穿透锁定
+zh-Hant 點擊穿透鎖定
+ja クリック透過ロック
+es Bloqueo de clic transparente
+fr Verrouillage transparent aux clics
+de Durchklick-Sperre
+ru Блокировка (клики сквозь окно)
+pt Bloqueio de clique transparente
+ko 클릭 통과 잠금
+tr Tıklama Geçiş Kilidi
+
+End
+it Fine
+zh-Hans 结尾
+zh-Hant 結尾
+ja 終了
+es Final
+fr Fin
+de Ende
+ru Конец
+pt Fim
+ko 끝
+tr Son

@@ -151,8 +151,9 @@ impl GlassApp {
     /// The picture, the name and the state of the subscription.
     fn account_card(&mut self, ui: &mut Ui, app: &App) {
         let width = ui.available_width();
-        let area = ui.allocate(vec2(width, PICTURE));
-        let place = Rect::from_min_size(area.min, vec2(PICTURE, PICTURE));
+        let picture = if width < 400.0 { 72.0 } else { PICTURE };
+        let area = ui.allocate(vec2(width, picture));
+        let place = Rect::from_min_size(area.min, vec2(picture, picture));
         let (ink, soft) = (colors::label(app.dark), colors::secondary(app.dark));
         if let Some(image) = self.artwork(app.avatar()) {
             widgets::cover(ui, place, Some(image), PICTURE * 0.5, app.dark);
@@ -226,10 +227,22 @@ impl GlassApp {
                     &[&time, &view.finished],
                 ));
             }
+            if view.skipped > 0 {
+                counts.push_str(" · ");
+                counts.push_str(&fill("Skipped {0}", &[&view.skipped]));
+            }
             let labels = [tr("All Time"), tr("This Year"), tr("This Month")];
-            if let Some(index) =
-                choice(ui, tr("Most Played on This PC"), &counts, selected, &labels)
-            {
+            if let Some(index) = choice(
+                ui,
+                tr(if cfg!(target_os = "android") {
+                    "Most Played on This Device"
+                } else {
+                    "Most Played on This PC"
+                }),
+                &counts,
+                selected,
+                &labels,
+            ) {
                 ui.ctx.set(key, index);
                 ui.ctx.request_repaint();
             }

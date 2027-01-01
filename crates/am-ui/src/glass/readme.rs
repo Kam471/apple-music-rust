@@ -1075,6 +1075,8 @@ async fn artist() {
             title: "Albums".into(),
             shape: CardShape::Cover,
             cards: (0..9).map(card).collect(),
+            view: "full-albums",
+            next: None,
         }],
         ..ArtistPage::default()
     };
@@ -1450,6 +1452,7 @@ async fn account() {
             songs: 173,
             listened_ms: 0,
             finished: 0,
+            skipped: 0,
             most_played: (0..5).map(|n| (song(n), 42 - n as i64 * 7)).collect(),
         }));
     });

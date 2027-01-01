@@ -30,6 +30,7 @@ pub struct Listening {
     pub songs: usize,
     pub listened_ms: u64,
     pub finished: i64,
+    pub skipped: i64,
     pub most_played: Vec<(Track, i64)>,
 }
 
@@ -79,8 +80,11 @@ async fn listening(db: am_db::Db, today: NaiveDate) -> Result<[Listening; 3], St
         Some(month..month + Months::new(1)),
     ];
     let mut views: [Listening; 3] = Default::default();
+    let skips = am_db::listening::skips(&db, KIND, today)
+        .await
+        .map_err(|e| e.to_string())?;
     let mut tracks = HashMap::new();
-    for (view, dates) in views.iter_mut().zip(periods) {
+    for ((view, dates), skipped) in views.iter_mut().zip(periods).zip(skips) {
         let summary = db
             .play_summary(KIND, dates, MOST_PLAYED)
             .await
@@ -89,6 +93,7 @@ async fn listening(db: am_db::Db, today: NaiveDate) -> Result<[Listening; 3], St
         view.songs = summary.unique;
         view.listened_ms = summary.listened_ms;
         view.finished = summary.finished;
+        view.skipped = skipped;
         // Each remaining period is a subset of this one.
         if summary.plays == 0 {
             break;
@@ -195,6 +200,8 @@ impl App {
             };
             config.audio.device.clone()
         };
+        self.preloader
+            .invalidate_mismatched(&self.preload_context());
         let mode = self.open_mode();
         // The two modes call the same device in two ways; the name is what they share.
         let name = device.as_deref().and_then(|key| {
@@ -238,6 +245,8 @@ impl App {
         let same = find(name.as_deref()).or_else(|| find(key.as_deref()));
         let device = same.map(|device| device.key.clone());
         self.services.config.lock().audio.device = device.clone();
+        self.preloader
+            .invalidate_mismatched(&self.preload_context());
         self.services.engine.reconfigure(mode, device);
         if !self.is_direct() {
             return Task::none();
@@ -320,6 +329,8 @@ impl App {
                 if before == format {
                     return Task::none();
                 }
+                self.preloader
+                    .invalidate_mismatched(&self.preload_context());
                 self.sync_preloader();
                 return self.reopen_in(format);
             }
@@ -412,20 +423,19 @@ impl App {
                     self.error = Some(error.to_string());
                 }
             }
+            Message::SetHistoryLimit(limit) if limit != self.recent.limit() => {
+                self.clear_listening();
+                self.recent.set_limit(limit);
+                return self.recent.read(self.db());
+            }
             Message::ClearHistory => {
                 self.clear_listening();
-                let db = self.db();
-                return Task::perform(
-                    async move {
-                        db.clear_history().await.map_err(|e| e.to_string())?;
-                        crate::collections::load(db).await
-                    },
-                    Message::HistoryCleared,
-                );
+                self.played.clear();
+                return self.recent.clear(self.db());
             }
-            Message::HistoryCleared(result) => {
-                self.clear_listening();
-                return self.update_collections(Message::CollectionsLoaded(result));
+            Message::HistoryCleared(Err(error)) => {
+                self.error = Some(error);
+                return self.recent.read(self.db());
             }
             Message::PlayHighlights(request)
                 if self.screen == Screen::Account && self.listening_request == request =>
@@ -447,8 +457,13 @@ impl App {
             Message::LoadListening if self.screen == Screen::Account => {
                 self.listening_request = self.listening_request.wrapping_add(1);
                 let request = self.listening_request;
+                let db = self.db();
+                let ready = self.recent.ready(&db);
                 return Task::perform(
-                    listening_report(self.db(), chrono::Local::now().date_naive()),
+                    async move {
+                        ready.await?;
+                        listening_report(db, chrono::Local::now().date_naive()).await
+                    },
                     move |result| Message::ListeningLoaded { request, result },
                 );
             }
@@ -569,8 +584,10 @@ mod tests {
             result: result.clone(),
         }));
         assert!(app.listening_week.is_some());
-        db.clear_history().await.unwrap();
-        drop(app.dispatch(Message::HistoryCleared(crate::collections::load(db).await)));
+        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+        app.dispatch(Message::ClearHistory).spawn(tx);
+        drop(app.dispatch(rx.recv().await.unwrap()));
+        assert_eq!(db.play_count(KIND).await.unwrap(), 0);
         drop(app.dispatch(Message::ListeningLoaded { request, result }));
         assert!(app.listening.is_none());
         assert!(app.listening_week.is_none());

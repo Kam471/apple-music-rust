@@ -20,6 +20,8 @@ pub(super) struct Inbox {
     skipped: bool,
     workers: usize,
     slots: Arc<Semaphore>,
+    /// The window the covers are for. Android opens another one in the same process.
+    window: u64,
 }
 
 impl Default for Inbox {
@@ -32,6 +34,7 @@ impl Default for Inbox {
             skipped: false,
             workers: 0,
             slots: Arc::new(Semaphore::new(FRAME_SLOTS)),
+            window: 0,
         }
     }
 }
@@ -82,6 +85,20 @@ impl Inbox {
             self.ready.push(cover);
             self.ready.len() == 1
         }
+    }
+
+    /// A new window takes the covers over from the one before, which may have
+    /// been hidden and can still be closing.
+    #[cfg(any(test, target_os = "android"))]
+    pub fn open_window(&mut self) -> u64 {
+        self.window += 1;
+        self.deferred = None;
+        self.window
+    }
+
+    #[cfg(target_os = "android")]
+    pub fn window(&self) -> u64 {
+        self.window
     }
 
     fn suspend(&mut self) {
@@ -144,6 +161,12 @@ pub(super) fn submit(
 }
 
 impl GlassApp {
+    /// Android has put another window in the place of this one, which is closing:
+    /// what the two share is no longer for it to change.
+    pub(super) fn replaced(&self) -> bool {
+        self.pending_artwork.lock().window != self.artwork_window
+    }
+
     /// The next frame knows which missing covers are still visible. Reuse
     /// its normal request path, including disk-only thumbnails.
     pub(super) fn retry_missing_artwork(&mut self) {
@@ -157,6 +180,9 @@ impl GlassApp {
     }
 
     pub(super) fn artwork_visibility(&mut self, visible: bool) {
+        if self.replaced() {
+            return;
+        }
         if !visible {
             self.pending_artwork.lock().suspend();
             self.retry_missing_artwork();
@@ -382,6 +408,30 @@ mod tests {
         app.upload_artwork(&mut ctx);
         assert!(app.large_artwork(Some(&picture)).is_some());
         assert!(sent.try_recv().is_err());
+        services.engine.shutdown();
+    }
+
+    #[tokio::test]
+    async fn a_closing_window_leaves_the_covers_to_the_new_one() {
+        let services = services().await;
+        let mut ctx = Context::new();
+        let mut old = preview_app(services.clone());
+        old.window_visibility_changed(&mut ctx, false);
+
+        // The covers of a hidden window are not held back from the next one.
+        let mut new = preview_app(services.clone());
+        new.pending_artwork = old.pending_artwork.clone();
+        new.waker = old.waker.clone();
+        new.artwork_window = new.pending_artwork.lock().open_window();
+        assert!(old.replaced() && !new.replaced());
+        assert!(new.pending_artwork.lock().push(cover("first")));
+
+        // Android can close the old one after the new one has started.
+        old.window_visibility_changed(&mut ctx, false);
+        old.upload_artwork(&mut ctx);
+        assert!(new.pending_artwork.lock().deferred.is_none());
+        new.upload_artwork(&mut ctx);
+        assert!(new.covers.contains("first"));
         services.engine.shutdown();
     }
 

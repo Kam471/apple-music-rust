@@ -18,7 +18,7 @@ use tokio::sync::mpsc::UnboundedSender;
 use crate::{lang, App, Message};
 use clock::Clock;
 pub(crate) use content::valid_template;
-use content::{elapsed, excluded, Content, Progress};
+use content::{excluded, Content, Progress};
 pub(crate) use words::sung_now;
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -57,11 +57,30 @@ pub(crate) struct Preview<'a> {
     pub content: Content<'a>,
     pub sample: bool,
     pub hidden: bool,
-    pub time: Option<String>,
+    /// Elapsed and total milliseconds for Discord's live listening bar.
+    pub time: Option<(u64, u64)>,
 }
 
 fn static_time(app: &App, show_time: bool) -> Progress {
     Progress::Paused(show_time.then(|| (app.position_ms, app.duration_ms())))
+}
+
+fn playback_speed(app: &App) -> f32 {
+    if app.path.caps.is_some_and(|caps| caps.exclusive) {
+        1.0
+    } else {
+        app.effect().speed
+    }
+}
+
+/// Discord advances at wall-clock speed. Show the same elapsed and remaining
+/// times locally, including when the audio is playing faster or slower.
+fn listening_time(pos: u64, length: u64, speed: f32) -> Option<(u64, u64)> {
+    if pos >= length || !speed.is_finite() || speed <= 0.0 {
+        return None;
+    }
+    let scaled = |ms: u64| (ms as f64 / f64::from(speed)).round() as u64;
+    Some((scaled(pos), scaled(length - pos)))
 }
 
 pub(crate) fn preview<'a>(app: &'a App, settings: &DiscordConfig) -> Preview<'a> {
@@ -77,20 +96,28 @@ pub(crate) fn preview<'a>(app: &'a App, settings: &DiscordConfig) -> Preview<'a>
             Progress::Playing(None)
         };
         Preview {
-            content: Content::song(track, settings, source, progress, sung_now(app, settings)),
+            content: Content::song(
+                track,
+                settings,
+                source,
+                progress,
+                sung_now(app, settings),
+                &app.library.recent_albums,
+            ),
             sample: false,
             hidden,
-            time: (!paused
-                && settings.progress
-                && app.duration_ms().is_some_and(|d| app.position_ms < d))
-            .then(|| elapsed(app.position_ms, app.duration_ms())),
+            time: app
+                .duration_ms()
+                .filter(|_| !paused && settings.progress)
+                .and_then(|d| listening_time(app.position_ms, d, playback_speed(app)))
+                .map(|(elapsed, left)| (elapsed, elapsed.saturating_add(left))),
         }
     } else {
         Preview {
             content: Content::example(settings),
             sample: true,
             hidden,
-            time: settings.progress.then(|| elapsed(68_000, Some(214_000))),
+            time: settings.progress.then_some((68_000, 214_000)),
         }
     }
 }
@@ -112,6 +139,7 @@ struct Displayed {
     settings: DiscordConfig,
     words: Option<String>,
     country: String,
+    cover_revision: Option<u64>,
     language: usize,
 }
 
@@ -152,6 +180,9 @@ impl Presence {
         let language = lang::current();
         let previous = self.sent.as_ref().filter(|last| {
             last.language == language
+                && last
+                    .cover_revision
+                    .is_none_or(|revision| revision == app.library_revision)
                 && &last.track == track
                 && &last.settings == settings
                 && &last.source == source
@@ -175,6 +206,7 @@ impl Presence {
                 progress: None,
                 words: None,
                 country: String::new(),
+                cover_revision: None,
                 language,
             });
             return;
@@ -195,15 +227,10 @@ impl Presence {
         let progress = if !playing {
             static_time(app, show_time)
         } else if show_time {
-            let speed = if app.path.caps.is_some_and(|caps| caps.exclusive) {
-                1.0
-            } else {
-                app.effect().speed
-            };
             Progress::Playing(self.clock.timeline(
                 app.position_ms,
                 app.duration_ms().unwrap_or(0),
-                speed,
+                playback_speed(app),
                 chrono::Utc::now().timestamp_millis(),
             ))
         } else {
@@ -220,9 +247,17 @@ impl Presence {
         let country = country_guard.0.clone();
         drop(country_guard);
         let settings = app.services.config.lock().discord.clone();
-        let content = Content::song(track, &settings, source, progress, words);
+        let content = Content::song(
+            track,
+            &settings,
+            source,
+            progress,
+            words,
+            &app.library.recent_albums,
+        );
         worker.publish(Some(content.activity(&country, progress)));
         self.sent = Some(Displayed {
+            cover_revision: content.cover_revision(track, app.library_revision),
             track: track.clone(),
             source: *source,
             settings,
@@ -245,6 +280,7 @@ impl Presence {
 pub(crate) fn eligible(app: &App) -> Option<(&Track, &SourceQuality)> {
     let track = app.now.as_ref()?;
     if app.library_link.blocked()
+        || app.is_remote_controlling()
         || app.services.apple.read().is_none()
         || app.video.open.is_some()
         || app.pending_restore.is_some()

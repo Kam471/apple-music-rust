@@ -3,6 +3,8 @@ use std::time::{Duration, Instant};
 
 use am_config::DiscordPause;
 
+use super::listening_time;
+
 #[derive(Default)]
 pub(super) struct Clock {
     song: String,
@@ -53,13 +55,12 @@ impl Clock {
         speed: f32,
         now: i64,
     ) -> Option<(i64, i64)> {
-        if pos >= length || !speed.is_finite() || speed <= 0.0 {
+        let Some((elapsed, left)) = listening_time(pos, length, speed) else {
             self.times = None;
             return None;
-        }
-        let scaled = |ms: u64| (ms as f64 / f64::from(speed)).round() as i64;
-        let start = now.saturating_sub(scaled(pos));
-        let end = now.saturating_add(scaled(length - pos));
+        };
+        let start = now.saturating_sub_unsigned(elapsed);
+        let end = now.saturating_add_unsigned(left);
         if self
             .times
             .is_none_or(|(a, b)| a.abs_diff(start) >= 1_500 || b.abs_diff(end) >= 1_500)
