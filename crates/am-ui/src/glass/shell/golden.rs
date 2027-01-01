@@ -66,7 +66,7 @@ pub(super) fn arrange<'a>(entries: &mut Vec<Entry<'a>>, app: &'a App) {
         .position(|entry| matches!(entry, Entry::Header(SidebarSection::Library, _)));
     if let Some(library) = library.filter(|_| pins.peek().is_some()) {
         let shown = !app.pins_closed;
-        let group = std::iter::once(Entry::Pins(shown)).chain(pins.filter(|_| shown));
+        let group = std::iter::once(Entry::Pins(shown)).chain(pins.take_while(|_| shown));
         entries.splice(library + 1..library + 1, group);
     }
 }
