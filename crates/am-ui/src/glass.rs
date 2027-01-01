@@ -2636,6 +2636,7 @@ pub fn run_android_ui(session: &AndroidSession, link: Option<String>) -> Result<
 pub(crate) mod preview_tests {
     mod artists;
     mod artwork_contrast;
+    mod calendar;
     mod full_screen;
     mod golden_look;
     mod lyrics_still;

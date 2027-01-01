@@ -469,7 +469,7 @@ impl App {
 // Never publish a partially refreshed playlist. Existing first loads remain
 // progressive; this path runs behind a saved list.
 async fn fetch_complete(catalog: &Catalog, id: &str, previous: usize) -> Result<Rows, String> {
-    let (p, mut tracks, mut next) = catalog
+    let (mut p, mut tracks, mut next) = catalog
         .apple_playlist_first_page(id)
         .await
         .map_err(|e| e.to_string())?;
@@ -488,11 +488,11 @@ async fn fetch_complete(catalog: &Catalog, id: &str, previous: usize) -> Result<
         tracks.extend(rows);
         next = more;
     }
-    // A short 200 response and an omitted unavailable item can look alike.
-    // Keep the advertised total, so neither can certify a partial snapshot.
+    // Check against the advertised total before replacing it with the rows served.
     if !crate::playlist_refresh::can_replace(previous, &p, &tracks) {
         return Err("incomplete playlist".into());
     }
+    p.track_count = u32::try_from(tracks.len()).ok();
     Ok((p, tracks))
 }
 

@@ -166,16 +166,21 @@ fn a_shorter_playlist_needs_a_confirmed_total() {
     rows[999] = rows[2].clone();
     rows[42].info.unavailable = true;
     let reported = list(1852);
-    for end in [0, 100, 1300, 1851] {
+    for end in [0, 100, 1300, 1700, 1800] {
         assert!(!can_replace(1852, &reported, &rows[..end]));
         assert!(can_replace(1852, &list(end), &rows[..end]));
     }
+    // Apple may count a few songs it doesn't serve. The playlist must still
+    // follow the changes made on another device.
+    assert!(can_replace(1852, &reported, &rows[..1849]));
+    assert!(can_replace(1849, &reported, &rows[..1848]));
     rows.reverse();
     assert!(can_replace(1852, &reported, &rows));
     let mut unknown = reported;
     unknown.track_count = None;
     assert!(!can_replace(1852, &unknown, &[]));
     assert!(!can_replace(1852, &unknown, &rows[..100]));
+    assert!(can_replace(1852, &unknown, &rows[..1851]));
     assert!(can_replace(1852, &unknown, &rows));
 }
 

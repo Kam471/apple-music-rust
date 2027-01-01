@@ -1129,7 +1129,7 @@ impl Catalog {
     ) -> Result<(), CatalogError> {
         let apple = self.apple().ok_or(CatalogError::NotConnected)?;
         let before = apple
-            .library_playlist(playlist)
+            .whole_library_playlist(playlist)
             .await?
             .track_list()
             .data
@@ -1210,7 +1210,7 @@ impl Catalog {
             desired.push((entity_id, kind.to_string()));
         }
 
-        let resource = apple.library_playlist(&apple_id).await?;
+        let resource = apple.whole_library_playlist(&apple_id).await?;
         let current = resource.track_list().data.clone();
         let same_song = |song: &am_applemusic::SongResource, id: &str| {
             song.id == id || song.playback_id() == id

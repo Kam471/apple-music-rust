@@ -11,10 +11,10 @@ use crate::{
 /// A terminal cursor alone does not confirm a shorter list. Count occurrences,
 /// including duplicates and unavailable rows, before filtering or sorting.
 pub(crate) fn can_replace(previous: usize, playlist: &Playlist, tracks: &[Track]) -> bool {
-    match playlist.track_count {
-        Some(total) => tracks.len() == total as usize,
-        None => tracks.len() >= previous,
-    }
+    // Without a total only a last page that isn't full shows a shorter list.
+    let total = playlist.track_count.or(Some(previous as u32));
+    let ended = playlist.track_count.is_none() && !tracks.len().is_multiple_of(100);
+    ended || am_applemusic::is_whole_list(total, tracks.len())
 }
 
 /// Keep the newest usable URL for the same blob. Dimensions, other query
@@ -111,7 +111,7 @@ impl App {
     fn finish_refresh(
         &mut self,
         id: String,
-        playlist: Playlist,
+        mut playlist: Playlist,
         tracks: Vec<Track>,
     ) -> Task<Message> {
         if playlist.id.as_str() != id || !can_replace(self.detail_tracks.len(), &playlist, &tracks)
@@ -119,6 +119,8 @@ impl App {
             tracing::warn!("keeping the open playlist after an incomplete refresh");
             return Task::none();
         }
+        // The rows Apple serves are the list, also when it counts some it left out.
+        playlist.track_count = u32::try_from(tracks.len()).ok();
         // Apply current edits, header, artwork and rows in the same dispatch.
         self.update(Message::PlaylistLoaded {
             id,
