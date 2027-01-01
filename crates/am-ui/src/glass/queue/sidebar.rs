@@ -250,6 +250,11 @@ impl GlassApp {
                     self.side_history(ui, app);
                 } else if app.upcoming().is_empty() && app.queue_history.is_empty() {
                     self.queue_sidebar.drag = None;
+                    if app.now.is_some() {
+                        self.queue_modes(ui, app);
+                    } else {
+                        self.saved_button(ui, app);
+                    }
                     empty(ui, tr("No upcoming songs."));
                 } else {
                     // The page under the player may also be a reorderable playlist.

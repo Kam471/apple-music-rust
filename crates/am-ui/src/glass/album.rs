@@ -151,6 +151,8 @@ fn play_button(ui: &mut Ui, page: Page, shuffle: bool) -> Response {
     let name = if shuffle { tr("Shuffle") } else { tr("Play") };
     let response = ui.allocate_response(vec2(PLAY_WIDTH, BUTTON), Sense::Click);
     header_control(ui, &response, Role::Button, name);
+    // Where a remote starts on the page.
+    ui.ctx.zone_start(super::tv::PAGE, response.id);
     if response.hovered {
         ui.ctx.cursor = rust_glass::context::Cursor::Pointer;
     }

@@ -300,6 +300,12 @@ pub struct Metrics {
     pub player_height: f32,
     pub tab_y: f32,
     pub bottom_inset: f32,
+    /// Shelves are rows that slide sideways, not pages.
+    pub strips: bool,
+    /// Where the page begins.
+    pub top: f32,
+    /// How far from the lower edge the page ends.
+    pub bottom: f32,
 }
 
 impl Metrics {
@@ -352,6 +358,34 @@ impl Metrics {
             player_height,
             tab_y,
             bottom_inset,
+            strips: compact,
+            top: crate::chrome::TITLE_BAR,
+            bottom: 0.0,
+        }
+    }
+
+    /// The screen of a TV: nothing above the page, the sidebar beside it and, with a song, the
+    /// bar below it.
+    pub fn tv(width: f32, height: f32, song: bool) -> Self {
+        let content_x = sidebar_width() + 24.0;
+        let content_width = (width - content_x - 24.0).max(0.0);
+        let player_height = 72.0;
+        let player_y = height - player_height - 12.0;
+        Self {
+            compact: false,
+            sidebar: true,
+            content_x,
+            content_width,
+            grid_width: content_width,
+            player_x: content_x,
+            player_y,
+            player_width: content_width,
+            player_height,
+            tab_y: 0.0,
+            bottom_inset: 24.0,
+            strips: true,
+            top: 14.0,
+            bottom: if song { height - player_y + 10.0 } else { 0.0 },
         }
     }
 
@@ -366,6 +400,10 @@ impl Metrics {
     }
 
     pub fn album_columns(self) -> usize {
+        // The covers of a TV, which is seen whole, leave room for a second row.
+        if self.strips && !self.compact {
+            return 4;
+        }
         if self.grid_width >= 1180.0 {
             5
         } else if self.grid_width >= 900.0 {

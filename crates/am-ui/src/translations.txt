@@ -7219,6 +7219,32 @@ pt Continuam sozinhas depois desta música
 ko 이 노래 다음에 자동으로 이어집니다
 tr Bu şarkıdan sonra kendiliğinden devam eder
 
+Play Queued Songs First
+it Dai precedenza ai brani in coda
+zh-Hans 优先播放队列中的歌曲
+zh-Hant 優先播放佇列中的歌曲
+ja キューに追加した曲を優先
+es Reproducir primero la cola
+fr Lire les ajouts en priorité
+de Titel in der Warteliste zuerst
+ru Сначала песни из очереди
+pt Reproduzir primeiro as músicas da fila
+ko 대기 목록에 추가한 곡 먼저 재생
+tr Sıraya Eklenenleri Önce Çal
+
+Songs you add play before the rest of the album or playlist.
+it I brani che aggiungi vengono riprodotti prima del resto dell’album o della playlist.
+zh-Hans 先播放你添加的歌曲，然后继续播放专辑或播放列表中的其他歌曲。
+zh-Hant 先播放你加入的歌曲，然後繼續播放專輯或播放列表中的其他歌曲。
+ja 追加した曲を再生してから、アルバムやプレイリストの続きを再生します。
+es Las canciones que añadas se reproducen antes que el resto del álbum o la playlist.
+fr Les morceaux ajoutés sont lus avant la suite de l’album ou de la playlist.
+de Hinzugefügte Titel werden vor dem Rest des Albums oder der Playlist gespielt.
+ru Добавленные песни звучат перед остальными песнями альбома или плейлиста.
+pt As músicas adicionadas tocam antes das demais faixas do álbum ou da playlist.
+ko 추가한 곡을 먼저 재생한 다음 앨범이나 플레이리스트의 나머지 곡을 재생합니다.
+tr Eklediğin parçalar albümün veya çalma listesinin geri kalanından önce çalınır.
+
 Avoid Artist Repeats
 it Distanzia gli artisti
 zh-Hans 避免连续播放同一艺人的歌曲
@@ -7335,6 +7361,201 @@ ru Включите ∞, чтобы продолжить похожими пес
 pt Ative ∞ para continuar com músicas parecidas
 ko ∞를 켜면 비슷한 노래가 이어집니다
 tr Benzer şarkılarla devam etmek için ∞ simgesini açın
+
+Saved Queues
+it Code salvate
+zh-Hans 已存队列
+zh-Hant 已儲存的佇列
+ja 保存したキュー
+es Colas guardadas
+fr Files enregistrées
+de Gesicherte Wartelisten
+ru Сохранённые очереди
+pt Filas salvas
+ko 저장된 대기 목록
+tr Kaydedilen Sıralar
+
+Save Queue on This Device…
+it Salva coda su questo dispositivo…
+zh-Hans 将队列存到此设备…
+zh-Hant 將佇列儲存到此裝置…
+ja このデバイスにキューを保存…
+es Guardar cola en este dispositivo…
+fr Enregistrer la file sur cet appareil…
+de Warteliste hier sichern…
+ru Сохранить очередь на устройстве…
+pt Salvar fila neste dispositivo…
+ko 이 기기에 대기 목록 저장…
+tr Sırayı Bu Aygıta Kaydet…
+
+Your queue and library will stay the same.
+it La coda e la libreria non cambieranno.
+zh-Hans 你的队列和资料库将保持不变。
+zh-Hant 你的佇列和資料庫不會變更。
+ja 現在のキューとライブラリは変更されません。
+es La cola y la biblioteca no cambiarán.
+fr La file en cours et la bibliothèque resteront inchangées.
+de Deine aktuelle Warteliste und Mediathek bleiben unverändert.
+ru Текущая очередь и медиатека не изменятся.
+pt Sua fila e biblioteca permanecerão iguais.
+ko 현재 대기 목록과 보관함은 변경되지 않습니다.
+tr Geçerli sıra ve arşivin değişmeyecek.
+
+Save Queue
+it Salva coda
+zh-Hans 保存队列
+zh-Hant 儲存佇列
+ja キューを保存
+es Guardar cola
+fr Enregistrer la file
+de Warteliste sichern
+ru Сохранить очередь
+pt Salvar fila
+ko 대기 목록 저장
+tr Sırayı Kaydet
+
+Includes the current song and your choices in order, including repeats. Suggestions are left out.
+it Salva il brano attuale e quelli che hai scelto, nello stesso ordine e con le ripetizioni. Esclude i suggerimenti.
+zh-Hans 按顺序保留当前歌曲和你选择的歌曲，包括重复项。不会保存推荐歌曲。
+zh-Hant 依序保留目前歌曲和你選取的歌曲，包含重複項目。建議歌曲不會儲存。
+ja 現在の曲と選んだ曲を、重複も含めて順番どおりに保存します。おすすめの曲は含まれません。
+es Incluye la canción actual y las que has elegido en orden, con las repeticiones. Excluye las sugerencias.
+fr Le morceau en cours et vos choix sont conservés dans l’ordre, doublons compris. Les suggestions sont exclues.
+de Sichert den aktuellen und die gewählten Titel in Reihenfolge, auch bei Wiederholungen. Vorschläge werden ausgelassen.
+ru Текущая и выбранные вами песни сохранятся по порядку, включая повторы. Рекомендации не сохраняются.
+pt Inclui a música atual e suas escolhas em ordem, com repetições. As sugestões ficam de fora.
+ko 현재 곡과 직접 선택한 곡을 중복을 포함해 순서대로 저장합니다. 추천 곡은 제외합니다.
+tr Çalan parça ve seçtiğin parçalar, tekrarlar dahil sırasıyla kaydedilir. Öneriler dahil edilmez.
+
+Save a queue here to return to it later.
+it Salva una coda per riprenderla più tardi.
+zh-Hans 在此保存队列，以便稍后使用。
+zh-Hant 在此儲存佇列，方便稍後使用。
+ja 後で聴きたいキューをここに保存できます。
+es Guarda una cola aquí para volver a ella más tarde.
+fr Enregistrez une file ici pour la retrouver plus tard.
+de Sichere hier eine Warteliste für später.
+ru Сохраните здесь очередь, чтобы вернуться к ней позже.
+pt Salve uma fila aqui para voltar a ela mais tarde.
+ko 나중에 다시 들을 대기 목록을 여기에 저장하세요.
+tr Daha sonra dönmek için buraya bir sıra kaydet.
+
+{0} of {1} songs available
+it {0} brani disponibili su {1}
+zh-Hans {1} 首歌曲中有 {0} 首可用
+zh-Hant {1} 首歌曲中有 {0} 首可用
+ja {1}曲中{0}曲を利用可能
+es {0} de {1} canciones disponibles
+fr {0} morceaux disponibles sur {1}
+de {0} von {1} Titeln verfügbar
+ru Доступно {0} из {1} песен
+pt {0} de {1} músicas disponíveis
+ko {1}곡 중 {0}곡 사용 가능
+tr {1} parçadan {0} tanesi kullanılabilir
+
+Load Queue
+it Carica coda
+zh-Hans 载入队列
+zh-Hant 載入佇列
+ja キューを読み込む
+es Cargar cola
+fr Charger la file
+de Warteliste laden
+ru Загрузить очередь
+pt Carregar fila
+ko 대기 목록 불러오기
+tr Sırayı Yükle
+
+Protected storage is unavailable. Nothing was saved.
+it La memoria protetta non è disponibile. Non è stato salvato nulla.
+zh-Hans 安全储存空间不可用。未保存任何内容。
+zh-Hant 無法使用受保護的儲存空間。未儲存任何內容。
+ja 保護されたストレージを利用できないため、保存されませんでした。
+es El almacenamiento protegido no está disponible. No se ha guardado nada.
+fr Le stockage protégé est indisponible. Rien n’a été enregistré.
+de Geschützter Speicher ist nicht verfügbar. Es wurde nichts gesichert.
+ru Защищённое хранилище недоступно. Ничего не сохранено.
+pt O armazenamento protegido não está disponível. Nada foi salvo.
+ko 보호된 저장 공간을 사용할 수 없어 저장되지 않았습니다.
+tr Korumalı saklama alanı kullanılamıyor. Hiçbir şey kaydedilmedi.
+
+Couldn’t open or save this queue. The original is unchanged.
+it Impossibile aprire o salvare la coda. L’originale non è stata modificata.
+zh-Hans 无法打开或保存此队列。原队列未改动。
+zh-Hant 無法打開或儲存此佇列。原佇列未更動。
+ja キューを開くか保存できませんでした。元のキューは変更されていません。
+es No se ha podido abrir o guardar esta cola. La original no ha cambiado.
+fr Impossible d’ouvrir ou d’enregistrer cette file. L’original est intact.
+de Warteliste konnte nicht geöffnet oder gesichert werden. Das Original ist unverändert.
+ru Не удалось открыть или сохранить очередь. Исходная очередь не изменена.
+pt Não foi possível abrir ou salvar esta fila. A original não foi alterada.
+ko 대기 목록을 열거나 저장할 수 없습니다. 원본은 변경되지 않았습니다.
+tr Sıra açılamadı veya kaydedilemedi. Özgün sıra değişmedi.
+
+The queue changed. Open it again to see the latest songs.
+it La coda è cambiata. Riaprila per vedere i brani aggiornati.
+zh-Hans 队列已更改。重新打开以查看最新歌曲。
+zh-Hant 佇列已變更。重新打開以查看最新歌曲。
+ja キューが変更されました。もう一度開いて曲を確認してください。
+es La cola ha cambiado. Vuelve a abrirla para ver las canciones actuales.
+fr La file a changé. Ouvrez-la à nouveau pour voir les morceaux à jour.
+de Die Warteliste hat sich geändert. Öffne sie erneut, um die aktuellen Titel zu sehen.
+ru Очередь изменилась. Откройте её снова, чтобы увидеть текущие песни.
+pt A fila mudou. Abra-a novamente para ver as músicas atuais.
+ko 대기 목록이 변경되었습니다. 다시 열어 최신 곡을 확인하세요.
+tr Sıra değişti. Güncel parçaları görmek için yeniden aç.
+
+Choose a different name.
+it Scegli un altro nome.
+zh-Hans 请换一个名称。
+zh-Hant 請選擇其他名稱。
+ja 別の名前を選択してください。
+es Elige otro nombre.
+fr Choisissez un autre nom.
+de Wähle einen anderen Namen.
+ru Выберите другое имя.
+pt Escolha outro nome.
+ko 다른 이름을 선택하세요.
+tr Farklı bir ad seç.
+
+This queue is too large or storage for saved queues is full.
+it La coda è troppo lunga o lo spazio per le code salvate è esaurito.
+zh-Hans 队列过长或已存队列的储存空间已满。
+zh-Hant 佇列太長，或已儲存佇列的空間已滿。
+ja キューが長すぎるか、キューの保存領域に空きがありません。
+es La cola es demasiado larga o no queda espacio para guardarla.
+fr La file est trop longue ou l’espace de stockage des files est plein.
+de Die Warteliste ist zu lang oder der Speicher für Wartelisten ist voll.
+ru Очередь слишком длинная или хранилище очередей заполнено.
+pt A fila é longa demais ou o espaço para filas salvas está cheio.
+ko 대기 목록이 너무 길거나 저장 공간이 가득 찼습니다.
+tr Sıra çok uzun veya kayıtlı sıralar için yer kalmadı.
+
+Some songs can’t be saved on this device.
+it Alcuni brani non possono essere salvati su questo dispositivo.
+zh-Hans 部分歌曲无法存到此设备。
+zh-Hant 有些歌曲無法儲存到此裝置。
+ja 一部の曲はこのデバイスに保存できません。
+es Algunas canciones no se pueden guardar en este dispositivo.
+fr Certains morceaux ne peuvent pas être enregistrés sur cet appareil.
+de Einige Titel können auf diesem Gerät nicht gesichert werden.
+ru Некоторые песни нельзя сохранить на этом устройстве.
+pt Algumas músicas não podem ser salvas neste dispositivo.
+ko 이 기기에 저장할 수 없는 곡이 있습니다.
+tr Bazı parçalar bu aygıta kaydedilemiyor.
+
+Queue Saved
+it Coda salvata
+zh-Hans 队列已保存
+zh-Hant 已儲存佇列
+ja キューを保存しました
+es Cola guardada
+fr File enregistrée
+de Warteliste gesichert
+ru Очередь сохранена
+pt Fila salva
+ko 대기 목록이 저장됨
+tr Sıra Kaydedildi
 
 Save Queue as Playlist…
 it Salva coda come playlist…
@@ -14922,6 +15143,32 @@ ru боковой панели и панели воспроизведения в
 pt Da barra lateral e da barra de reprodução, em janelas largas.
 ko 넓은 윈도우의 사이드바와 재생 막대에 적용됩니다.
 tr Geniş pencerelerde kenar çubuğu ve oynatıcı çubuğu için.
+
+Increase Volume
+it Aumenta volume
+zh-Hans 提高音量
+zh-Hant 提高音量
+ja 音量を上げる
+es Subir volumen
+fr Augmenter le volume
+de Lauter
+ru Увеличить громкость
+pt Aumentar volume
+ko 음량 높이기
+tr Sesi Artır
+
+Decrease Volume
+it Riduci volume
+zh-Hans 降低音量
+zh-Hant 降低音量
+ja 音量を下げる
+es Bajar volumen
+fr Réduire le volume
+de Leiser
+ru Уменьшить громкость
+pt Diminuir volume
+ko 음량 낮추기
+tr Sesi Azalt
 
 Exit Mini Player
 it Esci dal Mini Player
