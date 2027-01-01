@@ -190,7 +190,6 @@ async fn the_favourite_is_told_and_changed() {
         (&state["song"], &state["can_favourite"]),
         (&Value::Null, &json!(false))
     );
-    let mut add = add;
     add.as_object_mut().unwrap().remove("song");
     let answer = player.ask(&mut program, add).await;
     assert_eq!(answer["error"], "not_playing");
@@ -208,7 +207,8 @@ async fn playlists_are_listed_and_started() {
         curator: None,
         modified: None,
         copyright: None,
-        catalog_id: None,
+        share_id: None,
+        editable: true,
     }];
     player.switch(true);
     let mut program = player.program().await;
@@ -272,6 +272,64 @@ async fn a_second_copy_says_that_the_channel_is_taken() {
         }
     }
     panic!("no error");
+}
+
+#[cfg(windows)]
+#[tokio::test(flavor = "multi_thread")]
+async fn the_pipe_is_only_of_the_user() {
+    let mut player = Player::new().await;
+    player.switch(true);
+    let program = player.program().await;
+    let access = access_of(program.0.get_ref());
+    // Protected from what it would inherit, with one entry: full access to one
+    // account, which is none of the groups others are in.
+    let entry = access
+        .strip_prefix("D:P(A;;FA;;;")
+        .and_then(|rest| rest.strip_suffix(')'));
+    let who = entry.unwrap_or_else(|| panic!("{access}"));
+    assert!(who == "LA" || who.starts_with("S-1-"), "{access}");
+    assert!(!who.contains('('), "{access}");
+}
+
+/// Who can open the pipe, in the notation of Windows.
+#[cfg(windows)]
+fn access_of(pipe: &Stream) -> String {
+    use std::os::windows::io::AsRawHandle;
+    use std::ptr::null_mut;
+    use windows_sys::Win32::Foundation::LocalFree;
+    use windows_sys::Win32::Security::Authorization::{
+        ConvertSecurityDescriptorToStringSecurityDescriptorW, GetSecurityInfo, SDDL_REVISION_1,
+        SE_KERNEL_OBJECT,
+    };
+    use windows_sys::Win32::Security::DACL_SECURITY_INFORMATION;
+
+    let (mut descriptor, mut text, mut length) = (null_mut(), null_mut(), 0);
+    // SAFETY: the handle is open, and what Windows allocates is freed after it is copied.
+    unsafe {
+        let code = GetSecurityInfo(
+            pipe.as_raw_handle(),
+            SE_KERNEL_OBJECT,
+            DACL_SECURITY_INFORMATION,
+            null_mut(),
+            null_mut(),
+            null_mut(),
+            null_mut(),
+            &mut descriptor,
+        );
+        assert_eq!(code, 0);
+        let ok = ConvertSecurityDescriptorToStringSecurityDescriptorW(
+            descriptor,
+            SDDL_REVISION_1,
+            DACL_SECURITY_INFORMATION,
+            &mut text,
+            &mut length,
+        );
+        assert_ne!(ok, 0);
+        let copy = String::from_utf16_lossy(std::slice::from_raw_parts(text, length as usize));
+        LocalFree(text.cast());
+        LocalFree(descriptor);
+        copy.trim_end_matches('\0').to_owned()
+    }
 }
 
 #[cfg(unix)]
