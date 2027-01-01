@@ -183,11 +183,23 @@ impl GlassApp {
         // Beside the first title, whichever it is.
         let line = rect(ui.next_pos().x, ui.next_pos().y, ui.available_width(), 28.0);
         let buttons = self.queue_actions(ui, app, line);
-        if chosen > 0 {
-            let songs = &upcoming[..chosen];
+        let requested = app.requested_upcoming();
+        if requested > 0 {
+            heading(ui, tr("Playing Next"), None, app.dark, buttons);
+            self.queue_rows(ui, app, 0, &upcoming[..requested]);
+            ui.space(spacing::LG);
+        }
+        if chosen > requested {
+            let songs = &upcoming[requested..chosen];
             let from = source(app, songs).map(|name| fill("From {0}", &[&name]));
-            heading(ui, tr("Keep Listening"), from.as_deref(), app.dark, buttons);
-            self.queue_rows(ui, app, 0, songs);
+            heading(
+                ui,
+                tr("Keep Listening"),
+                from.as_deref(),
+                app.dark,
+                if requested == 0 { buttons } else { 0. },
+            );
+            self.queue_rows(ui, app, requested, songs);
             ui.space(spacing::LG);
         }
         if chosen < upcoming.len() {
@@ -440,6 +452,7 @@ impl GlassApp {
 
     /// `tracks` of the queue, the first of which is the upcoming one `first`.
     fn queue_rows(&mut self, ui: &mut Ui, app: &App, first: usize, tracks: &[am_core::Track]) {
+        let boundary = app.requested_upcoming();
         for (offset, track) in tracks.iter().enumerate() {
             let place = first + offset;
             let area = ui.allocate(vec2(ui.available_width(), ROW));
@@ -471,6 +484,13 @@ impl GlassApp {
                 .as_ref()
                 .is_some_and(|drag| drag.from == place);
             if area.intersects(&ui.clip) {
+                // The side queue is virtualised. Keep the same row heights
+                // and drag targets and separate the continuation with a rule.
+                if place == boundary && boundary > 0 && self.queue_sidebar.visible() {
+                    let ink = ui.surface.text_color().alpha(0.18);
+                    ui.painter()
+                        .fill(rect(area.min.x, area.min.y, area.width(), 1.), 0., ink);
+                }
                 let opacity = ui.opacity;
                 if carried {
                     ui.opacity *= 0.3;

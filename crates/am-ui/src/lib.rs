@@ -740,6 +740,7 @@ pub enum Message {
     ToggleSlowNetwork,
     ToggleShuffle,
     SetArtistSpacing(bool),
+    SetQueueFirst(bool),
     PlayShuffled(Vec<Track>),
     CycleRepeat,
     /// Asked for by the system, which says what it wants instead of the next state.
@@ -1491,6 +1492,7 @@ pub struct App {
     stats: Option<LiveStats>,
     shuffle: bool,
     space_artists: bool,
+    queue_first: bool,
     /// Stable while a transition and its preload are being prepared.
     shuffle_draw: usize,
     /// The queue in its own order, while shuffle is on.
@@ -1824,6 +1826,7 @@ impl App {
             stats: None,
             shuffle: if resume { session.shuffle } else { false },
             space_artists: session.space_artists,
+            queue_first: session.queue_first,
             shuffle_draw: rand::random(),
             unshuffled: if resume {
                 session.unshuffled.clone()
@@ -1950,6 +1953,7 @@ impl App {
             progress_id: None,
             shuffle: self.shuffle,
             space_artists: self.space_artists,
+            queue_first: self.queue_first,
             unshuffled: self.unshuffled.clone(),
             repeat: self.repeat,
             transport: self.transport.into(),
@@ -2002,6 +2006,7 @@ impl App {
             && state.queue_index == session::queue_index(self.queue_index, self.queue.len())
             && state.shuffle == self.shuffle
             && state.space_artists == self.space_artists
+            && state.queue_first == self.queue_first
             && state.repeat == self.repeat
             && state.add_only_here == self.add_only_here
             && state.history_mode == self.history_mode
@@ -3994,6 +3999,7 @@ impl App {
             }
             Message::ToggleShuffle => self.toggle_shuffle(),
             Message::SetArtistSpacing(on) => self.space_artists = on,
+            Message::SetQueueFirst(on) => self.set_queue_first(on),
             Message::CycleRepeat => {
                 self.repeat = match self.repeat {
                     Repeat::Off => Repeat::All,
