@@ -10,6 +10,6 @@ ignore = [
     "RUSTSEC-2026-0724",
     "RUSTSEC-2026-0740",
     "RUSTSEC-2026-0741",
-    # The same zbus 4, and zbus 5.19.2, which 5.19.3 fixes.
+    # The same zbus 4. Version 5 is fixed.
     "RUSTSEC-2026-0752",
 ]
