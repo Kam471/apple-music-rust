@@ -386,6 +386,33 @@ mod tests {
     }
 
     #[test]
+    fn numeric_entities_decode_once_and_invalid_ones_stay() {
+        assert_eq!(unescape("don&#8217;t stop&#x2026;"), "don’t stop…");
+        assert_eq!(unescape("it&#x27;s &#X41;"), "it's A");
+        assert_eq!(unescape("a&#160;b"), "a\u{00a0}b");
+        assert_eq!(unescape("&amp;#8217; &amp;lt;"), "&#8217; &lt;");
+        assert_eq!(
+            unescape("&#99999999; &#xD800; &#; &unknown; &foo&amp;"),
+            "&#99999999; &#xD800; &#; &unknown; &foo&"
+        );
+        assert_eq!(unescape("a & b"), "a & b");
+    }
+
+    #[test]
+    fn untimed_nested_span_inherits_word_timing() {
+        let lines = parse_ttml(
+            r#"<p begin="1" end="3"><span begin="1" end="2"><em></em><span>Hel</span></span><span begin="2" end="3">lo</span></p>"#,
+        );
+        assert!(lines[0].word_timed);
+        let words: Vec<_> = lines[0]
+            .syllables
+            .iter()
+            .map(|s| (s.text.as_str(), s.begin, s.end))
+            .collect();
+        assert_eq!(words, [("Hel", 1.0, 2.0), ("lo", 2.0, 3.0)]);
+    }
+
+    #[test]
     fn lrc_timestamps_round_trip() {
         assert_eq!(parse_lrc_time("01:02.50"), Some(62.5));
         assert_eq!(format_lrc_time(62.5), "01:02.50");
