@@ -389,9 +389,17 @@ async fn dispatch_loop(
         }
         // Here rather than in a frame: a minimised window draws none.
         let app = app.lock();
+        let can_favourite = app.now.is_some() && !app.on_radio();
+        let favourite = can_favourite
+            && app
+                .now
+                .as_ref()
+                .is_some_and(|track| app.favourite_ids.contains(&track.id.0));
         crate::taskbar::sync(
             app.now.is_some(),
             app.transport == am_audio::Transport::Playing,
+            can_favourite,
+            favourite,
         );
         crate::media_session::sync(&app);
         crate::tray::sync(&app);
@@ -1829,12 +1837,25 @@ impl AppTrait for GlassApp {
         crate::media_session::install(window, move |message| {
             let _ = commands.send(message);
         });
+        let app = self.app.clone();
         crate::taskbar::install(window, move |button| {
-            let _ = input.send(match button {
+            let message = match button {
+                crate::taskbar::Button::Favourite => {
+                    // Windows can deliver a click while this thread already holds the
+                    // app: waiting for it forever would freeze the window.
+                    let Some(state) = app.try_lock_for(Duration::from_millis(100)) else {
+                        return;
+                    };
+                    let Some(track) = state.now.as_ref().filter(|_| !state.on_radio()) else {
+                        return;
+                    };
+                    Message::ToggleFavourite(Box::new(track.clone()))
+                }
                 crate::taskbar::Button::Previous => Message::Previous,
                 crate::taskbar::Button::TogglePlay => Message::TogglePlay,
                 crate::taskbar::Button::Next => Message::Next,
-            });
+            };
+            let _ = input.send(message);
         });
     }
 
@@ -2375,6 +2396,11 @@ pub struct AndroidSession {
 impl AndroidSession {
     pub fn send(&self, message: Message) {
         let _ = self.input.send(message);
+    }
+
+    /// The headphones were unplugged: no fade reaches the loudspeaker.
+    pub fn pause_now(&self) {
+        self.app.lock().services.engine.pause_now();
     }
 
     pub fn set_ducked(&self, ducked: bool) {
