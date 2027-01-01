@@ -224,7 +224,13 @@ fn find(query: &str) -> Vec<Hit> {
                 "Keep History",
                 "History",
             ],
-            Integrations => &["Pause Sharing", "Other Devices", "Last.fm", "Discord"],
+            Integrations => &[
+                "Pause Sharing",
+                "Other Devices",
+                "Last.fm",
+                "Discord",
+                "Synced Lyrics",
+            ],
             Shortcuts => &[
                 "Mouse Side Buttons",
                 "Mouse Wheel Speed",

@@ -3808,18 +3808,200 @@ pt Capa do álbum
 ko 앨범 표지
 tr Albüm Kapağı
 
-Share public album artwork and the album title.
-it Condividi la copertina pubblica e il titolo dell’album.
-zh-Hans 分享公开的专辑封面和专辑名称。
-zh-Hant 分享公開的專輯封面和名稱。
-ja 公開されているアルバムのカバーとタイトルを共有します。
-es Comparte la portada pública y el título del álbum.
-fr Partagez la pochette publique et le titre de l’album.
-de Teile das öffentliche Cover und den Namen des Albums.
-ru Показывать общедоступную обложку и название альбома.
-pt Compartilhe a capa pública e o título do álbum.
-ko 공개된 앨범 표지와 앨범 제목을 공유합니다.
-tr Herkese açık albüm kapağını ve albüm adını paylaş.
+Always
+it Sempre
+zh-Hans 始终
+zh-Hant 永遠
+ja 常に
+es Siempre
+fr Toujours
+de Immer
+ru Всегда
+pt Sempre
+ko 항상
+tr Her zaman
+
+Share public album artwork.
+it Condivide la copertina pubblica dell’album.
+zh-Hans 分享公开的专辑封面。
+zh-Hant 分享公開的專輯封面。
+ja 公開されているアルバムのジャケットを共有します。
+es Comparte la portada pública del álbum.
+fr Partage la pochette publique de l’album.
+de Teilt das öffentliche Albumcover.
+ru Показывает общедоступную обложку альбома.
+pt Compartilha a capa pública do álbum.
+ko 공개된 앨범 표지를 공유합니다.
+tr Herkese açık albüm kapağını paylaş.
+
+Album Title
+it Titolo dell’album
+zh-Hans 专辑名称
+zh-Hant 專輯名稱
+ja アルバム名
+es Título del álbum
+fr Titre de l’album
+de Albumtitel
+ru Название альбома
+pt Título do álbum
+ko 앨범 제목
+tr Albüm Adı
+
+Under the song and the artist.
+it Sotto il brano e l’artista.
+zh-Hans 显示在歌曲和艺人下方。
+zh-Hant 顯示在歌曲和藝人下方。
+ja 曲とアーティストの下に表示します。
+es Debajo de la canción y el artista.
+fr Sous le morceau et l’artiste.
+de Unter Titel und Künstler.
+ru Под песней и артистом.
+pt Abaixo da música e do artista.
+ko 노래와 아티스트 아래에 표시됩니다.
+tr Şarkı ve sanatçının altında.
+
+Apple Music Icon
+it Icona di Apple Music
+zh-Hans Apple Music 图标
+zh-Hant Apple Music 圖像
+ja Apple Musicのアイコン
+es Icono de Apple Music
+fr Icône Apple Music
+de Apple Music-Symbol
+ru Значок Apple Music
+pt Ícone do Apple Music
+ko Apple Music 아이콘
+tr Apple Music Simgesi
+
+On the corner of the cover.
+it Nell’angolo della copertina.
+zh-Hans 显示在封面角落。
+zh-Hant 顯示在封面角落。
+ja ジャケットの隅に表示します。
+es En la esquina de la portada.
+fr Dans le coin de la pochette.
+de In der Ecke des Covers.
+ru В углу обложки.
+pt No canto da capa.
+ko 표지 모서리에 표시됩니다.
+tr Kapağın köşesinde.
+
+Add a button for the artist. Discord shows two buttons at most.
+it Aggiunge un pulsante per l’artista. Discord mostra al massimo due pulsanti.
+zh-Hans 添加前往艺人的按钮。Discord 最多显示两个按钮。
+zh-Hant 加入前往藝人的按鈕。Discord 最多顯示兩個按鈕。
+ja アーティストへのボタンを追加します。Discordに表示されるボタンは2つまでです。
+es Añade un botón para el artista. Discord muestra dos botones como máximo.
+fr Ajoute un bouton vers l’artiste. Discord affiche deux boutons au maximum.
+de Fügt eine Taste für den Künstler hinzu. Discord zeigt höchstens zwei Tasten.
+ru Добавляет кнопку артиста. Discord показывает не больше двух кнопок.
+pt Adiciona um botão para o artista. O Discord mostra no máximo dois botões.
+ko 아티스트 버튼을 추가합니다. Discord는 버튼을 두 개까지 표시합니다.
+tr Sanatçı için bir düğme ekle. Discord en fazla iki düğme gösterir.
+
+Send To|discord
+it Invia a
+zh-Hans 发送到
+zh-Hant 傳送到
+ja 送信先
+es Enviar a
+fr Envoyer à
+de Senden an
+ru Отправлять в
+pt Enviar para
+ko 보낼 앱
+tr Gönderilecek Uygulama
+
+For when several Discord apps are open.
+it Se sono aperte più app Discord.
+zh-Hans 适用于同时打开多个 Discord 时。
+zh-Hant 適用於同時開啟多個 Discord 時。
+ja 複数のDiscordを開いているときに使います。
+es Para cuando hay varias apps de Discord abiertas.
+fr Utile quand plusieurs apps Discord sont ouvertes.
+de Wenn mehrere Discord-Apps geöffnet sind.
+ru Если открыто несколько приложений Discord.
+pt Para quando há vários apps do Discord abertos.
+ko 여러 Discord 앱이 열려 있을 때 사용합니다.
+tr Birden fazla Discord uygulaması açıksa.
+
+The words being sung, in place of the album title. Discord takes a new line every 4 seconds at most.
+it Le parole cantate, al posto del titolo dell’album. Discord accetta una nuova riga al massimo ogni 4 secondi.
+zh-Hans 用正在演唱的歌词代替专辑名称。Discord 最快每 4 秒更新一行。
+zh-Hant 以正在演唱的歌詞取代專輯名稱。Discord 最快每 4 秒更新一行。
+ja アルバム名の代わりに、歌われている歌詞を表示します。Discordの更新は最短で4秒ごとです。
+es La letra que suena, en lugar del título del álbum. Discord acepta una línea nueva cada 4 segundos como máximo.
+fr Les paroles chantées, à la place du titre de l’album. Discord accepte une nouvelle ligne toutes les 4 secondes au maximum.
+de Die gesungenen Zeilen statt des Albumtitels. Discord nimmt höchstens alle 4 Sekunden eine neue Zeile an.
+ru Слова песни вместо названия альбома. Discord принимает новую строку не чаще раза в 4 секунды.
+pt A letra cantada, no lugar do título do álbum. O Discord aceita uma nova linha a cada 4 segundos, no máximo.
+ko 앨범 제목 대신 현재 가사를 표시합니다. Discord는 최대 4초마다 한 줄을 받습니다.
+tr Albüm adının yerine söylenen sözler. Discord en fazla 4 saniyede bir yeni satır alır.
+
+Keep During Breaks
+it Mantieni nelle pause
+zh-Hans 间奏时保留
+zh-Hant 間奏時保留
+ja 間奏中も表示
+es Mantener en las pausas
+fr Garder pendant les pauses
+de In Pausen behalten
+ru Оставлять в проигрышах
+pt Manter nos intervalos
+ko 간주 중 유지
+tr Aralarda Tut
+
+The last words stay until the next ones.
+it Le ultime parole restano fino alle successive.
+zh-Hans 上一句歌词会保留到下一句出现。
+zh-Hant 上一句歌詞會保留到下一句出現。
+ja 次の歌詞まで直前の歌詞を表示します。
+es La última línea se queda hasta la siguiente.
+fr Les dernières paroles restent jusqu’aux suivantes.
+de Die letzte Zeile bleibt bis zur nächsten.
+ru Последняя строка остаётся до следующей.
+pt A última linha fica até a próxima.
+ko 다음 가사가 나올 때까지 마지막 가사를 표시합니다.
+tr Son sözler, yenileri gelene kadar kalır.
+
+The words being sung
+it Le parole cantate
+zh-Hans 正在演唱的歌词
+zh-Hant 正在演唱的歌詞
+ja 歌われている歌詞
+es La letra que suena
+fr Les paroles chantées
+de Die gesungene Zeile
+ru Слова песни
+pt A letra cantada
+ko 현재 가사
+tr Söylenen sözler
+
+Composer for Classical Music
+it Compositore per la musica classica
+zh-Hans 古典音乐显示作曲者
+zh-Hant 古典音樂顯示作曲者
+ja クラシックは作曲者を表示
+es Compositor en la música clásica
+fr Compositeur pour la musique classique
+de Komponist bei klassischer Musik
+ru Композитор для классики
+pt Compositor na música clássica
+ko 클래식은 작곡가 표시
+tr Klasik Müzikte Besteci
+
+In place of the artist.
+it Al posto dell’artista.
+zh-Hans 代替艺人。
+zh-Hant 取代藝人。
+ja アーティストの代わりに表示します。
+es En lugar del artista.
+fr À la place de l’artiste.
+de Anstelle des Künstlers.
+ru Вместо артиста.
+pt No lugar do artista.
+ko 아티스트 대신 표시됩니다.
+tr Sanatçının yerine.
 
 Playback Progress
 it Avanzamento
