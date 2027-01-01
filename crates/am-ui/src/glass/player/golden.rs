@@ -82,8 +82,11 @@ impl GlassApp {
             if show.volume {
                 self.volume_button(ui, app);
             }
-            self.sleep_timer_button(ui, app);
-            self.mini_player_button(ui, app);
+            if super::super::mini_player::OFFERED {
+                self.mini_player_button(ui, app);
+            } else if super::super::mini::OFFERED {
+                self.mini_button(ui);
+            }
         });
     }
 

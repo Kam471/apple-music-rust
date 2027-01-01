@@ -711,7 +711,7 @@ impl Default for MiniPlayerConfig {
             artwork_backdrop: true,
             backdrop_opacity: 0.80,
             window_opacity: 1.0,
-            global_hotkey: true,
+            global_hotkey: false,
             saved_x: None,
             saved_y: None,
             saved_width: None,
@@ -1596,13 +1596,13 @@ mod tests {
         assert!((mp.backdrop_opacity - 0.5).abs() < 1e-6);
         assert_eq!(mp.layout, MiniLayout::Card);
         assert_eq!(mp.window_opacity, 1.0);
-        assert!(mp.global_hotkey);
+        assert!(!mp.global_hotkey);
         assert_eq!(mp.saved_x, None);
 
         let mut cfg = Config::default();
         cfg.ui.mini_player.layout = MiniLayout::Strip;
         cfg.ui.mini_player.window_opacity = 0.82;
-        cfg.ui.mini_player.global_hotkey = false;
+        cfg.ui.mini_player.global_hotkey = true;
         cfg.ui.mini_player.saved_x = Some(1240);
         cfg.ui.mini_player.saved_y = Some(80);
         cfg.ui.mini_player.saved_width = Some(360.0);

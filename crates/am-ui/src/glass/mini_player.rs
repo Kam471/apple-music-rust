@@ -23,6 +23,10 @@ use crate::preferences::Page;
 use crate::theme::colors;
 use crate::{widgets, App, Message, Repeat, Screen};
 
+/// Where this mini player is offered. macOS keeps its own one (see `mini`),
+/// and the phones have none.
+pub(super) const OFFERED: bool = cfg!(any(windows, target_os = "linux"));
+
 const BASE_SIZE: Vec2 = vec2(332.0, 446.0);
 const BASE_MIN: Vec2 = vec2(304.0, 408.0);
 const STRIP_SIZE: Vec2 = vec2(368.0, 76.0);
@@ -84,6 +88,10 @@ pub(super) struct MiniPlayer {
     /// Vulkan/wgpu swapchain blink when collapsing lyrics/drawers.
     pending_shrink: Option<(Vec2, Vec2)>,
     active_layout: MiniLayout,
+    /// Asked for from a menu of a song; opened by the next frame.
+    requested: bool,
+    /// The page below: going to another one brings the whole window back.
+    behind: Option<Screen>,
 }
 
 impl Default for MiniPlayer {
@@ -110,6 +118,8 @@ impl Default for MiniPlayer {
             last_card_size: None,
             pending_shrink: None,
             active_layout: cfg.layout,
+            requested: false,
+            behind: None,
         }
     }
 }
@@ -139,6 +149,14 @@ impl MiniPlayer {
             }
         }
         self.config = app_cfg;
+    }
+
+    pub(super) fn menu_item(&mut self, ui: &mut Ui, menu: Id) {
+        let item = MenuItem::new(tr("Switch to Mini Player")).icon(Icon::Window);
+        if ui.add(item).clicked() {
+            self.requested = true;
+            ui.ctx.set_popup(menu, false);
+        }
     }
 
     pub(super) fn to_config(&self) -> MiniPlayerConfig {
@@ -174,6 +192,7 @@ impl MiniPlayer {
             return;
         }
         self.open = true;
+        self.behind = None;
         self.config = cfg;
         self.last_app_config = Some(cfg);
         self.show_lyrics = cfg.show_lyrics;
@@ -605,7 +624,20 @@ impl GlassApp {
 
     /// Draws the Mini Player when active. Returns `true` when it consumed the frame.
     pub(super) fn draw_mini_player(&mut self, ctx: &mut Context, app: &App) -> bool {
+        if std::mem::take(&mut self.mini_player.requested) && !self.mini_player.open {
+            let cfg = app.config().ui.mini_player;
+            self.mini_player.enter(ctx, cfg, self.window);
+        }
         if !self.mini_player.open {
+            return false;
+        }
+        // A page asked for from here, a video or settings would open unseen.
+        let behind = self.mini_player.behind.get_or_insert(app.screen.clone());
+        if *behind != app.screen || app.video.open.is_some() {
+            if let Some(saved) = self.mini_player.exit(ctx, self.window) {
+                self.send(Message::SetMiniPlayer(saved));
+            }
+            ctx.request_repaint();
             return false;
         }
         // Keep preferences in sync with live edits made in Settings → Mini Player.
@@ -1151,15 +1183,18 @@ impl GlassApp {
             self.mini_player.config.always_on_top = !self.mini_player.config.always_on_top;
         }
 
-        if mini_icon_toggle(
-            ui,
-            "mini-lock",
-            lock_rect,
-            tr("Click-Through Lock"),
-            self.mini_player.click_through,
-            app.dark,
-            |ui, c, color| draw_lock_icon(&mut ui.painter(), c, 12.5, color),
-        ) {
+        // Only Windows can let the clicks through.
+        if cfg!(windows)
+            && mini_icon_toggle(
+                ui,
+                "mini-lock",
+                lock_rect,
+                tr("Click-Through Lock"),
+                self.mini_player.click_through,
+                app.dark,
+                |ui, c, color| draw_lock_icon(&mut ui.painter(), c, 12.5, color),
+            )
+        {
             self.mini_player.click_through = !self.mini_player.click_through;
         }
 
@@ -1802,13 +1837,23 @@ impl GlassApp {
                         ink.alpha(0.58 * alpha),
                     );
 
-                    for (label, on) in [
-                        (tr("Always on Top"), &mut new.always_on_top),
-                        (tr("Stay Visible on Show Desktop"), &mut new.stay_on_desktop),
-                        (tr("Artwork Glow Backdrop"), &mut new.artwork_backdrop),
-                        (tr("Global Hotkey (Ctrl+Shift+M)"), &mut new.global_hotkey),
+                    for (label, on, here) in [
+                        (tr("Always on Top"), &mut new.always_on_top, true),
+                        (
+                            tr("Stay Visible on Show Desktop"),
+                            &mut new.stay_on_desktop,
+                            cfg!(windows),
+                        ),
+                        (tr("Artwork Glow Backdrop"), &mut new.artwork_backdrop, true),
+                        (
+                            tr("Global Hotkey (Ctrl+Shift+M)"),
+                            &mut new.global_hotkey,
+                            cfg!(windows),
+                        ),
                     ] {
-                        ui.add(Toggle::new(on).label(label).scale(0.78));
+                        if here {
+                            ui.add(Toggle::new(on).label(label).scale(0.78));
+                        }
                     }
 
                     ui.space(3.0);
@@ -1851,43 +1896,45 @@ impl GlassApp {
                     );
                     new.backdrop_opacity = (opacity * 100.0).round() / 100.0;
 
-                    let win_label = ui.layout_text(
-                        tr("Window Opacity"),
-                        &TextStyle::new(11.5).weight(Weight::Medium),
-                    );
-                    let wl_rect = ui.allocate(vec2(ui.available_width(), win_label.size.y + 1.0));
-                    ui.painter().text(
-                        wl_rect.min + vec2(2.0, 0.0),
-                        &win_label,
-                        ink.alpha(0.66 * alpha),
-                    );
-                    let wval_str = format!("{}%", (new.window_opacity * 100.0).round() as u32);
-                    let wval_layout =
-                        ui.layout_text(&wval_str, &TextStyle::new(11.0).weight(Weight::Medium));
-                    ui.painter().text(
-                        vec2(wl_rect.max.x - wval_layout.size.x - 2.0, wl_rect.min.y),
-                        &wval_layout,
-                        ink.alpha(0.55 * alpha),
-                    );
-                    let mut w_opacity = new.window_opacity.clamp(0.60, 1.0);
-                    ui.add(
-                        Slider::new(&mut w_opacity, 0.60..=1.0)
-                            .width(sl_w)
-                            .scale(0.84),
-                    );
-                    new.window_opacity = (w_opacity * 100.0).round() / 100.0;
+                    if cfg!(windows) {
+                        let win_label = ui.layout_text(
+                            tr("Window Opacity"),
+                            &TextStyle::new(11.5).weight(Weight::Medium),
+                        );
+                        let wl_rect =
+                            ui.allocate(vec2(ui.available_width(), win_label.size.y + 1.0));
+                        ui.painter().text(
+                            wl_rect.min + vec2(2.0, 0.0),
+                            &win_label,
+                            ink.alpha(0.66 * alpha),
+                        );
+                        let wval_str = format!("{}%", (new.window_opacity * 100.0).round() as u32);
+                        let wval_layout =
+                            ui.layout_text(&wval_str, &TextStyle::new(11.0).weight(Weight::Medium));
+                        ui.painter().text(
+                            vec2(wl_rect.max.x - wval_layout.size.x - 2.0, wl_rect.min.y),
+                            &wval_layout,
+                            ink.alpha(0.55 * alpha),
+                        );
+                        let mut w_opacity = new.window_opacity.clamp(0.60, 1.0);
+                        ui.add(
+                            Slider::new(&mut w_opacity, 0.60..=1.0)
+                                .width(sl_w)
+                                .scale(0.84),
+                        );
+                        new.window_opacity = (w_opacity * 100.0).round() / 100.0;
+                    }
 
                     ui.space(3.0);
                     let btn_w = ui.available_width();
-                    if ui
-                        .add(
-                            Button::new(tr("Settings"))
-                                .icon(Icon::Gear)
-                                .size(ButtonSize::Small)
-                                .width(btn_w),
-                        )
-                        .clicked()
-                    {
+                    let button = ui.add(
+                        Button::new(tr("Settings"))
+                            .size(ButtonSize::Small)
+                            .width(btn_w),
+                    );
+                    let at = vec2(button.rect.min.x + 18.0, button.rect.center().y);
+                    draw_app_logo(ui, at, 16.0, alpha);
+                    if button.clicked() {
                         *open_full_settings = true;
                     }
                 });
@@ -1964,7 +2011,7 @@ impl GlassApp {
             tr("Settings"),
             self.mini_player.show_settings,
             app.dark,
-            |ui, c, color| ui.painter().icon(c, 15.5, Icon::Gear, color),
+            |ui, c, color| draw_app_logo(ui, c, 19.0, color.a),
         ) {
             self.mini_player.show_settings = !self.mini_player.show_settings;
             if self.mini_player.show_settings {
@@ -2237,6 +2284,29 @@ fn mini_transport_btn(
     draw(ui, drawn.center(), color);
     ui.focus_ring(id, area, Corner::Capsule);
     enabled && resp.clicked
+}
+
+/// The icon of the app, `size` points wide, centered on `center`.
+fn draw_app_logo(ui: &mut Ui, center: Vec2, size: f32, alpha: f32) {
+    let key = Id::new("mini-app-logo");
+    let image = match ui.ctx.try_get::<Option<ImageId>>(key) {
+        Some(image) => image,
+        None => {
+            let image = crate::app_icon::load()
+                .map(|icon| ui.ctx.add_image(icon.width, icon.height, icon.rgba));
+            ui.ctx.set(key, image);
+            image
+        }
+    };
+    if let Some(image) = image {
+        ui.painter().image(
+            Rect::from_center_size(center, vec2(size, size)),
+            Corner::Radius(size * 0.22),
+            image,
+            rect(0.0, 0.0, 1.0, 1.0),
+            Color::white(alpha),
+        );
+    }
 }
 
 /// Picture-in-picture style rectangle glyph for the Mini Player button.

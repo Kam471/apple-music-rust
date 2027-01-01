@@ -14,7 +14,7 @@ const RESIZE_BORDER: f32 = 6.0;
 
 #[cfg(windows)]
 mod native {
-    use std::sync::atomic::{AtomicBool, AtomicIsize, AtomicU32, Ordering};
+    use std::sync::atomic::{AtomicBool, AtomicIsize, AtomicU32, AtomicU8, Ordering};
 
     use rust_glass::winit::raw_window_handle::{HasWindowHandle, RawWindowHandle};
     use rust_glass::winit::window::Window;
@@ -68,8 +68,8 @@ mod native {
     static MINI_MODE: AtomicBool = AtomicBool::new(false);
     static MINI_TOPMOST: AtomicBool = AtomicBool::new(false);
     static STAY_ON_DESKTOP: AtomicBool = AtomicBool::new(false);
-    static HOTKEYS_REGISTERED: AtomicBool = AtomicBool::new(false);
-    static HOTKEYS_ATTEMPTED: AtomicBool = AtomicBool::new(false);
+    static HOTKEYS_REGISTERED: AtomicU8 = AtomicU8::new(0);
+    static HOTKEYS_ATTEMPTED: AtomicU8 = AtomicU8::new(0);
     static PENDING_TOGGLE_MINI: AtomicBool = AtomicBool::new(false);
     static PENDING_UNLOCK_CLICK: AtomicBool = AtomicBool::new(false);
     static CLICK_THROUGH: AtomicBool = AtomicBool::new(false);
@@ -193,36 +193,35 @@ mod native {
             }
         }
 
-        /// Registers or unregisters system-wide `Ctrl+Shift+M` (toggle Mini Player)
-        /// and `Ctrl+Shift+L` (unlock click-through).
-        pub fn set_global_hotkeys(self, enabled: bool) {
-            let registered = HOTKEYS_REGISTERED.load(Ordering::Relaxed);
-            let attempted = HOTKEYS_ATTEMPTED.load(Ordering::Relaxed);
-            if (enabled && attempted) || (!enabled && !registered && !attempted) {
-                return;
-            }
+        /// Registers or drops the system-wide `Ctrl+Shift+M` (toggle Mini Player)
+        /// and `Ctrl+Shift+L` (unlock click-through), each on its own.
+        pub fn set_global_hotkeys(self, toggle: bool, unlock: bool) {
             let hwnd = self.raw();
-            if enabled {
-                HOTKEYS_ATTEMPTED.store(true, Ordering::Relaxed);
-                let mods = MOD_CONTROL | MOD_SHIFT | MOD_NOREPEAT;
-                // SAFETY: registers hotkeys on our live owned window thread; unregistered on disable/destroy.
-                let ok_m = unsafe { RegisterHotKey(hwnd, HOTKEY_TOGGLE_MINI, mods, VK_M) } != 0;
-                let ok_l = unsafe { RegisterHotKey(hwnd, HOTKEY_UNLOCK_CLICK, mods, VK_L) } != 0;
-                if !ok_m {
-                    tracing::warn!("could not register global hotkey Ctrl+Shift+M");
+            for (wanted, bit, id, key, name) in [
+                (toggle, 1, HOTKEY_TOGGLE_MINI, VK_M, "Ctrl+Shift+M"),
+                (unlock, 2, HOTKEY_UNLOCK_CLICK, VK_L, "Ctrl+Shift+L"),
+            ] {
+                // Tried once, so that a key taken by another program warns once.
+                let tried = HOTKEYS_ATTEMPTED.load(Ordering::Relaxed) & bit != 0;
+                if wanted == tried {
+                    continue;
                 }
-                if !ok_l {
-                    tracing::warn!("could not register global hotkey Ctrl+Shift+L");
+                if wanted {
+                    HOTKEYS_ATTEMPTED.fetch_or(bit, Ordering::Relaxed);
+                    let mods = MOD_CONTROL | MOD_SHIFT | MOD_NOREPEAT;
+                    // SAFETY: registers a hotkey on our live owned window thread; unregistered on disable/destroy.
+                    if unsafe { RegisterHotKey(hwnd, id, mods, key) } != 0 {
+                        HOTKEYS_REGISTERED.fetch_or(bit, Ordering::Relaxed);
+                    } else {
+                        tracing::warn!("could not register global hotkey {name}");
+                    }
+                } else {
+                    HOTKEYS_ATTEMPTED.fetch_and(!bit, Ordering::Relaxed);
+                    if HOTKEYS_REGISTERED.fetch_and(!bit, Ordering::Relaxed) & bit != 0 {
+                        // SAFETY: unregisters a hotkey previously bound to this hwnd.
+                        unsafe { UnregisterHotKey(hwnd, id) };
+                    }
                 }
-                HOTKEYS_REGISTERED.store(ok_m || ok_l, Ordering::Relaxed);
-            } else {
-                // SAFETY: unregisters hotkeys previously bound to this hwnd.
-                unsafe {
-                    UnregisterHotKey(hwnd, HOTKEY_TOGGLE_MINI);
-                    UnregisterHotKey(hwnd, HOTKEY_UNLOCK_CLICK);
-                }
-                HOTKEYS_REGISTERED.store(false, Ordering::Relaxed);
-                HOTKEYS_ATTEMPTED.store(false, Ordering::Relaxed);
             }
         }
 
@@ -524,8 +523,8 @@ mod native {
                 _ => {}
             },
             WM_NCDESTROY => {
-                HOTKEYS_ATTEMPTED.store(false, Ordering::Relaxed);
-                if HOTKEYS_REGISTERED.swap(false, Ordering::Relaxed) {
+                HOTKEYS_ATTEMPTED.store(0, Ordering::Relaxed);
+                if HOTKEYS_REGISTERED.swap(0, Ordering::Relaxed) != 0 {
                     // SAFETY: unregisters hotkeys bound to this window before destruction.
                     unsafe {
                         UnregisterHotKey(hwnd, HOTKEY_TOGGLE_MINI);
@@ -561,7 +560,7 @@ mod native {
         pub fn enforce_mini_topmost(self) {}
         pub fn set_mini_opacity(self, _opacity: f32) {}
         pub fn set_click_through(self, _on: bool) {}
-        pub fn set_global_hotkeys(self, _enabled: bool) {}
+        pub fn set_global_hotkeys(self, _toggle: bool, _unlock: bool) {}
         pub fn outer_position(self) -> Option<(i32, i32)> {
             None
         }

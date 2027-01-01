@@ -764,31 +764,35 @@ impl GlassApp {
     pub(super) fn mini_player_settings(&mut self, ui: &mut Ui, shown: MiniPlayerConfig) {
         const WIDTH: f32 = 300.0;
         let mut new = shown;
-        for (name, help, on) in [
+        for (name, help, on, here) in [
             (
                 tr("Always on Top"),
                 tr("Keep the Mini Player above other windows."),
                 &mut new.always_on_top,
+                true,
             ),
             (
                 tr("Stay Visible on Show Desktop"),
                 tr("Prevent Show Desktop (Win+D) from hiding the Mini Player."),
                 &mut new.stay_on_desktop,
+                cfg!(windows),
             ),
             (
                 tr("Artwork Glow Backdrop"),
                 tr("Fill the Mini Player with the blurred album cover colors."),
                 &mut new.artwork_backdrop,
+                true,
             ),
             (
                 tr("Global Hotkey (Ctrl+Shift+M)"),
                 tr("Toggle Mini Player anywhere; Ctrl+Shift+L unlocks click-through."),
                 &mut new.global_hotkey,
+                cfg!(windows),
             ),
-            (tr("Show Lyrics by Default"), "", &mut new.show_lyrics),
-            (tr("Show Queue by Default"), "", &mut new.show_queue),
+            (tr("Show Lyrics by Default"), "", &mut new.show_lyrics, true),
+            (tr("Show Queue by Default"), "", &mut new.show_queue, true),
         ] {
-            if switch(ui, name, help, *on) {
+            if here && switch(ui, name, help, *on) {
                 *on = !*on;
             }
         }
@@ -815,13 +819,16 @@ impl GlassApp {
             ui.add(rust_glass::widgets::slider::Slider::new(&mut opacity, 0.25..=1.0).width(width));
         });
         new.backdrop_opacity = (opacity * 100.0).round() / 100.0;
-        let mut win_opacity = new.window_opacity.clamp(0.60, 1.0);
-        row(ui, tr("Window Opacity"), "", 200.0, |ui, width| {
-            ui.add(
-                rust_glass::widgets::slider::Slider::new(&mut win_opacity, 0.60..=1.0).width(width),
-            );
-        });
-        new.window_opacity = (win_opacity * 100.0).round() / 100.0;
+        if cfg!(windows) {
+            let mut win_opacity = new.window_opacity.clamp(0.60, 1.0);
+            row(ui, tr("Window Opacity"), "", 200.0, |ui, width| {
+                ui.add(
+                    rust_glass::widgets::slider::Slider::new(&mut win_opacity, 0.60..=1.0)
+                        .width(width),
+                );
+            });
+            new.window_opacity = (win_opacity * 100.0).round() / 100.0;
+        }
         if new != shown {
             self.send(Message::SetMiniPlayer(new));
         }
