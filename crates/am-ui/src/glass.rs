@@ -3818,6 +3818,7 @@ pub(crate) mod preview_tests {
             origin: Some("Turin, Italy".into()),
             genre: Some("Electronic".into()),
             featured: Some(Featured {
+                latest: false,
                 card: card("Songs From The Motion Picture", CardLink::Album("1".into())),
                 date: "2026-04-24".into(),
                 tracks: Some(13),
@@ -3849,7 +3850,15 @@ pub(crate) mod preview_tests {
             state.artists.info = Some("Studio Aurora".into());
         }
         render(&mut app, 1207, 1100, "artist-light");
+        app.app.lock().artists.info = None;
+        // The release beside the top songs, in two to four columns.
+        app.app.lock().services.config.lock().ui.interface = am_config::InterfaceStyle::Golden;
+        render(&mut app, 1000, 1100, "artist-golden-light");
         app.app.lock().dark = true;
+        render(&mut app, 1280, 1100, "artist-golden");
+        render(&mut app, 1920, 1100, "artist-golden-wide");
+        app.app.lock().services.config.lock().ui.interface = am_config::InterfaceStyle::Classic;
+        app.app.lock().artists.info = Some("Studio Aurora".into());
 
         // The dots in the corner open the menu.
         let mut headless = Headless::new(1207, 787, 1.0).expect("GPU headless renderer");

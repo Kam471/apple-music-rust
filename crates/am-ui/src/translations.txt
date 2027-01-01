@@ -3964,6 +3964,32 @@ pt Abrir no site do Apple Music
 ko Apple Music 웹사이트에서 열기
 tr Apple Music Web Sitesinde Aç
 
+Latest Release
+it Ultima uscita
+zh-Hans 最新发行
+zh-Hant 最新發行
+ja 最新リリース
+es Nuevo lanzamiento
+fr Dernière sortie
+de Neuerscheinung
+ru Последний релиз
+pt Último lançamento
+ko 최신 발매
+tr En Son Çıkan
+
+Featured Release
+it Uscita in evidenza
+zh-Hans 精选发行
+zh-Hant 精選發行
+ja 注目のリリース
+es Lanzamiento destacado
+fr Sortie à la une
+de Empfohlene Veröffentlichung
+ru Рекомендуемый релиз
+pt Lançamento em destaque
+ko 추천 발매
+tr Öne Çıkan Yayın
+
 Top Songs
 it Top brani
 zh-Hans 热门歌曲
