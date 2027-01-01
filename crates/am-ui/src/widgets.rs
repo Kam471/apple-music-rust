@@ -189,6 +189,8 @@ pub struct TrackRow<'a> {
     pub upload: Option<UploadBadge>,
     /// A complete offline copy is registered for this Apple track.
     pub downloaded: bool,
+    /// Among the favourite songs: a star follows the title.
+    pub favourite: bool,
     /// Whether this is the current track and it is actually playing.
     pub playing: bool,
     pub show_play: bool,
@@ -328,7 +330,8 @@ pub fn track_row(
     let text_width = (right - left - 12.0).max(40.0);
     let explicit_badge = if row.info.explicit { 17.0 } else { 0.0 };
     let download_badge = if row.downloaded { 17.0 } else { 0.0 };
-    let badge = explicit_badge + download_badge;
+    let favourite_badge = if row.favourite { 17.0 } else { 0.0 };
+    let badge = explicit_badge + download_badge + favourite_badge;
     let title = fitted(row.title, text_width - badge, 15.0);
     let layout = ui.layout_text(&title, &TextStyle::new(15.0).weight(Weight::Semibold));
     ui.painter().text(
@@ -344,6 +347,12 @@ pub fn track_row(
         // `icon` takes the center, the mark above its top left corner.
         let at = vec2(left + layout.size.x + explicit_badge + 11.5, top + 15.5);
         ui.painter().icon(at, 11.0, Icon::Download, secondary);
+    }
+    if row.favourite {
+        let before = explicit_badge + download_badge;
+        let at = vec2(left + layout.size.x + before + 11.5, top + 15.5);
+        // In the ink of the title: on a page tinted by its cover a yellow star is lost.
+        ui.painter().icon(at, 11.0, Icon::Star, colors::label(dark));
     }
 
     let mut artist_clicked = false;
@@ -763,6 +772,7 @@ mod tests {
                 audio: None,
                 upload: None,
                 downloaded: false,
+                favourite: false,
                 playing: false,
                 show_play: false,
             };
