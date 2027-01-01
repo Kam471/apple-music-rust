@@ -8,6 +8,7 @@ use am_applemusic::artist::{ArtistCard, ArtistPage, ArtistShelf, CardLink, CardS
 use rust_glass::prelude::*;
 
 mod beside;
+mod wordmark;
 
 use super::album::{line, navigation, round, Page, ABOVE, BUTTON};
 use super::GlassApp;
@@ -129,11 +130,15 @@ impl GlassApp {
         let size = if width < 560.0 { 36.0 } else { 52.0 };
         let name = widgets::fitted(&artist.name, width, size);
         let layout = ui.layout_text(&name, &TextStyle::new(size).weight(Weight::Bold));
-        let at = vec2(middle - layout.size.x * 0.5, y);
-        ui.painter().text(at, &layout, page.ink);
+        let title = rect(origin.x, y, width, layout.size.y);
+        let mark = artist
+            .wordmark
+            .as_ref()
+            .and_then(|mark| self.artwork(Some(&mark.artwork)).map(|image| (mark, image)));
+        let controls = wordmark::draw(ui, title, artist, page, &layout, mark);
         y += layout.size.y + spacing::MD;
 
-        self.artist_buttons(ui, app, page, artist, middle, y);
+        self.artist_buttons(ui, app, controls, artist, middle, y);
         y += PLAY;
         ui.allocate(vec2(width, y - origin.y));
         ui.space(spacing::LG);
