@@ -42,7 +42,7 @@ async fn history_calendar_and_playlist_filter() {
     let service = services().await;
     for (name, tag, w, h, dark) in [
         ("wide-dark", "it", 1280, 820, true),
-        ("wide-light", "de", 1280, 820, false),
+        ("wide-light", "de-DE", 1280, 820, false),
         ("narrow", "en-GB", 640, 820, true),
     ] {
         crate::lang::tests::only_here(tag);
