@@ -600,6 +600,13 @@ pub enum Message {
         row: usize,
         first: usize,
     },
+    /// More cards of that row, from where Apple had cut it.
+    ArtistCardsLoaded {
+        artist: String,
+        row: usize,
+        from: String,
+        result: Result<(Vec<am_applemusic::artist::ArtistCard>, Option<String>), String>,
+    },
     /// Shows or hides what the "i" of an artist page tells.
     ArtistInfo(String),
     /// The star of an artist page.
@@ -3372,8 +3379,14 @@ impl App {
                 return self.look_up_release(&name);
             }
             Message::ArtistRow { artist, row, first } => {
-                self.artists.first.insert((artist, row), first);
+                return self.turn_artist_row(artist, row, first);
             }
+            Message::ArtistCardsLoaded {
+                artist,
+                row,
+                from,
+                result,
+            } => self.artist_cards_loaded(&artist, row, &from, result),
             Message::ArtistInfo(name) => {
                 let open = self.artists.info.as_ref() != Some(&name);
                 self.artists.info = open.then_some(name);

@@ -3728,6 +3728,8 @@ pub(crate) mod preview_tests {
                 title: "Albums".into(),
                 shape: CardShape::Cover,
                 cards: (0..9).map(album).collect(),
+                view: "full-albums",
+                next: None,
             }],
             ..ArtistPage::default()
         };
