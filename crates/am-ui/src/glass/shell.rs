@@ -1306,6 +1306,7 @@ mod tests {
             drop(app.playlists_loaded(Ok(cloud.clone())));
             drop(
                 app.update_playlist_edit(crate::playlist_edit::PlaylistEdit::DeletedLocal {
+                    login: app.library_cache.login,
                     playlist: "db:17".into(),
                     cloud_id: Some("p.1".into()),
                     result: Ok(()),
