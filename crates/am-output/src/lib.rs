@@ -187,6 +187,8 @@ pub enum OutputError {
     DeviceBusy,
     #[error("the system does not let programs take this device for themselves")]
     ExclusiveForbidden,
+    #[error("Bluetooth compresses the sound, so the device is not taken")]
+    Bluetooth,
     #[error("backend unavailable on this platform: {0}")]
     Unavailable(&'static str),
     #[error("no exclusive backend compiled for this target")]

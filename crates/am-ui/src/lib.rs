@@ -660,6 +660,12 @@ pub enum Message {
     QueueAddFirst(Track),
     QueueAddRandom(Track),
     QueueRemove(String),
+    RemoveQueueRow(queue::Row),
+    PlayQueueRow(queue::Row),
+    MoveQueueRow {
+        from: queue::Row,
+        to: queue::Row,
+    },
     /// Takes every song to come out of the queue.
     QueueClear,
     /// Opens a playlist draft without changing the active queue.
@@ -723,6 +729,7 @@ pub enum Message {
     SetVolumeStep(f32),
     ToggleSlowNetwork,
     ToggleShuffle,
+    SetArtistSpacing(bool),
     PlayShuffled(Vec<Track>),
     CycleRepeat,
     /// Similar songs after the end of the queue.
@@ -1194,8 +1201,8 @@ pub(crate) struct StationPlayback {
     source: ContinuationSource,
     /// Last playlist page returned, used to stop a repeated pagination link.
     last_page_ids: Option<Vec<String>>,
-    /// Songs of the queue that Apple chose to go on with, not the user.
-    #[serde(default)]
+    /// Only older snapshots identify suggestions by song instead of entry.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     similar: Vec<String>,
     /// The song those are like: the next ones are looked for from it again.
     #[serde(default)]
@@ -1436,6 +1443,7 @@ pub struct App {
     debug: bool,
     stats: Option<LiveStats>,
     shuffle: bool,
+    space_artists: bool,
     /// Stable while a transition and its preload are being prepared.
     shuffle_draw: usize,
     /// The queue in its own order, while shuffle is on.
@@ -1556,6 +1564,14 @@ impl App {
             session.queue_entries = session
                 .queue_entries
                 .restored(&session.queue, session.unshuffled.as_deref());
+            if let Some(station) = session.station.as_mut() {
+                session.queue_entries.migrate_suggestions(
+                    &station.similar,
+                    &session.queue,
+                    session.unshuffled.as_deref(),
+                );
+                station.similar.clear();
+            }
         }
         let pending_restore = if resume {
             session.current_track.as_ref().map(|track| PendingRestore {
@@ -1754,6 +1770,7 @@ impl App {
             debug: config.ui.debug,
             stats: None,
             shuffle: if resume { session.shuffle } else { false },
+            space_artists: session.space_artists,
             shuffle_draw: rand::random(),
             unshuffled: if resume {
                 session.unshuffled.clone()
@@ -1877,6 +1894,7 @@ impl App {
             position_ms: self.position_ms(),
             progress_id: None,
             shuffle: self.shuffle,
+            space_artists: self.space_artists,
             unshuffled: self.unshuffled.clone(),
             repeat: self.repeat,
             transport: self.transport.into(),
@@ -1927,6 +1945,7 @@ impl App {
             && state.collapsed_sections == self.collapsed_sections
             && state.queue_index == session::queue_index(self.queue_index, self.queue.len())
             && state.shuffle == self.shuffle
+            && state.space_artists == self.space_artists
             && state.repeat == self.repeat
             && state.add_only_here == self.add_only_here
             && state.history_mode == self.history_mode
@@ -3578,9 +3597,6 @@ impl App {
                 });
                 if let Some(index) = station_track {
                     self.queue_index = index;
-                    if let Some(station) = self.station.as_mut() {
-                        station.play_when_loaded = false;
-                    }
                     return self.play(*track);
                 }
                 self.station = None;
@@ -3592,6 +3608,15 @@ impl App {
                     return self.play_tracks(tracks, start);
                 }
                 let replay_station = self.station_queue_replay(&tracks);
+                // Selecting an occurrence in the current automatic queue
+                // must not give the entire queue new occurrence IDs.
+                if replay_station.is_some() && self.queue_entries.has_suggestions() {
+                    let index = start.min(tracks.len() - 1);
+                    if tracks[index].info.unavailable {
+                        return Task::none();
+                    }
+                    return self.update(Message::PlayQueued(index));
+                }
                 let continuation = if replay_station.is_none() {
                     self.playlist_continuation()
                 } else {
@@ -3604,7 +3629,11 @@ impl App {
                 } else {
                     self.page_title()
                 };
-                let task = self.play_tracks(tracks, start);
+                let task = if replay_station.is_some() {
+                    self.play_station_tracks(tracks, start)
+                } else {
+                    self.play_tracks(tracks, start)
+                };
                 self.queue_source = source;
                 if let Some(mut station) = replay_station {
                     // A pending refill must not override this explicit choice.
@@ -3651,10 +3680,33 @@ impl App {
                 self.notify(Icon::Check, status);
             }
             Message::QueueRemove(id) => {
-                if self.remove_upcoming(&id) {
-                    let status = tr("Song removed from the queue").to_string();
-                    self.status = Some(status.clone());
-                    self.notify(Icon::Check, status);
+                self.remove_upcoming(&id);
+            }
+            Message::RemoveQueueRow(row) => {
+                if let Some(index) = row.resolve(&self.queue_entries, self.queue_index) {
+                    self.remove_upcoming_at(index);
+                }
+            }
+            Message::PlayQueueRow(row) => {
+                if let Some(index) = row.resolve(&self.queue_entries, self.queue_index) {
+                    // Immersive shows the whole queue when a standalone
+                    // song is playing. Don't restart a row that just began.
+                    if index == self.queue_index
+                        && self
+                            .now
+                            .as_ref()
+                            .zip(self.queue.get(index))
+                            .is_some_and(|(now, queued)| now.id == queued.id)
+                    {
+                        return Task::none();
+                    }
+                    return self.update(Message::PlayQueued(index));
+                }
+            }
+            Message::MoveQueueRow { from, to } => {
+                let place = |row: queue::Row| row.upcoming(&self.queue_entries, self.queue_index);
+                if let (Some(from), Some(to)) = (place(from), place(to)) {
+                    self.move_upcoming(from, to);
                 }
             }
             Message::QueueToPlaylist => return self.queue_to_playlist(),
@@ -3881,6 +3933,7 @@ impl App {
                 self.services.ram_cache.set_enabled(enabled);
             }
             Message::ToggleShuffle => self.toggle_shuffle(),
+            Message::SetArtistSpacing(on) => self.space_artists = on,
             Message::CycleRepeat => {
                 self.repeat = match self.repeat {
                     Repeat::Off => Repeat::All,
@@ -3924,9 +3977,6 @@ impl App {
                 self.skipped = 0;
                 self.turning_back = index < self.queue_index;
                 self.queue_index = index;
-                if let Some(station) = self.station.as_mut() {
-                    station.play_when_loaded = false;
-                }
                 return self.play(track);
             }
             Message::SetSongButton(mode) => self.services.config.lock().ui.song_button = mode,
@@ -4959,6 +5009,11 @@ impl App {
         }
         // Any explicit play action supersedes a startup restore.
         self.cancel_restore();
+        // A late station reply must not advance a second time after Next
+        // (or a new selection) already started a song.
+        if let Some(station) = self.station.as_mut() {
+            station.play_when_loaded = false;
+        }
         let end_reason_type = if self.transport == Transport::Ended {
             7
         } else {
