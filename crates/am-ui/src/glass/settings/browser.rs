@@ -1,6 +1,7 @@
 //! A short index in the page, never another app sidebar. Narrow windows
 //! show just the index or the selected section. The two panes scroll separately.
 use super::{group, GlassApp, Page, PAGE};
+use crate::glass::tv;
 use crate::lang::{search_fold, tr};
 use crate::theme::{colors, spacing};
 use crate::{widgets, App, Message};
@@ -11,6 +12,8 @@ use rust_glass::widgets::scroll::set_scroll_offset;
 const SPLIT: f32 = 840.0;
 const GAP: f32 = 28.0;
 const NAV: f32 = 270.0;
+/// The list and the gap after it on a TV, where the page is narrower.
+const TV: (f32, f32) = (216.0, 18.0);
 const TOP: f32 = 76.0;
 const INDEX: &str = "settings-index";
 const DETAIL: &str = "settings-detail";
@@ -348,7 +351,7 @@ fn nav_row(ui: &mut Ui, hit: Hit, subtitle: Option<&str>, selected: bool) -> boo
     let id = ui.make_id(("setting", hit.page, hit.key));
     let height = if subtitle.is_some() {
         60.0
-    } else if ui.ctx.screen.height() < 800.0 && ui.ctx.screen.width() >= 1100.0 {
+    } else if ui.ctx.remote || ui.ctx.screen.height() < 800.0 && ui.ctx.screen.width() >= 1100.0 {
         36.0
     } else {
         43.0
@@ -393,15 +396,17 @@ fn nav_row(ui: &mut Ui, hit: Hit, subtitle: Option<&str>, selected: bool) -> boo
         ui.painter().fill(area.shrink(inset), 13., wash);
     }
     let middle = area.center().y;
-    let left = area.min.x + 46.0;
-    let room = (area.width() - 78.0).max(28.0);
+    // The list of a TV is narrow: the names get the room around them.
+    let near = if ui.ctx.remote { 8.0 } else { 0.0 };
+    let left = area.min.x + 46.0 - near;
+    let room = (area.width() - 78.0 + near * 2.0).max(28.0);
     let size = if reduce {
         18.
     } else {
         18. + amount - 1.5 * press
     };
     ui.painter().icon(
-        vec2(area.min.x + 24., middle),
+        vec2(area.min.x + 24. - near * 0.5, middle),
         size,
         hit.page.symbol(),
         ink.alpha(0.78 + 0.22 * amount.max(hover)),
@@ -422,7 +427,7 @@ fn nav_row(ui: &mut Ui, hit: Hit, subtitle: Option<&str>, selected: bool) -> boo
         let note = ui.layout_text(hint, &TextStyle::new(12.5).truncate(room));
         ui.painter().text(vec2(left, middle + 2.), &note, muted);
     }
-    let trailing = area.max.x - 18.;
+    let trailing = area.max.x - 18. + near * 0.5;
     if selected {
         let size = if reduce { 15. } else { 12. + 3. * amount };
         ui.painter()
@@ -444,6 +449,26 @@ fn nav_row(ui: &mut Ui, hit: Hit, subtitle: Option<&str>, selected: bool) -> boo
     r.clicked()
 }
 
+/// With a remote the section the focus is on opens by itself, as soon as it gets there.
+fn follow_focus(ui: &mut Ui, page: Page, selected: bool) -> bool {
+    if !ui.ctx.remote {
+        return false;
+    }
+    let id = ui.make_id(("setting", page, None::<&'static str>));
+    let key = Id::new("preferences-asked");
+    if selected {
+        ui.ctx.zone_home(tv::SECTIONS, id);
+        ui.ctx.set(key, None::<Page>);
+        return false;
+    }
+    // The answer comes a frame or more later: ask only once.
+    let asked = ui.ctx.focused() == Some(id) && ui.ctx.get::<Option<Page>>(key) != Some(page);
+    if asked {
+        ui.ctx.set(key, Some(page));
+    }
+    asked
+}
+
 /// A text action needs the foreground tint. The theme's default accent is
 /// the background colour for buttons with a white title.
 pub(super) fn action(ui: &mut Ui, button: Button<'_>) -> rust_glass::context::Response {
@@ -460,18 +485,24 @@ impl GlassApp {
     pub(in crate::glass) fn settings_page(&mut self, ui: &mut Ui, app: &App, bottom: f32) {
         let route = app.preferences;
         let available = ui.available();
-        let split = available.width() >= SPLIT;
+        let remote = ui.ctx.remote;
+        let split = remote || available.width() >= SPLIT;
+        let gap = if remote { TV.1 } else { GAP };
         let page = route.page.or(split.then_some(Page::General));
         let index_visible = split || page.is_none();
         let width = available
             .width()
-            .min(if split { NAV + GAP + PAGE } else { PAGE });
+            .min(if split { NAV + gap + PAGE } else { PAGE });
         let left = available.center().x - width * 0.5;
         let top = available.min.y + spacing::SM;
         // The last line of text and the scrollbar both stop above the player.
         let clearance = (bottom - 20.).max(0.);
         let height = (available.height() - spacing::SM - clearance).max(1.0);
-        let nav = if split { NAV.min(width * 0.31) } else { width };
+        let nav = match split {
+            true if remote => TV.0,
+            true => NAV.min(width * 0.31),
+            false => width,
+        };
         let key = Id::new("preferences-revision");
         let change = ui.ctx.get::<Option<u64>>(key) != Some(route.revision);
         let query_id = Id::new("preferences-query");
@@ -485,7 +516,10 @@ impl GlassApp {
         }
         if change {
             ui.ctx.set(key, Some(route.revision));
-            ui.ctx.set_focus(None);
+            // The remote is in the list, or on its way to the section.
+            if !remote {
+                ui.ctx.set_focus(None);
+            }
             let label = route.target.map(tr);
             let until = ui.ctx.time + 1.6;
             ui.ctx.set(
@@ -512,6 +546,9 @@ impl GlassApp {
             self.send(Message::Navigate(crate::Screen::Settings));
         }
         if index_visible {
+            if remote {
+                ui.ctx.focus_zone(tv::SECTIONS);
+            }
             ui.in_rect(
                 "settings-index-pane",
                 rect(left + shift, top, nav, height),
@@ -537,7 +574,10 @@ impl GlassApp {
                         ui.ctx.set(query_id, query.clone());
                         set_scroll_offset(ui, INDEX, Vec2::ZERO);
                     }
-                    if !query.is_empty()
+                    // From the section Back leads to the list, and only from there out of a search.
+                    let here = !remote || ui.ctx.zone_in_use() == Some(tv::SECTIONS);
+                    if here
+                        && !query.is_empty()
                         && ui.ctx.input.preedit.is_none()
                         && ui.ctx.input.take_key(Key::Escape)
                     {
@@ -571,6 +611,9 @@ impl GlassApp {
                                             || (n == 0 && submitted)
                                         {
                                             self.send(Message::OpenSettings(hit.page, hit.key));
+                                            if remote {
+                                                ui.ctx.enter_zone(tv::PAGE, None);
+                                            }
                                         }
                                     }
                                 });
@@ -597,12 +640,13 @@ impl GlassApp {
                                                     page: entry,
                                                     key: None,
                                                 };
-                                                if nav_row(
-                                                    ui,
-                                                    hit,
-                                                    None,
-                                                    split && page == Some(entry),
-                                                ) {
+                                                let active = split && page == Some(entry);
+                                                let pressed = nav_row(ui, hit, None, active);
+                                                if pressed && remote {
+                                                    ui.ctx.enter_zone(tv::PAGE, None);
+                                                }
+                                                let follows = follow_focus(ui, entry, active);
+                                                if follows || pressed && !(remote && active) {
                                                     self.send(Message::OpenSettings(entry, None));
                                                 }
                                             }
@@ -613,9 +657,12 @@ impl GlassApp {
                         });
                 },
             );
+            if remote {
+                ui.ctx.focus_zone(tv::PAGE);
+            }
         }
         let Some(page) = page else { return };
-        let offset = if split { nav + GAP } else { 0. };
+        let offset = if split { nav + gap } else { 0. };
         // Animate just the incoming detail. The previous controls never
         // linger behind it or receive input, even on rapid navigation.
         let entrance = if split && !ui.ctx.theme.reduce_motion {
@@ -638,7 +685,8 @@ impl GlassApp {
             ui.opacity *= 1. - 0.44 * entrance;
             let header = ui.allocate(vec2(ui.available_width(), TOP));
             let mut x = header.min.x;
-            if !split {
+            // A remote has a button for it.
+            if !split && !ui.ctx.remote {
                 ui.in_rect("back", rect(x, header.min.y + 3., 40., 44.), |ui| {
                     let id = action(ui, Button::icon_only(Icon::ChevronLeft));
                     ui.ctx.access_label(id.id, tr("Back"));
