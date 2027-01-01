@@ -2645,6 +2645,7 @@ pub fn run_android_ui(session: &AndroidSession, link: Option<String>) -> Result<
 
 #[cfg(test)]
 pub(crate) mod preview_tests {
+    mod arabic;
     mod artists;
     mod artwork_contrast;
     mod calendar;

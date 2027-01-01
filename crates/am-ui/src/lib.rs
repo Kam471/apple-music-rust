@@ -14,6 +14,7 @@
 //! use the native liquid tab bar and keep the mini player above it.
 
 mod app_icon;
+mod arabic;
 mod artist;
 mod artist_pictures;
 mod artwork_disk;
