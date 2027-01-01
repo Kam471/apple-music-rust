@@ -4,6 +4,28 @@ use am_core::Track;
 use chrono::{Days, NaiveDate};
 use sqlx::Row;
 
+/// Remove plays before local midnight, with their sparse skip markers. Keep
+/// the timestamps in UTC and the indexed side of the comparison unchanged.
+pub async fn remove_before(db: &Db, first: NaiveDate) -> Result<u64, DbError> {
+    let mut tx = db.pool().begin().await?;
+    sqlx::query(
+        "DELETE FROM key_value WHERE key IN (
+            SELECT 'play_skip:' || id FROM plays
+            WHERE played_at < datetime(?1, 'utc')
+        )",
+    )
+    .bind(first)
+    .execute(&mut *tx)
+    .await?;
+    let removed = sqlx::query("DELETE FROM plays WHERE played_at < datetime(?1, 'utc')")
+        .bind(first)
+        .execute(&mut *tx)
+        .await?
+        .rows_affected();
+    tx.commit().await?;
+    Ok(removed)
+}
+
 impl crate::StartedPlay {
     /// The listener went forward with Next after some of this play was heard.
     /// Store just the occurrence number. Older clients still see an ordinary
@@ -158,6 +180,41 @@ mod tests {
 
     fn day() -> NaiveDate {
         NaiveDate::from_ymd_opt(2025, 1, 3).unwrap()
+    }
+
+    #[tokio::test]
+    async fn retention_keeps_midnight_and_the_later_copy_of_a_song() {
+        let db = Db::open_memory().await.unwrap();
+        for (id, offset) in [(101, "-1 second"), (102, "+0 seconds"), (103, "+1 second")] {
+            sqlx::query(
+                "INSERT INTO plays(id, entity_kind, entity_id, played_at)
+                 VALUES (?1, 'track', 'same', datetime(?2, 'utc', ?3))",
+            )
+            .bind(id)
+            .bind(day())
+            .bind(offset)
+            .execute(db.pool())
+            .await
+            .unwrap();
+            db.set_kv(&format!("play_skip:{id}"), "").await.unwrap();
+        }
+        db.set_kv("track_meta:same", "keep").await.unwrap();
+        assert_eq!(remove_before(&db, day()).await.unwrap(), 1);
+        assert_eq!(remove_before(&db, day()).await.unwrap(), 0);
+        let ids: Vec<i64> = sqlx::query_scalar("SELECT id FROM plays ORDER BY id")
+            .fetch_all(db.pool())
+            .await
+            .unwrap();
+        assert_eq!(ids, [102, 103]);
+        assert_eq!(db.get_kv("play_skip:101").await.unwrap(), None);
+        assert_eq!(
+            db.get_kv("play_skip:102").await.unwrap().as_deref(),
+            Some("")
+        );
+        assert_eq!(
+            db.get_kv("track_meta:same").await.unwrap().as_deref(),
+            Some("keep")
+        );
     }
 
     #[tokio::test]

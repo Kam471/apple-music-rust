@@ -417,6 +417,11 @@ impl App {
                     self.error = Some(error.to_string());
                 }
             }
+            Message::SetHistoryLimit(limit) if limit != self.recent.limit() => {
+                self.clear_listening();
+                self.recent.set_limit(limit);
+                return self.recent.read(self.db());
+            }
             Message::ClearHistory => {
                 self.clear_listening();
                 self.played.clear();
@@ -446,11 +451,11 @@ impl App {
             Message::LoadListening if self.screen == Screen::Account => {
                 self.listening_request = self.listening_request.wrapping_add(1);
                 let request = self.listening_request;
-                let ready = self.recent.ready();
                 let db = self.db();
+                let ready = self.recent.ready(&db);
                 return Task::perform(
                     async move {
-                        ready.await;
+                        ready.await?;
                         listening_report(db, chrono::Local::now().date_naive()).await
                     },
                     move |result| Message::ListeningLoaded { request, result },

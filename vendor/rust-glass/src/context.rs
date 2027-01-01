@@ -516,6 +516,10 @@ impl Context {
         self.dt = ((time - self.time) as f32).clamp(0.0, 1.0 / 24.0);
         self.time = time;
         self.frame += 1;
+        #[cfg(any(target_os = "windows", test))]
+        if self.input.middle.is_some() && (self.screen.size() != size || self.pixels_per_point != ppp) {
+            self.input.middle = None;
+        }
         self.pixels_per_point = ppp;
         self.screen = Rect::from_min_size(Vec2::ZERO, size);
         self.roots.clear();
@@ -558,7 +562,11 @@ impl Context {
         self.hits.clear();
         self.hovered = None;
         self.scroll_target = [None; 2];
-        if let Some(p) = self.input.pointer {
+        let pointer = self.input.pointer;
+        // Resolve both axes at the original press throughout the gesture.
+        #[cfg(any(target_os = "windows", test))]
+        let pointer = self.input.middle.map(|m| m.origin).or(pointer);
+        if let Some(p) = pointer {
             let key = |h: &Hit, i: usize| {
                 let l = &self.layers[h.layer];
                 (l.order, l.z, i)
@@ -606,6 +614,20 @@ impl Context {
                     let z = self.z_top;
                     self.layers[h.layer].z = z;
                 }
+            }
+        }
+        #[cfg(any(target_os = "windows", test))]
+        if let Some(m) = &mut self.input.middle {
+            let target = self.scroll_target[1];
+            if target.is_none() || (m.owner.is_some() && m.owner != target)
+                || self.active.is_some() || self.drag.is_some()
+                || self.layers.iter().any(|l| l.used == self.frame - 1 && matches!(l.order, Order::Modal | Order::Popup))
+            {
+                self.input.middle = None;
+            } else {
+                m.owner = target;
+                m.seen = false;
+                self.hovered = None;
             }
         }
         self.long_press();
@@ -691,6 +713,15 @@ impl Context {
     /// Ends the frame but for the draw list, and returns the layers drawn in
     /// it from the bottom up.
     fn finish(&mut self) -> Vec<usize> {
+        #[cfg(any(target_os = "windows", test))]
+        if let Some(m) = self.input.middle
+            && (!m.seen || self.layers.iter().any(|l| {
+                l.used == self.frame && matches!(l.order, Order::Modal | Order::Popup)
+            }))
+        {
+            self.repaint |= m.seen; // Remove the anchor if an overlay opened above it.
+            self.input.middle = None;
+        }
         self.settle_flex();
         self.settle_min_window();
         // A focused widget is revealed once. Give up on one that is not drawn.
@@ -1517,6 +1548,17 @@ impl Context {
             if x && self.scroll_target[0] == Some(id) { s.x } else { 0.0 },
             if y && self.scroll_target[1] == Some(id) { s.y } else { 0.0 },
         )
+    }
+
+    #[cfg(any(target_os = "windows", test))]
+    /// Only a real vertical list can claim this, not a wheel-driven control.
+    pub(crate) fn middle_origin(&mut self, id: Id, area: Rect) -> Option<Vec2> {
+        let m = self.input.middle.as_mut()?;
+        if self.hidden > 0 || m.seen || m.owner != Some(id) || !area.contains(m.origin) {
+            return None;
+        }
+        m.seen = true;
+        Some(m.origin)
     }
 
     /// Returns `true` while `id` is being pressed or dragged.
