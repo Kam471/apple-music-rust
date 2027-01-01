@@ -78,17 +78,14 @@ impl GlassApp {
         let checking = sheet.checking();
         if let (Page::Remove(index), Some(book)) = (&sheet.page, sheet.book.as_ref()) {
             let title = fill("Delete “{0}” from this PC?", &[&book.lists[*index].name]);
-            let choice = alert(
+            if let Some(accepted) = form::confirm(
                 ctx,
                 id,
-                &mut open,
                 &title,
                 tr("Your queue and library will stay the same."),
-                // Enter without a focused action chooses the last button.
-                &[tr("Delete"), tr("Cancel")],
-            );
-            if choice.is_some() || !open {
-                answer = Some(if choice == Some(0) {
+                tr("Delete"),
+            ) {
+                answer = Some(if accepted {
                     Action::Confirm
                 } else {
                     Action::Back
