@@ -999,6 +999,10 @@ impl GlassApp {
             if switch(ui, tr("Avoid Artist Repeats"), text, app.space_artists) {
                 self.send(Message::SetArtistSpacing(!app.space_artists));
             }
+            let text = tr("Songs you add play before the rest of the album or playlist.");
+            if switch(ui, tr("Play Queued Songs First"), text, app.queue_first) {
+                self.send(Message::SetQueueFirst(!app.queue_first));
+            }
             let text = tr("When the queue ends, it goes on with songs that resemble it.");
             if switch(ui, tr("Similar Songs"), text, config.audio.autoplay) {
                 self.send(Message::ToggleAutoplay);

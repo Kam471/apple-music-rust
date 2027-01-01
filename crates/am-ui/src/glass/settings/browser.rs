@@ -161,6 +161,7 @@ fn find(query: &str) -> Vec<Hit> {
                 "Mix Length",
                 "Song Row Button",
                 "Avoid Artist Repeats",
+                "Play Queued Songs First",
                 "Similar Songs",
                 "Restart with Previous",
                 "Slow Connection",
@@ -265,6 +266,7 @@ fn find(query: &str) -> Vec<Hit> {
                 "Keep History" => "privacy retention delete older plays 30 90 365 days forever",
                 "Song Row Button" => "queue play next last track add",
                 "Avoid Artist Repeats" => "smart shuffle artist spacing separate albums",
+                "Play Queued Songs First" => "manual queue before playlist album up next later separate",
                 "Similar Songs" => "autoplay recommendations",
                 "Other Devices" => "connect remote control handoff pair phone",
                 "Pause Sharing" => "private privacy stop sharing",
@@ -737,6 +739,7 @@ mod tests {
             ("playlist cache", Page::Library, "Remember Library"),
             ("retention", Page::Library, "Keep History"),
             ("smart shuffle", Page::Playback, "Avoid Artist Repeats"),
+            ("manual queue", Page::Playback, "Play Queued Songs First"),
             (
                 "transition between songs",
                 Page::Playback,

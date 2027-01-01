@@ -56,6 +56,12 @@ impl Repeat {
 /// growing an open-ended station queue forever.
 const STATION_HISTORY: usize = 32;
 
+enum Placement {
+    Next,
+    Last,
+    Random,
+}
+
 /// Start a shuffled queue at the selected occurrence. Toggling shuffle
 /// during playback keeps the entire prefix through the current song.
 fn shuffled_from(
@@ -68,7 +74,8 @@ fn shuffled_from(
     let mut shuffled = tracks.to_vec();
     entries.remember();
     entries.shuffle(&mut shuffled, start, first);
-    entries.filter(&mut shuffled, None, first + 1, |song, _| skipped(song));
+    let continuation = first + 1 + entries.requests_after(first + 1);
+    entries.filter(&mut shuffled, None, continuation, |song, _| skipped(song));
     entries.group_upcoming(&mut shuffled, first + 1);
     shuffled
 }
@@ -143,7 +150,8 @@ impl App {
             self.left_out_of_shuffle(track)
         });
         if space_artists {
-            entries.spread_artists(&mut shuffled, first);
+            let pinned = entries.requests_after(first + 1);
+            entries.spread_artists(&mut shuffled, first + pinned);
             // The similar songs still come after the chosen ones.
             entries.group_upcoming(&mut shuffled, first + 1);
         }
@@ -225,7 +233,68 @@ impl App {
     }
 
     pub(crate) fn enqueue(&mut self, tracks: Vec<Track>) {
-        self.append_tracks(tracks, false);
+        if self.queue_first && !self.is_remote_controlling() {
+            self.insert_requests(tracks, Placement::Last);
+        } else {
+            self.append_tracks(tracks, false);
+        }
+    }
+
+    pub(crate) fn requested_upcoming(&self) -> usize {
+        if self.queue_first {
+            self.queue_entries
+                .requests_after(self.queue_index + 1)
+                .min(self.chosen_upcoming())
+        } else {
+            0
+        }
+    }
+
+    pub(super) fn set_queue_first(&mut self, enabled: bool) {
+        self.queue_first = enabled;
+        if !enabled {
+            self.queue_entries.set_requests(0, 0);
+            self.queue_history.forget_requests();
+        }
+    }
+
+    /// Only explicit additions go here. New playlist pages still extend
+    /// the source and automatic suggestions remain at the end.
+    fn insert_requests(&mut self, mut tracks: Vec<Track>, place: Placement) {
+        tracks.retain(playable);
+        if tracks.is_empty() {
+            return;
+        }
+        self.queue_history.clear();
+        if self.queue.is_empty() {
+            self.queue_index = 0;
+            if let Some(song) = &self.now {
+                self.queue.push(song.clone());
+            }
+            self.unshuffled = self.shuffle.then(|| self.queue.clone());
+        }
+        self.align_entries();
+        let first = (self.queue_index + 1).min(self.queue.len());
+        let pending = self.requested_upcoming();
+        let at = first
+            + match place {
+                Placement::Next => 0,
+                Placement::Last => pending,
+                Placement::Random => rand::thread_rng().gen_range(0..=pending),
+            };
+        let anchor = at
+            .checked_sub(1)
+            .and_then(|i| self.queue_entries.original_index(i));
+        let original_at = self.unshuffled.as_mut().map(|original| {
+            let index = anchor.map_or(original.len(), |i| i + 1);
+            original.splice(index..index, tracks.iter().cloned());
+            index
+        });
+        self.queue_entries.insert(at, original_at, tracks.len());
+        self.queue_entries
+            .set_requests(first, pending + tracks.len());
+        self.queue.splice(at..at, tracks);
+        self.sync_preloader();
     }
 
     pub(crate) fn append_tracks(&mut self, mut tracks: Vec<Track>, suggested: bool) {
@@ -350,6 +419,9 @@ impl App {
     /// Inserts immediately after the current track, so it is the next one to
     /// play. The original order is updated too when shuffle is on.
     pub(crate) fn enqueue_first(&mut self, track: Track) {
+        if self.queue_first && !self.is_remote_controlling() {
+            return self.insert_requests(vec![track], Placement::Next);
+        }
         if !playable(&track) {
             return;
         }
@@ -378,6 +450,9 @@ impl App {
 
     /// Inserts at a random upcoming position rather than always at the end.
     pub(crate) fn enqueue_random(&mut self, track: Track) {
+        if self.queue_first && !self.is_remote_controlling() {
+            return self.insert_requests(vec![track], Placement::Random);
+        }
         if !playable(&track) {
             return;
         }
@@ -516,9 +591,12 @@ impl App {
         } else if let Some(original) = self.unshuffled.take() {
             // An edited snapshot can be missing the current occurrence.
             // Keep the visible queue in that case instead of changing songs.
+            let pending = self.queue_entries.request_keys(self.queue_index + 1);
             if let Some(index) = self.queue_entries.restore_order(self.queue_index) {
                 self.queue_index = index;
                 self.queue = original;
+                self.queue_entries
+                    .restore_requests(&mut self.queue, index + 1, &pending);
                 self.queue_entries
                     .group_upcoming(&mut self.queue, index + 1);
             }
@@ -571,6 +649,9 @@ impl App {
     pub(crate) fn advance(&mut self) -> Option<Track> {
         let next = self.following_index()?;
         self.queue_history.clear();
+        if self.queue_index + 1 == self.queue.len() {
+            self.queue_entries.set_requests(0, 0);
+        }
         if self.shuffled_repeat() && self.queue_index + 1 == self.queue.len() {
             // Reuse this queue, including duplicates and manual edits. Leave
             // the original order available for turning shuffle off.
@@ -609,6 +690,88 @@ mod tests {
             is_favourite: false,
             info: Default::default(),
         }
+    }
+
+    #[tokio::test]
+    async fn requested_songs_play_before_the_source_and_its_continuation() {
+        let (mut app, _) = App::new(crate::glass::preview_tests::services().await);
+        app.queue = [0, 1, 2].map(track).into();
+        app.queue_entries.replace(app.queue.len());
+        app.enqueue(vec![track(3)]);
+        assert_eq!(app.queue, [0, 1, 2, 3].map(track));
+
+        let _ = app.update(Message::SetQueueFirst(true));
+        app.enqueue(vec![track(1), track(4)]);
+        app.enqueue_first(track(5));
+        app.append_tracks(vec![track(6)], false);
+        app.append_tracks(vec![track(1)], true);
+        assert_eq!(app.queue, [0, 5, 1, 4, 1, 2, 3, 6, 1].map(track));
+        assert_eq!(app.requested_upcoming(), 3);
+        assert_eq!(app.chosen_upcoming(), 7);
+        let first_copy = app.queue_key(2);
+        let album_copy = app.queue_key(4);
+        assert_ne!(first_copy, album_copy);
+        assert!(app.remove_upcoming_at(2));
+        assert_eq!(app.requested_upcoming(), 2);
+        let undo = app.queue_history.command(false).unwrap();
+        app.repeat_queue_edit(undo);
+        assert_eq!(app.requested_upcoming(), 3);
+        assert_eq!(app.queue_key(2), first_copy);
+        assert_eq!(app.queue_key(4), album_copy);
+        app.queue_entries = round_trip(app.queue.clone(), app.queue_entries.clone(), None);
+        assert_eq!(app.requested_upcoming(), 3);
+        assert_eq!(app.advance(), Some(track(5)));
+        app.enqueue(vec![track(7)]);
+        assert_eq!(app.queue, [0, 5, 1, 4, 7, 1, 2, 3, 6, 1].map(track));
+        app.drop_similar();
+        assert_eq!(app.queue, [0, 5, 1, 4, 7, 1, 2, 3, 6].map(track));
+        app.set_queue_first(false);
+        assert_eq!(app.requested_upcoming(), 0);
+        app.enqueue(vec![track(8)]);
+        assert_eq!(app.queue.last(), Some(&track(8)));
+        app.services.engine.shutdown();
+    }
+
+    #[tokio::test]
+    async fn shuffle_keeps_the_requested_copies_and_their_drag_order() {
+        let (mut app, _) = App::new(crate::glass::preview_tests::services().await);
+        app.queue = (0..12).map(track).collect();
+        app.set_queue_first(true);
+        app.space_artists = true;
+        app.enqueue(vec![track(4), track(5), track(4)]);
+        let copies = app.queue_entries.request_keys(1);
+        app.toggle_shuffle();
+        assert_eq!(app.queue_entries.request_keys(1), copies);
+        app.move_upcoming(2, 0);
+        app.enqueue(vec![track(7)]);
+        let changed = app.queue_entries.request_keys(1);
+        assert_eq!(changed.len(), 4);
+        assert_eq!(changed[0], copies[2]);
+        app.queue_entries = round_trip(
+            app.queue.clone(),
+            app.queue_entries.clone(),
+            app.unshuffled.clone(),
+        );
+        app.toggle_shuffle();
+        assert_eq!(app.queue_entries.request_keys(1), changed);
+        assert_eq!(&app.queue[1..5], &[4, 4, 5, 7].map(track));
+        app.repeat = Repeat::All;
+        app.queue_index = app.queue.len() - 1;
+        assert_eq!(app.advance(), Some(track(0)));
+        assert_eq!(app.requested_upcoming(), 0);
+        app.services.engine.shutdown();
+    }
+
+    #[test]
+    fn invalid_queue_boundaries_never_capture_the_next_playlist() {
+        let songs = [0, 1, 2].map(track);
+        let saved: Entries =
+            serde_json::from_str(r#"{"next":3,"requests":{"start":1,"end":9999}}"#).unwrap();
+        let mut entries = saved.restored(&songs, None);
+        assert_eq!(entries.requests_after(1), 0);
+        entries.set_requests(1, 2);
+        entries.replace(4);
+        assert_eq!(entries.requests_after(1), 0);
     }
 
     #[test]
