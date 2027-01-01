@@ -195,7 +195,7 @@ fn find(query: &str) -> Vec<Hit> {
                 "Listening History",
                 "History",
             ],
-            Integrations => &["Pause Sharing", "Last.fm", "Discord"],
+            Integrations => &["Pause Sharing", "Other Devices", "Last.fm", "Discord"],
             Shortcuts => &[
                 "Mouse Side Buttons",
                 "Mouse Wheel Speed",
@@ -238,6 +238,7 @@ fn find(query: &str) -> Vec<Hit> {
                 "Listening History" => "privacy plays time count detailed statistics pause local history",
                 "Song Row Button" => "queue play next last track add",
                 "Similar Songs" => "autoplay recommendations",
+                "Other Devices" => "connect remote control handoff pair phone",
                 "Pause Sharing" => "private privacy stop sharing",
                 "Open Settings" => "keyboard shortcuts ctrl command",
                 "App Size" => "scale zoom dpi",

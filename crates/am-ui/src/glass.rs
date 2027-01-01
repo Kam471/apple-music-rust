@@ -105,6 +105,7 @@ mod clock;
 mod collaborators;
 mod collection_menu;
 mod collections;
+mod connect;
 #[cfg(windows)]
 mod desktop_mini;
 mod discord;
@@ -282,6 +283,7 @@ fn dispatch_message(
             app.notification_count(),
             app.dark,
             app.now.as_ref().map(|track| track.id.clone()),
+            app.connect.fingerprint(),
         );
         let write = if is_tick {
             app.session_write_if_changed()
@@ -304,6 +306,7 @@ fn dispatch_message(
                 app.notification_count(),
                 app.dark,
                 app.now.as_ref().map(|track| track.id.clone()),
+                app.connect.fingerprint(),
             )
             || (is_account_sync && app.account_sync_changed);
         (task, changed, write)
@@ -329,6 +332,12 @@ async fn dispatch_loop(
     initial_task: Task<Message>,
     mut shutdown: oneshot::Receiver<()>,
 ) {
+    {
+        let tick_tx = input.clone();
+        app.lock().connect.waker = Some(Arc::new(move || {
+            let _ = tick_tx.send(Message::Tick);
+        }));
+    }
     initial_task.spawn(input.clone());
     let mut presence = crate::discord::Presence::default();
     let mut ticks = tokio::time::interval_at(
@@ -386,6 +395,9 @@ async fn dispatch_loop(
         presence.sync(&app, &input);
     }
     presence.shutdown().await;
+    if let Some(handle) = app.lock().connect.handle.take() {
+        handle.shutdown();
+    }
     // A change made right before closing has not seen a tick yet.
     let mut writes = {
         let mut app = app.lock();
@@ -464,6 +476,8 @@ struct GlassApp {
     library_tab: usize,
     text_editing: bool,
     lastfm_form: Option<crate::lastfm::Keys>,
+    /// The name of this device while it is being changed.
+    connect_name: Option<String>,
     /// Recent requests for song artist and album IDs.
     links_requested: requests::Requests,
     playlist_view: crate::playlist_view::PlaylistView,
@@ -2114,6 +2128,7 @@ impl AppTrait for GlassApp {
         let showing_update = self.draw_update(ctx, &shared.lock());
         let asking_about_data = self.draw_data_move(ctx, &shared.lock());
         let asking_about_folder = self.draw_folder_question(ctx, &shared.lock());
+        let pairing_connect = self.draw_connect_pairing(ctx, &shared.lock());
         if pasted && !confirming_playlist_delete && !confirming_track_delete {
             self.paste_cover(&shared.lock(), words);
         }
@@ -2123,6 +2138,7 @@ impl AppTrait for GlassApp {
             && !showing_update
             && !asking_about_data
             && !asking_about_folder
+            && !pairing_connect
         {
             let scene = if self.big_player.open {
                 side_buttons::Scene::Player
@@ -2254,6 +2270,7 @@ pub fn run(services: Arc<Services>, link: Option<String>) -> Result<(), String> 
             library_tab: 0,
             text_editing: false,
             lastfm_form: None,
+            connect_name: None,
             links_requested: Default::default(),
             playlist_view: Default::default(),
             library_tools: Default::default(),
@@ -2423,6 +2440,7 @@ pub fn run_android_ui(session: &AndroidSession, link: Option<String>) -> Result<
             input: session.input.clone(),
             waker: session.waker.clone(),
             pending_artwork: session.pending_artwork.clone(),
+            connect_name: None,
             lyrics_view: Default::default(),
             glow: Default::default(),
             covers: Default::default(),
@@ -2804,6 +2822,7 @@ pub(crate) mod preview_tests {
             library_tab: 0,
             text_editing: false,
             lastfm_form: None,
+            connect_name: None,
             links_requested: Default::default(),
             playlist_view: Default::default(),
             library_tools: Default::default(),
@@ -4461,6 +4480,7 @@ pub(crate) mod preview_tests {
             library_tab: 0,
             text_editing: false,
             lastfm_form: None,
+            connect_name: None,
             links_requested: Default::default(),
             playlist_view: Default::default(),
             library_tools: Default::default(),

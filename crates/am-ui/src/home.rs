@@ -691,6 +691,10 @@ impl App {
         let track = tracks.swap_remove(start);
         let id = track.id.0.clone();
         let play = self.play_tracks(vec![track], 0);
+        // The device under control looks for similar songs by itself.
+        if self.is_remote_controlling() {
+            return play;
+        }
         // Asked for at once, so the queue shows them and no silence follows.
         let similar = self.ask_similar(id, false);
         Task::batch([play, similar])
