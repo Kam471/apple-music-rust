@@ -36,7 +36,8 @@ fn shuffled_from(
     let mut shuffled = tracks.to_vec();
     entries.remember();
     entries.shuffle(&mut shuffled, start, first);
-    entries.filter(&mut shuffled, None, first + 1, skipped);
+    entries.filter(&mut shuffled, None, first + 1, |song, _| skipped(song));
+    entries.group_upcoming(&mut shuffled, first + 1);
     shuffled
 }
 
@@ -117,7 +118,11 @@ impl App {
         self.play_tracks(tracks, start)
     }
 
-    pub(crate) fn enqueue(&mut self, mut tracks: Vec<Track>) {
+    pub(crate) fn enqueue(&mut self, tracks: Vec<Track>) {
+        self.append_tracks(tracks, false);
+    }
+
+    pub(crate) fn append_tracks(&mut self, mut tracks: Vec<Track>, suggested: bool) {
         tracks.retain(playable);
         self.align_entries();
         let original_at = self.unshuffled.as_ref().map(Vec::len);
@@ -125,9 +130,16 @@ impl App {
             original.extend(tracks.iter().cloned());
         }
         // What the user adds plays before what goes on by itself.
-        let at = self.queue_index + 1 + self.chosen_upcoming();
+        let at = if suggested {
+            self.queue.len()
+        } else {
+            self.queue_index + 1 + self.chosen_upcoming()
+        };
         let at = at.min(self.queue.len());
         self.queue_entries.insert(at, original_at, tracks.len());
+        if suggested {
+            self.queue_entries.mark_tail(at);
+        }
         self.queue.splice(at..at, tracks);
         self.sync_preloader();
     }
@@ -137,20 +149,9 @@ impl App {
         self.queue.get(self.queue_index + 1..).unwrap_or_default()
     }
 
-    /// Whether Apple chose this song of the queue, rather than the user.
-    fn is_similar(&self, id: &str) -> bool {
-        self.station
-            .as_ref()
-            .is_some_and(|station| station.similar.iter().any(|similar| similar == id))
-    }
-
     /// How many of the upcoming songs come before the similar ones.
     pub(crate) fn chosen_upcoming(&self) -> usize {
-        let upcoming = self.upcoming();
-        upcoming
-            .iter()
-            .position(|track| self.is_similar(&track.id.0))
-            .unwrap_or(upcoming.len())
+        self.queue_entries.chosen(self.upcoming().len())
     }
 
     /// Current song and the chosen part of Up Next, in the order shown.
@@ -160,10 +161,9 @@ impl App {
             .now
             .as_ref()
             .or_else(|| self.queue.get(self.queue_index));
-        let chosen = self
-            .upcoming()
-            .iter()
-            .take_while(|song| !self.is_similar(song.id.as_str()));
+        let chosen = self.upcoming().iter().enumerate().filter_map(|(i, song)| {
+            (!self.queue_entries.suggested_at(self.queue_index + 1 + i)).then_some(song)
+        });
         current
             .into_iter()
             .chain(chosen)
@@ -182,20 +182,12 @@ impl App {
         self.align_entries();
         self.queue_entries.move_to(first + from, first + to);
         let track = self.queue.remove(first + from);
-        let id = track.id.0.clone();
         self.queue.insert(first + to, track);
         // Without the moved song, the chosen ones end here.
         let end = if from < chosen { chosen - 1 } else { chosen };
         let similar = to > end || (to == end && from >= chosen);
-        if let Some(station) = self.station.as_mut() {
-            let known = station.similar.iter().position(|other| *other == id);
-            match known {
-                Some(at) if !similar => {
-                    station.similar.remove(at);
-                }
-                None if similar && chosen < count => station.similar.push(id),
-                _ => {}
-            }
+        if chosen < count {
+            self.queue_entries.move_suggestion(first + to, similar);
         }
         self.sync_preloader();
     }
@@ -215,16 +207,16 @@ impl App {
 
     /// Takes the similar songs out of the queue, and asks for no more.
     pub(crate) fn drop_similar(&mut self) {
-        let Some(station) = self.station.as_ref() else {
-            return;
-        };
-        let asked = station.source == crate::ContinuationSource::Similar;
-        if !asked && station.similar.is_empty() && station.seed.is_none() {
+        let asked = self.station.as_ref().is_some_and(|station| {
+            station.source == crate::ContinuationSource::Similar || station.seed.is_some()
+        });
+        if !asked && !self.queue_entries.has_suggestions() {
             return;
         }
-        let similar = station.similar.clone();
-        self.drop_upcoming_where(|track| similar.contains(&track.id.0));
+        self.drop_upcoming_where(|_, suggested| suggested);
+        self.queue_entries.forget_suggestions();
         self.station = None;
+        self.sync_preloader();
     }
 
     /// Inserts immediately after the current track, so it is the next one to
@@ -302,7 +294,7 @@ impl App {
         true
     }
 
-    pub(crate) fn drop_upcoming_where(&mut self, gone: impl Fn(&Track) -> bool) {
+    pub(crate) fn drop_upcoming_where(&mut self, gone: impl Fn(&Track, bool) -> bool) {
         self.align_entries();
         self.queue_entries.filter(
             &mut self.queue,
@@ -319,7 +311,8 @@ impl App {
         if self.upcoming().is_empty() {
             return false;
         }
-        self.drop_upcoming_where(|_| true);
+        self.drop_upcoming_where(|_, _| true);
+        self.queue_entries.forget_suggestions();
         self.station = None;
         self.queue_source = None;
         self.sync_preloader();
@@ -340,6 +333,8 @@ impl App {
             if let Some(index) = self.queue_entries.restore_order(self.queue_index) {
                 self.queue_index = index;
                 self.queue = original;
+                self.queue_entries
+                    .group_upcoming(&mut self.queue, index + 1);
             }
         }
         self.sync_preloader();
@@ -504,6 +499,188 @@ mod tests {
         assert_eq!(entries.original_index(0), Some(0));
         assert_eq!(entries.original_index(1), Some(2));
         assert_eq!(entries.original_index(2), Some(1));
+    }
+
+    fn round_trip(queue: Vec<Track>, entries: Entries, original: Option<Vec<Track>>) -> Entries {
+        let state = crate::session::SessionState {
+            queue,
+            queue_entries: entries,
+            unshuffled: original,
+            ..Default::default()
+        };
+        let json = serde_json::to_string(&state).unwrap();
+        let saved: crate::session::SessionState = serde_json::from_str(&json).unwrap();
+        saved
+            .queue_entries
+            .restored(&saved.queue, saved.unshuffled.as_deref())
+    }
+
+    #[test]
+    fn cached_suggestion_boundary_matches_a_scan_after_queue_edits() {
+        fn check(entries: &Entries, len: usize) {
+            // Repeated Previous, including across a promoted suggestion.
+            for first in (1..=len).rev() {
+                let scanned = (first..len)
+                    .rposition(|index| !entries.suggested_at(index))
+                    .map_or(0, |offset| offset + 1);
+                assert_eq!(entries.chosen(len - first), scanned, "starting at {first}");
+            }
+        }
+        let mut entries = Entries::default();
+        entries.replace(1853);
+        entries.mark_tail(1);
+        assert_eq!(entries.chosen(1852), 0);
+        entries.move_suggestion(1851, false);
+        assert_eq!(entries.chosen(1852), 1851);
+
+        let mut queue = [0, 1, 2, 3, 4, 1, 5].map(track).to_vec();
+        entries.replace(queue.len());
+        check(&entries, queue.len());
+        // The ambiguous 1s stay manual, interleaved with known suggestions.
+        let legacy = ["1", "2", "4", "5"].map(String::from);
+        entries.migrate_suggestions(&legacy, &queue, None);
+        check(&entries, queue.len());
+        entries.remove(5, None);
+        queue.remove(5);
+        check(&entries, queue.len());
+        entries.insert(5, None, 1);
+        queue.insert(5, track(5));
+        check(&entries, queue.len());
+        let moved = queue.remove(6);
+        queue.insert(1, moved);
+        entries.move_to(6, 1);
+        check(&entries, queue.len());
+        entries.move_suggestion(1, false);
+        entries.mark_tail(4);
+        check(&entries, queue.len());
+        queue[5].title = "hidden".into();
+        let mut shuffled = shuffled_from(&queue, &mut entries, 0, 0, |t| t.title == "hidden");
+        check(&entries, shuffled.len());
+        entries = round_trip(shuffled.clone(), entries, Some(queue.clone()));
+        check(&entries, shuffled.len());
+        entries.filter(&mut shuffled, Some(&mut queue), 1, |t, auto| {
+            auto && t.id.as_str() == "4"
+        });
+        check(&entries, shuffled.len());
+        assert_eq!(entries.restore_order(0), Some(0));
+        check(&entries, queue.len());
+        entries.group_upcoming(&mut queue, 1);
+        check(&entries, queue.len());
+        entries.prune(2, None);
+        check(&entries, queue.len() - 2);
+        entries.forget_suggestions();
+        check(&entries, queue.len() - 2);
+    }
+
+    #[test]
+    fn suggested_copies_survive_shuffle_and_restore_without_claiming_manual_copies() {
+        let mut original = [0, 1, 2].map(track).to_vec();
+        let mut entries = Entries::default().restored(&original, None);
+        entries.mark_tail(1);
+        // A plain, consecutive range omits the current array in the snapshot.
+        entries = round_trip(original.clone(), entries, None);
+        assert_eq!(entries.chosen(2), 0);
+        let automatic = entries.key_at(1);
+        for _ in 0..2 {
+            entries.insert(1, None, 1);
+            original.insert(1, track(1));
+        }
+        assert_eq!(entries.chosen(4), 2);
+        let mut visible = shuffled_from(&original, &mut entries, 0, 0, |_| false);
+        assert_eq!(entries.chosen(4), 2);
+        assert!(!entries.suggested_at(1) && !entries.suggested_at(2));
+        assert!(entries.suggested_at(3) && entries.suggested_at(4));
+        entries = round_trip(visible.clone(), entries, Some(original.clone()));
+        entries.filter(&mut visible, Some(&mut original), 1, |_, automatic| {
+            automatic
+        });
+        assert_eq!(visible, [0, 1, 1].map(track));
+        assert_eq!(entries.restore_order(0), Some(0));
+        assert_eq!(original, [0, 1, 1].map(track));
+        assert!((0..3).all(|index| entries.key_at(index) != automatic));
+        assert!(!entries.has_suggestions());
+    }
+
+    #[test]
+    fn dragging_a_suggestion_changes_only_its_key_in_both_orders() {
+        let mut original = [0, 3, 1, 1, 2].map(track).to_vec();
+        let mut entries = Entries::default().restored(&original, None);
+        entries.mark_tail(2);
+        entries.remember();
+        let moved = entries.key_at(3);
+        entries.move_to(3, 1);
+        entries.move_suggestion(1, false);
+        assert_eq!(entries.chosen(4), 2);
+        assert_eq!(entries.restore_order(0), Some(0));
+        entries.group_upcoming(&mut original, 1);
+        assert_eq!(entries.key_at(2), moved);
+        assert!(!entries.suggested_at(2) && entries.suggested_at(3));
+        entries.filter(&mut original, None, 1, |song, auto| {
+            auto && song.id.as_str() == "1"
+        });
+        assert_eq!(original, [0, 3, 1, 2].map(track));
+        assert_eq!(entries.key_at(2), moved);
+        assert!(entries.suggested_at(3));
+    }
+
+    #[test]
+    fn legacy_suggestions_require_matching_counts_including_played_and_hidden_copies() {
+        // 1 has a played copy. 2 has an extra copy excluded from shuffle.
+        // 3 appears twice in both the queue and the legacy suggestion list.
+        // 4 has lost a copy since the old list was written. 5 is unique.
+        let original = [1, 0, 1, 2, 2, 3, 3, 4, 5].map(track);
+        let visible = [1, 0, 1, 2, 3, 3, 4, 5].map(track);
+        let mut entries = Entries::default().restored(&visible, Some(&original));
+        let ids = ["1", "2", "3", "3", "4", "4", "5"].map(String::from);
+        entries.migrate_suggestions(&ids, &visible, Some(&original));
+        let marked: Vec<_> = (0..visible.len())
+            .filter(|&i| entries.suggested_at(i))
+            .collect();
+        assert_eq!(marked, [4, 5, 7]);
+        assert_eq!(entries.restore_order(1), Some(1));
+        let marked: Vec<_> = (0..original.len())
+            .filter(|&i| entries.suggested_at(i))
+            .collect();
+        assert_eq!(marked, [5, 6, 8]);
+    }
+
+    #[test]
+    fn an_explicit_empty_suggestion_set_wins_over_legacy_ids() {
+        let queue = [0, 1].map(track).to_vec();
+        let mut entries = Entries::default().restored(&queue, None);
+        entries.mark_tail(1);
+        entries.move_suggestion(1, false);
+        let mut saved = round_trip(queue.clone(), entries, None);
+        saved.migrate_suggestions(&["1".into()], &queue, None);
+        assert!(!saved.has_suggestions());
+    }
+
+    #[test]
+    fn repaired_entry_keys_do_not_inherit_suggestion_markers() {
+        let queue = [0, 1].map(track);
+        let broken: Entries =
+            serde_json::from_str(r#"{"next":2,"current":[0,0],"suggested":[1]}"#).unwrap();
+        let mut repaired = broken.restored(&queue, None);
+        repaired.migrate_suggestions(&["1".into()], &queue, None);
+        assert_ne!(repaired.key_at(0), repaired.key_at(1));
+        assert!(!repaired.has_suggestions());
+    }
+
+    #[test]
+    fn dropping_suggestions_also_removes_a_hidden_copy_from_the_original_order() {
+        let mut original = [0, 1, 1, 2].map(track).to_vec();
+        original[2].title = "hidden".into();
+        let mut entries = Entries::default().restored(&original, None);
+        entries.mark_tail(2);
+        let mut visible = shuffled_from(&original, &mut entries, 0, 0, |t| t.title == "hidden");
+        assert_eq!(visible, [0, 1, 2].map(track));
+        let mut saved = round_trip(visible.clone(), entries, Some(original.clone()));
+        saved.filter(&mut visible, Some(&mut original), 1, |_, automatic| {
+            automatic
+        });
+        assert_eq!(saved.restore_order(0), Some(0));
+        assert_eq!(original, [0, 1].map(track));
+        assert_eq!(visible, original);
     }
 
     #[tokio::test]

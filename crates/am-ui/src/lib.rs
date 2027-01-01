@@ -1190,8 +1190,8 @@ pub(crate) struct StationPlayback {
     source: ContinuationSource,
     /// Last playlist page returned, used to stop a repeated pagination link.
     last_page_ids: Option<Vec<String>>,
-    /// Songs of the queue that Apple chose to go on with, not the user.
-    #[serde(default)]
+    /// Only older snapshots identify suggestions by song instead of entry.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     similar: Vec<String>,
     /// The song those are like: the next ones are looked for from it again.
     #[serde(default)]
@@ -1551,6 +1551,14 @@ impl App {
             session.queue_entries = session
                 .queue_entries
                 .restored(&session.queue, session.unshuffled.as_deref());
+            if let Some(station) = session.station.as_mut() {
+                session.queue_entries.migrate_suggestions(
+                    &station.similar,
+                    &session.queue,
+                    session.unshuffled.as_deref(),
+                );
+                station.similar.clear();
+            }
         }
         let pending_restore = if resume {
             session.current_track.as_ref().map(|track| PendingRestore {
@@ -3548,6 +3556,15 @@ impl App {
                     return self.play_tracks(tracks, start);
                 }
                 let replay_station = self.station_queue_replay(&tracks);
+                // Selecting an occurrence in the current automatic queue
+                // must not give the entire queue new occurrence IDs.
+                if replay_station.is_some() && self.queue_entries.has_suggestions() {
+                    let index = start.min(tracks.len() - 1);
+                    if tracks[index].info.unavailable {
+                        return Task::none();
+                    }
+                    return self.update(Message::PlayQueued(index));
+                }
                 let continuation = if replay_station.is_none() {
                     self.playlist_continuation()
                 } else {
