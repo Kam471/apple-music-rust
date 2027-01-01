@@ -213,6 +213,8 @@ impl GlassApp {
             && !self.big_player.open
             && (target.id == ui.make_id("player-expand")
                 || target.id == ui.make_id("player-track-menu"));
+        // The choices of the mini player are in the menu of its own button.
+        let mini = self.mini_player.open && self.mini_player.more == Some(target.id);
         // Nothing a song offers can be done with a stream of the radio.
         if am_applemusic::radio::is_radio(&track.id.0) {
             if player {
@@ -247,6 +249,7 @@ impl GlassApp {
                 PLAYLISTS => self.playlist_choices(ui, menu, face_id, position, track, app),
                 QUEUE => self.queue_choices(ui, menu, face_id, track),
                 LASTFM => self.lastfm_menu(ui, menu, face_id, track, app),
+                MINI => self.mini_choices(ui, app, menu, Some(face_id)),
                 _ => ScrollArea::new()
                     .id(match face {
                         GO_TO => "track-menu-pages",
@@ -259,7 +262,17 @@ impl GlassApp {
                         GO_TO => self.go_to_choices(ui, menu, face_id, track, app),
                         BLOCK => self.block_choices(ui, menu, face_id, track, app),
                         MORE => self.more_choices(ui, menu, face_id, track, app, about),
-                        _ => self.track_actions(ui, menu, face_id, track, app, about),
+                        _ => {
+                            if mini {
+                                let item = MenuItem::new(tr("Mini Player")).icon(Icon::Window);
+                                if ui.add(item.chevron()).clicked() {
+                                    ui.ctx.set(face_id, MINI);
+                                    ui.ctx.request_repaint();
+                                }
+                                group_line(ui);
+                            }
+                            self.track_actions(ui, menu, face_id, track, app, about);
+                        }
                     }),
             }
         });
@@ -892,6 +905,7 @@ const QUEUE: u8 = 2;
 const GO_TO: u8 = 3;
 const LASTFM: u8 = 4;
 const BLOCK: u8 = 5;
+const MINI: u8 = 7;
 pub(super) const MORE: u8 = 6;
 
 fn lastfm_offered(track: &am_core::Track, app: &App, current: bool) -> bool {

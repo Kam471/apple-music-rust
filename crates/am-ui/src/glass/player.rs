@@ -349,7 +349,15 @@ impl GlassApp {
         let style = TextStyle::new(size).weight(Weight::Semibold);
         let color = crate::song_tone::text(ui.surface.text_color());
         let segments = [marquee::Segment::plain(title)];
-        marquee::line(ui, "player-title", area, &segments, &style, color, centred);
+        marquee::line(
+            ui,
+            "player-title",
+            area,
+            &segments,
+            (&style, color),
+            centred,
+            app.transport,
+        );
         if let Some(track) = app.now.clone() {
             let response = ui.interact(ui.make_id("player-track-menu"), area, Sense::Click);
             if response.secondary_clicked || ui.ctx.popup_open(response.id.with("ctx")) {
@@ -376,14 +384,41 @@ impl GlassApp {
         } else {
             caption(ui)
         };
+        self.credits(ui, app, key, area, (&style, color), centred, true);
+    }
+
+    /// The artists of the song, and its album when `album` says so, each of
+    /// which leads to its page.
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn credits(
+        &mut self,
+        ui: &mut Ui,
+        app: &App,
+        key: &str,
+        area: Rect,
+        (style, color): (&TextStyle, Color),
+        centred: bool,
+        album: bool,
+    ) {
+        let draw = |ui: &mut Ui, segments: &[marquee::Segment]| {
+            marquee::line(
+                ui,
+                key,
+                area,
+                segments,
+                (style, color),
+                centred,
+                app.transport,
+            )
+        };
         let Some(track) = app.now.as_ref() else {
             let segments = [marquee::Segment::plain(tr("Choose a song to start"))];
-            marquee::line(ui, key, area, &segments, &style, color, centred);
+            draw(ui, &segments);
             return;
         };
         if app.is_mixing() {
             let playing = app.transport == am_audio::Transport::Playing;
-            mixing(ui, area, size, centred, app.mix_bpm(), playing);
+            mixing(ui, area, style.size, centred, app.mix_bpm(), playing);
             return;
         }
         let links = app.links_for(track);
@@ -401,7 +436,7 @@ impl GlassApp {
         if app.on_radio() {
             // What the show is about, which leads to no artist.
             let segments = [marquee::Segment::plain(&track.artist)];
-            marquee::line(ui, key, area, &segments, &style, color, centred);
+            draw(ui, &segments);
             return;
         }
         let mut segments = Vec::new();
@@ -420,7 +455,7 @@ impl GlassApp {
             }));
             segments.push(marquee::Segment::link(name));
         }
-        if !track.album.is_empty() {
+        if album && !track.album.is_empty() {
             segments.push(marquee::Segment::plain(" \u{2014} "));
             targets.push(None);
             let album = links.and_then(|links| links.album.clone()).or_else(|| {
@@ -432,7 +467,7 @@ impl GlassApp {
             });
             targets.push(album.map(Message::OpenAlbum));
         }
-        if let Some(index) = marquee::line(ui, key, area, &segments, &style, color, centred) {
+        if let Some(index) = draw(ui, &segments) {
             if let Some(message) = targets.swap_remove(index) {
                 self.send(message);
             }
@@ -711,7 +746,7 @@ impl GlassApp {
 }
 
 /// Keep the last second visible until playback actually ends.
-fn time_left(duration: u64, position: u64) -> String {
+pub(super) fn time_left(duration: u64, position: u64) -> String {
     let seconds = duration.saturating_sub(position).div_ceil(1000);
     format!("−{}:{:02}", seconds / 60, seconds % 60)
 }

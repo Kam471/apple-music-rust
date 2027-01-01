@@ -819,7 +819,7 @@ impl GlassApp {
         }
         let mut layout_idx = usize::from(shown.layout == MiniLayout::Strip);
         let layout_labels = [tr("Card"), tr("Compact Strip")];
-        row(ui, tr("Layout"), "", WIDTH, |ui, width| {
+        row(ui, tr("Layout|mini player"), "", WIDTH, |ui, width| {
             ui.add(Segmented::new(&mut layout_idx, &layout_labels).width(width));
         });
         new.layout = [MiniLayout::Card, MiniLayout::Strip][layout_idx];
