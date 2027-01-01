@@ -801,19 +801,14 @@ impl GlassApp {
             .and_then(|track| track.artwork.as_ref())
             .and_then(|artwork| self.cover(artwork))
             .and_then(|cover| cover.backdrop);
-        let moving = !ui.ctx.theme.reduce_motion;
-        let time = if moving { ui.ctx.time as f32 } else { 0.0 };
-        if image.is_some() && moving {
-            ui.ctx
-                .request_repaint_after(std::time::Duration::from_millis(33));
-        }
         let aspect = area.width() / area.height().max(1.0);
         let mut painter = ui.painter();
         painter.fill(area, Corner::Radius(0.0), Color::hex(0x221628));
         if let Some(image) = image {
-            // Two windows onto the blurred cover drifting against each other.
-            for (layer, (speed, alpha)) in [(0.11, 1.0), (-0.07, 0.5)].into_iter().enumerate() {
-                let phase = time * speed + layer as f32 * 2.4;
+            // Two windows onto the blurred cover, one over the other. They stay
+            // still: moving them drew the whole window again with every frame.
+            for (layer, alpha) in [1.0_f32, 0.5].into_iter().enumerate() {
+                let phase = layer as f32 * 2.4;
                 let width = 0.56 + 0.06 * (phase * 0.7).sin();
                 let size = vec2(width, width / aspect.max(1.0));
                 let centre = vec2(0.5 + 0.18 * phase.cos(), 0.5 + 0.18 * (phase * 1.3).sin());
