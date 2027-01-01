@@ -15481,3 +15481,55 @@ ru Конец
 pt Fim
 ko 끝
 tr Son
+
+Go to
+it Vai a
+zh-Hans 前往
+zh-Hant 前往
+ja 移動
+es Ir a
+fr Aller à
+de Gehe zu
+ru Перейти
+pt Ir para
+ko 이동
+tr Git
+
+Suggest Less and Block
+it Suggerisci meno e blocca
+zh-Hans 减少推荐与屏蔽
+zh-Hant 減少建議與封鎖
+ja おすすめを減らす・ブロック
+es Sugerir menos y bloquear
+fr Moins suggérer et bloquer
+de Weniger vorschlagen und blockieren
+ru Реже предлагать и блокировать
+pt Sugerir menos e bloquear
+ko 덜 추천 및 차단
+tr Daha Az Öner ve Engelle
+
+Block
+it Blocca
+zh-Hans 屏蔽
+zh-Hant 封鎖
+ja ブロック
+es Bloquear
+fr Bloquer
+de Blockieren
+ru Заблокировать
+pt Bloquear
+ko 차단
+tr Engelle
+
+More Actions
+it Altro
+zh-Hans 更多操作
+zh-Hant 更多動作
+ja その他の操作
+es Más acciones
+fr Plus d’actions
+de Weitere Aktionen
+ru Ещё действия
+pt Mais ações
+ko 추가 동작
+tr Diğer İşlemler
