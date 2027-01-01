@@ -1052,6 +1052,20 @@ impl Catalog {
         Ok(apple.reorder_playlist(playlist, from, to).await?)
     }
 
+    /// Save a drag only when the fresh account rows still match both ends.
+    pub async fn reorder_apple_playlist_from_view(
+        &self,
+        playlist: &str,
+        count: usize,
+        from: (usize, &str),
+        to: (usize, &str),
+    ) -> Result<bool, CatalogError> {
+        let apple = self.apple().ok_or(CatalogError::NotConnected)?;
+        Ok(apple
+            .reorder_playlist_from_view(playlist, count, from, to)
+            .await?)
+    }
+
     /// Takes a song out of one of the account's playlists.
     pub async fn remove_from_apple_playlist(
         &self,

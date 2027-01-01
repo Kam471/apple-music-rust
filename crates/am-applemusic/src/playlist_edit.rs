@@ -178,9 +178,42 @@ impl AppleClient {
     /// in order with a `PUT`.
     pub async fn reorder_playlist(&self, playlist: &str, from: usize, to: usize) -> Result<()> {
         let resource = self.whole_library_playlist(playlist).await?;
-        let mut order: Vec<(String, String)> = resource
-            .track_list()
-            .data
+        self.save_move(playlist, &resource.track_list().data, from, to)
+            .await
+    }
+
+    /// A drag refers to two positions the listener saw. If the site drops
+    /// both the count and the next link, the visible count still protects
+    /// the rest of the playlist. Check both ends in case the order changed.
+    pub async fn reorder_playlist_from_view(
+        &self,
+        playlist: &str,
+        count: usize,
+        from: (usize, &str),
+        to: (usize, &str),
+    ) -> Result<bool> {
+        let resource = self.whole_library_playlist(playlist).await?;
+        let songs = &resource.track_list().data;
+        let matches = |(i, id): (usize, &str)| {
+            songs
+                .get(i)
+                .is_some_and(|song| song.id == id || song.playback_id() == id)
+        };
+        if resource.id != playlist || songs.len() != count || !matches(from) || !matches(to) {
+            return Ok(false);
+        }
+        self.save_move(playlist, songs, from.0, to.0).await?;
+        Ok(true)
+    }
+
+    async fn save_move(
+        &self,
+        playlist: &str,
+        songs: &[crate::SongResource],
+        from: usize,
+        to: usize,
+    ) -> Result<()> {
+        let mut order: Vec<(String, String)> = songs
             .iter()
             .map(|song| {
                 (
@@ -377,6 +410,43 @@ mod tests {
         assert_eq!(sent["data"][0]["id"], "i.a");
         assert_eq!(sent["data"][1]["id"], "i.a");
         assert_eq!(sent["data"][2]["id"], "i.b");
+    }
+
+    #[tokio::test]
+    async fn a_drag_checks_the_visible_row_count_and_both_song_ids() {
+        // A short read without a total looks complete to the service layer.
+        let page = serde_json::json!({"data": [{
+            "id": "p.1",
+            "relationships": {"tracks": {"data": [
+                {"id": "i.a", "type": "library-songs", "attributes": {
+                    "playParams": {"catalogId": "101", "isLibrary": true}
+                }},
+                {"id": "i.b"}
+            ]}}
+        }]})
+        .to_string();
+        for (count, first, last, saved) in [
+            (1852, "101", "i.b", false),
+            (2, "i.other", "i.b", false),
+            (2, "101", "i.other", false),
+            (2, "101", "i.b", true),
+        ] {
+            let mut replies = vec![("200 OK", page.clone())];
+            if saved {
+                replies.push(("204 No Content", String::new()));
+            }
+            let (client, handle) = server(replies).await;
+            let moved = client
+                .reorder_playlist_from_view("p.1", count, (0, first), (1, last))
+                .await
+                .unwrap();
+            assert_eq!(moved, saved);
+            let requests = handle.await.unwrap();
+            assert_eq!(requests.len(), 1 + usize::from(saved));
+            if saved {
+                assert!(requests[1].starts_with("PUT "));
+            }
+        }
     }
 
     #[tokio::test]
