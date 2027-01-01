@@ -1247,13 +1247,17 @@ impl GlassApp {
             return;
         };
         // The page itself: under the title bar, over the player bar.
-        let view = rect(
+        let mut view = rect(
             metrics.content_x,
             TITLE_BAR,
             metrics.content_width,
             height - TITLE_BAR,
         )
         .shrink2(vec2(0.0, metrics.bottom_inset));
+        // Or the songs of the queue alone, where they scroll by themselves.
+        if let Some(songs) = queue::songs_view(ui.ctx).filter(|_| app.screen == Screen::Queue) {
+            view.min.y = songs.min.y;
+        }
         let delta = drag.auto_scroll(view, pointer.y, ui.ctx.dt);
         if delta == 0.0 {
             return;
@@ -2179,6 +2183,10 @@ impl AppTrait for GlassApp {
                     }
                     search::back_to_top(ui, &app);
                     let content_width = ui.available_width().min(1280.0);
+                    if queue::stands_beside(&app, content_width) {
+                        self.queue_beside(ui, &app, metrics, content_width);
+                        return;
+                    }
                     ScrollArea::new()
                         .id("apple-music-page")
                         .content_width(content_width)
@@ -2648,7 +2656,9 @@ pub(crate) mod preview_tests {
     mod arabic;
     mod artists;
     mod artwork_contrast;
+    mod bar_hover;
     mod calendar;
+    mod closing_glass;
     mod full_screen;
     mod golden_look;
     mod lyrics_still;
@@ -2658,6 +2668,7 @@ pub(crate) mod preview_tests {
     mod mixing_pace;
     mod narrow_player;
     mod preferences;
+    mod queue_page;
     mod selected_label;
     mod side_buttons;
     mod smart_playlist_pages;
