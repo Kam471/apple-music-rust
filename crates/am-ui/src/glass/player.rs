@@ -454,6 +454,9 @@ impl GlassApp {
         } else {
             ui.surface.tertiary_color()
         };
+        if response.hovered && track.is_some() {
+            hover_circle(ui, area);
+        }
         ui.painter().icon(area.center(), 17.0, Icon::Heart, color);
         ui.focus_ring(response.id, area, Corner::Capsule);
         if response.clicked {
@@ -797,10 +800,30 @@ fn mode_button(ui: &mut Ui, key: &str, name: &str, mode: Mode) -> bool {
     controls::accessible(ui, &response, name, true);
     if response.hovered {
         tooltip(ui.ctx, response.id, area, name);
+        if !mode.active() {
+            hover_circle(ui, area);
+        }
     }
-    mode.draw(ui, id, area.shrink(2.0), 31.0);
+    let plate = switched_plate(area, response.hovered);
+    mode.draw_on(ui, id, plate, 31.0, response.hovered);
     ui.focus_ring(response.id, area, Corner::Capsule);
     response.clicked
+}
+
+/// The round light under a button of the bar that the pointer is on.
+fn hover_circle(ui: &mut Ui, area: Rect) {
+    let fill = ui.surface.fill_color();
+    ui.painter().fill(area, Corner::Capsule, fill);
+}
+
+/// The plate behind a button that is switched on. It takes the shape of
+/// [`hover_circle`] under the pointer.
+fn switched_plate(area: Rect, hovered: bool) -> (Rect, Corner) {
+    if hovered {
+        (area, Corner::Capsule)
+    } else {
+        (area.shrink(2.0), Corner::Radius(8.0))
+    }
 }
 
 /// A bare icon that lights up under the pointer. Returns whether it was clicked.
@@ -838,19 +861,21 @@ fn disclosure(ui: &mut Ui, name: &str, icon: Icon, open: bool) -> Response {
     } else {
         (press.rect, press.scale)
     };
-    let (fill, ink) = if open {
-        if ui.surface.darkness() >= 0.5 {
+    let ink = if open {
+        let (fill, ink) = if ui.surface.darkness() >= 0.5 {
             (Color::WHITE, Color::BLACK)
         } else {
             (Color::BLACK, Color::WHITE)
-        }
+        };
+        let (plate, corner) = switched_plate(bounds, response.hovered);
+        ui.painter().fill(plate, corner, fill);
+        ink
     } else {
-        (
-            ui.surface.text_color().alpha(0.1 * press.hover),
-            crate::song_tone::text(ui.surface.text_color()),
-        )
+        if response.hovered {
+            hover_circle(ui, bounds);
+        }
+        crate::song_tone::text(ui.surface.text_color())
     };
-    ui.painter().fill(bounds.shrink(2.0), 8.0, fill);
     ui.painter().icon(bounds.center(), 17.0 * scale, icon, ink);
     ui.focus_ring(id, area, Corner::Capsule);
     response
@@ -865,8 +890,7 @@ pub(super) fn bare_button(ui: &mut Ui, name: &str, enabled: bool) -> (Rect, Colo
     controls::accessible(ui, &response, name, enabled);
     let chosen = ui.ctx.remote && ui.ctx.shows_focus(response.id);
     if enabled && (response.hovered || chosen) {
-        let fill = ui.surface.fill_color();
-        ui.painter().fill(area, Corner::Capsule, fill);
+        hover_circle(ui, area);
     }
     let color = if enabled {
         crate::song_tone::text(ui.surface.text_color())
