@@ -683,6 +683,7 @@ fn supported_formats(device: &IMMDevice) -> Result<Vec<DeviceFormat>, OutputErro
         }
         _ => (SampleKind::F32, 48_000, 2),
     };
+    unsafe { CoTaskMemFree(Some(mix.cast())) };
     Ok(vec![DeviceFormat::new(kind, rate, channels as u8)])
 }
 
