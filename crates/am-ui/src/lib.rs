@@ -660,6 +660,12 @@ pub enum Message {
     QueueAddFirst(Track),
     QueueAddRandom(Track),
     QueueRemove(String),
+    RemoveQueueRow(queue::Row),
+    PlayQueueRow(queue::Row),
+    MoveQueueRow {
+        from: queue::Row,
+        to: queue::Row,
+    },
     /// Takes every song to come out of the queue.
     QueueClear,
     /// Opens a playlist draft without changing the active queue.
@@ -723,6 +729,7 @@ pub enum Message {
     SetVolumeStep(f32),
     ToggleSlowNetwork,
     ToggleShuffle,
+    SetArtistSpacing(bool),
     PlayShuffled(Vec<Track>),
     CycleRepeat,
     /// Similar songs after the end of the queue.
@@ -1014,6 +1021,35 @@ pub struct AccountPlaylistSnapshot {
     pub result: Result<(am_core::Playlist, Vec<Track>, Option<String>), String>,
 }
 
+/// Compare the incoming first page without detaching the playlist view's
+/// weak reference or cloning the full list for another reader.
+fn playlist_prefix_changed(shown: &mut Arc<Vec<Track>>, incoming: &[Track]) -> bool {
+    if incoming.len() > shown.len() {
+        return true;
+    }
+    for (index, remote) in incoming.iter().enumerate() {
+        let local = &shown[index];
+        if local == remote {
+            continue;
+        }
+        if local.id != remote.id || local.artwork == remote.artwork {
+            return true;
+        }
+        // Only an expired URL for the same cover needs an in-place edit.
+        let mut artwork = local.artwork.clone();
+        playlist_refresh::renew_cover(&mut artwork, &remote.artwork);
+        if artwork == local.artwork {
+            return true;
+        }
+        let renewed = &mut Arc::make_mut(shown)[index];
+        renewed.artwork = artwork;
+        if renewed != remote {
+            return true;
+        }
+    }
+    false
+}
+
 #[derive(Debug, Clone)]
 pub struct AccountSyncSnapshot {
     pub playlists: Vec<am_core::Playlist>,
@@ -1194,8 +1230,8 @@ pub(crate) struct StationPlayback {
     source: ContinuationSource,
     /// Last playlist page returned, used to stop a repeated pagination link.
     last_page_ids: Option<Vec<String>>,
-    /// Songs of the queue that Apple chose to go on with, not the user.
-    #[serde(default)]
+    /// Only older snapshots identify suggestions by song instead of entry.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     similar: Vec<String>,
     /// The song those are like: the next ones are looked for from it again.
     #[serde(default)]
@@ -1271,6 +1307,7 @@ pub struct App {
     /// The song the link of the open album was about.
     linked_song: Option<String>,
     upcoming_song: Option<transition::Upcoming>,
+    handoffs: transition::handoff::Handoffs,
     /// How long the end of a song and the beginning of the next have been heard
     /// together.
     mixing: Option<Duration>,
@@ -1436,6 +1473,7 @@ pub struct App {
     debug: bool,
     stats: Option<LiveStats>,
     shuffle: bool,
+    space_artists: bool,
     /// Stable while a transition and its preload are being prepared.
     shuffle_draw: usize,
     /// The queue in its own order, while shuffle is on.
@@ -1556,6 +1594,14 @@ impl App {
             session.queue_entries = session
                 .queue_entries
                 .restored(&session.queue, session.unshuffled.as_deref());
+            if let Some(station) = session.station.as_mut() {
+                session.queue_entries.migrate_suggestions(
+                    &station.similar,
+                    &session.queue,
+                    session.unshuffled.as_deref(),
+                );
+                station.similar.clear();
+            }
         }
         let pending_restore = if resume {
             session.current_track.as_ref().map(|track| PendingRestore {
@@ -1632,6 +1678,7 @@ impl App {
             sound: Default::default(),
             linked_song: None,
             upcoming_song: None,
+            handoffs: Default::default(),
             download_progress: HashMap::new(),
             download_pending: HashSet::new(),
             download_removing: HashSet::new(),
@@ -1754,6 +1801,7 @@ impl App {
             debug: config.ui.debug,
             stats: None,
             shuffle: if resume { session.shuffle } else { false },
+            space_artists: session.space_artists,
             shuffle_draw: rand::random(),
             unshuffled: if resume {
                 session.unshuffled.clone()
@@ -1877,6 +1925,7 @@ impl App {
             position_ms: self.position_ms(),
             progress_id: None,
             shuffle: self.shuffle,
+            space_artists: self.space_artists,
             unshuffled: self.unshuffled.clone(),
             repeat: self.repeat,
             transport: self.transport.into(),
@@ -1927,6 +1976,7 @@ impl App {
             && state.collapsed_sections == self.collapsed_sections
             && state.queue_index == session::queue_index(self.queue_index, self.queue.len())
             && state.shuffle == self.shuffle
+            && state.space_artists == self.space_artists
             && state.repeat == self.repeat
             && state.add_only_here == self.add_only_here
             && state.history_mode == self.history_mode
@@ -2427,7 +2477,6 @@ impl App {
         // comparison would report a change on every poll and reload a
         // multi-page playlist in an endless loop.
         let _ = next;
-        let shown = self.detail_tracks.len();
         let total_differs = match (self.detail_total, playlist.track_count) {
             (Some(local), Some(remote)) => local != remote,
             _ => false,
@@ -2439,17 +2488,7 @@ impl App {
         playlist_refresh::renew_cover(&mut self.detail_artwork, &playlist.artwork);
         current != playlist
             || total_differs
-            || tracks.len() > shown
-            || tracks
-                .iter()
-                .zip(Arc::make_mut(&mut self.detail_tracks).iter_mut())
-                .any(|(remote, local)| {
-                    if remote.id != local.id {
-                        return true;
-                    }
-                    playlist_refresh::renew_cover(&mut local.artwork, &remote.artwork);
-                    remote != local
-                })
+            || playlist_prefix_changed(&mut self.detail_tracks, tracks)
     }
 
     fn apply_account_sync(&mut self, mut snapshot: AccountSyncSnapshot) -> Task<Message> {
@@ -3578,9 +3617,6 @@ impl App {
                 });
                 if let Some(index) = station_track {
                     self.queue_index = index;
-                    if let Some(station) = self.station.as_mut() {
-                        station.play_when_loaded = false;
-                    }
                     return self.play(*track);
                 }
                 self.station = None;
@@ -3592,6 +3628,15 @@ impl App {
                     return self.play_tracks(tracks, start);
                 }
                 let replay_station = self.station_queue_replay(&tracks);
+                // Selecting an occurrence in the current automatic queue
+                // must not give the entire queue new occurrence IDs.
+                if replay_station.is_some() && self.queue_entries.has_suggestions() {
+                    let index = start.min(tracks.len() - 1);
+                    if tracks[index].info.unavailable {
+                        return Task::none();
+                    }
+                    return self.update(Message::PlayQueued(index));
+                }
                 let continuation = if replay_station.is_none() {
                     self.playlist_continuation()
                 } else {
@@ -3604,7 +3649,11 @@ impl App {
                 } else {
                     self.page_title()
                 };
-                let task = self.play_tracks(tracks, start);
+                let task = if replay_station.is_some() {
+                    self.play_station_tracks(tracks, start)
+                } else {
+                    self.play_tracks(tracks, start)
+                };
                 self.queue_source = source;
                 if let Some(mut station) = replay_station {
                     // A pending refill must not override this explicit choice.
@@ -3651,10 +3700,33 @@ impl App {
                 self.notify(Icon::Check, status);
             }
             Message::QueueRemove(id) => {
-                if self.remove_upcoming(&id) {
-                    let status = tr("Song removed from the queue").to_string();
-                    self.status = Some(status.clone());
-                    self.notify(Icon::Check, status);
+                self.remove_upcoming(&id);
+            }
+            Message::RemoveQueueRow(row) => {
+                if let Some(index) = row.resolve(&self.queue_entries, self.queue_index) {
+                    self.remove_upcoming_at(index);
+                }
+            }
+            Message::PlayQueueRow(row) => {
+                if let Some(index) = row.resolve(&self.queue_entries, self.queue_index) {
+                    // Immersive shows the whole queue when a standalone
+                    // song is playing. Don't restart a row that just began.
+                    if index == self.queue_index
+                        && self
+                            .now
+                            .as_ref()
+                            .zip(self.queue.get(index))
+                            .is_some_and(|(now, queued)| now.id == queued.id)
+                    {
+                        return Task::none();
+                    }
+                    return self.update(Message::PlayQueued(index));
+                }
+            }
+            Message::MoveQueueRow { from, to } => {
+                let place = |row: queue::Row| row.upcoming(&self.queue_entries, self.queue_index);
+                if let (Some(from), Some(to)) = (place(from), place(to)) {
+                    self.move_upcoming(from, to);
                 }
             }
             Message::QueueToPlaylist => return self.queue_to_playlist(),
@@ -3679,7 +3751,7 @@ impl App {
                     self.loading.answered();
                     let decoded = self.ruled(&track.id.0, decoded);
                     let label = decoded.describe();
-                    self.lastfm.expect_deck(label.clone());
+                    let retry = self.opening_source(&label);
                     self.services
                         .engine
                         .set_effect(self.effect_for(Some(&track)));
@@ -3695,7 +3767,7 @@ impl App {
                     // The player says what plays: older notices end here.
                     self.status = None;
                     self.position_ms = restoring.as_ref().map_or(0, |pending| pending.position_ms);
-                    let played = if restoring.is_some() {
+                    let played = if restoring.is_some() || retry {
                         Task::none()
                     } else {
                         Task::batch([self.record_play(&track, label), self.expect_similar(&track)])
@@ -3718,7 +3790,7 @@ impl App {
                 self.loading.leave();
                 let rules = self.engine_rules(&track.id.0);
                 let label = path.display().to_string();
-                self.lastfm.expect_deck(label.clone());
+                let retry = self.opening_source(&label);
                 self.services
                     .engine
                     .set_effect(self.effect_for(Some(&track)));
@@ -3735,7 +3807,7 @@ impl App {
                 // The player says what plays: older notices end here.
                 self.status = None;
                 self.position_ms = restoring.as_ref().map_or(0, |pending| pending.position_ms);
-                let played = if restoring.is_some() {
+                let played = if restoring.is_some() || retry {
                     Task::none()
                 } else {
                     Task::batch([self.record_play(&track, label), self.expect_similar(&track)])
@@ -3779,6 +3851,7 @@ impl App {
                 }
                 match self.transport {
                     Transport::Playing => {
+                        self.handoffs.pause_pending = true;
                         self.services.engine.pause();
                     }
                     Transport::Ended | Transport::Idle => {
@@ -3794,12 +3867,16 @@ impl App {
                         }
                         self.services.engine.play();
                     }
-                    Transport::Paused => self.services.engine.play(),
+                    Transport::Paused => {
+                        self.handoffs.pause_pending = false;
+                        self.services.engine.play();
+                    }
                 }
             }
             Message::Pause => {
                 self.cancel_restore();
                 if !self.stop_loading() {
+                    self.handoffs.pause_pending = true;
                     self.services.engine.pause();
                 }
             }
@@ -3881,6 +3958,7 @@ impl App {
                 self.services.ram_cache.set_enabled(enabled);
             }
             Message::ToggleShuffle => self.toggle_shuffle(),
+            Message::SetArtistSpacing(on) => self.space_artists = on,
             Message::CycleRepeat => {
                 self.repeat = match self.repeat {
                     Repeat::Off => Repeat::All,
@@ -3924,9 +4002,6 @@ impl App {
                 self.skipped = 0;
                 self.turning_back = index < self.queue_index;
                 self.queue_index = index;
-                if let Some(station) = self.station.as_mut() {
-                    station.play_when_loaded = false;
-                }
                 return self.play(track);
             }
             Message::SetSongButton(mode) => self.services.config.lock().ui.song_button = mode,
@@ -4116,7 +4191,7 @@ impl App {
                 }
                 tasks.extend(self.follow_lastfm());
                 tasks.push(self.poll_connect());
-                self.sync_preloader();
+                self.sync_preload_window();
                 self.follow_diagnostics();
                 tasks.extend(self.follow_library_rules());
                 tasks.extend(self.keep_reached());
@@ -4701,6 +4776,16 @@ impl App {
     /// The returned task must be spawned by the caller: dropping it would leave the
     /// UI on the next track while the engine keeps playing the old one (or nothing).
     fn apply_engine_event(&mut self, event: Event) -> Task<Message> {
+        // Tick can already have drained a whole batch from the previous
+        // source, including its final position or another end event.
+        if self.handoffs.waiting()
+            && !matches!(
+                event,
+                Event::Warning(_) | Event::Error(_) | Event::OutputFailed(_)
+            )
+        {
+            return Task::none();
+        }
         // The player shows another device: what is left of the song that was
         // here must not change it.
         if self.is_remote_controlling() {
@@ -4768,6 +4853,7 @@ impl App {
                 self.silence_if_closed();
                 self.suppress_track_end = false;
                 if transport == Transport::Paused {
+                    self.handoffs.pause_pending = false;
                     self.stay_awake();
                 }
             }
@@ -4801,8 +4887,15 @@ impl App {
             }
             Event::NextStarted { id } => return self.next_song_started(&id),
             Event::NextMissing { id } => {
-                let track = self.now.clone().filter(|now| now.id.0 == id);
-                return track.map_or_else(Task::none, |track| self.load_song(track));
+                if self.handoffs.missing(&id) {
+                    self.listening_time.interrupt();
+                    self.lastfm.interrupt();
+                    if self.transport == Transport::Paused || self.handoffs.pause_pending {
+                        self.transport = Transport::Ended;
+                    } else if let Some(track) = self.now.clone() {
+                        return self.load_song(track);
+                    }
+                }
             }
             Event::Mixing(since) => self.mixing = since,
             Event::Prepared {
@@ -4810,6 +4903,9 @@ impl App {
                 quality,
                 path,
             } => {
+                if !self.handoffs.prepared(&label) {
+                    return Task::none();
+                }
                 self.listening_time.prepared(&label);
                 self.lastfm.deck_ready(&label);
                 self.path = path;
@@ -4847,9 +4943,15 @@ impl App {
                 self.lastfm.new_song();
                 self.skipped = 0;
                 let end = self.finish_activity(7);
-                if self.ends_with_song() {
-                    // Play begins the next one.
-                    let next = self.advance();
+                let stop = self.ends_with_song();
+                if stop || self.transport == Transport::Paused || self.handoffs.pause_pending {
+                    // An end that raced with Pause, including a cancelled
+                    // handoff, must not start playing again on its own.
+                    let next = if !stop && self.repeat == Repeat::One {
+                        self.now.clone()
+                    } else {
+                        self.advance()
+                    };
                     let shown = next.map_or_else(Task::none, |next| self.show_song(&next));
                     self.transport = Transport::Ended;
                     return Task::batch([end, shown]);
@@ -4943,6 +5045,9 @@ impl App {
         self.lastfm.new_song();
         self.cancel_restore();
         self.loading.leave();
+        self.upcoming_song = None;
+        self.handoffs.leave();
+        self.mixing = None;
         self.station = None;
         self.services.engine.stop();
         self.transport = Transport::Idle;
@@ -4959,6 +5064,11 @@ impl App {
         }
         // Any explicit play action supersedes a startup restore.
         self.cancel_restore();
+        // A late station reply must not advance a second time after Next
+        // (or a new selection) already started a song.
+        if let Some(station) = self.station.as_mut() {
+            station.play_when_loaded = false;
+        }
         let end_reason_type = if self.transport == Transport::Ended {
             7
         } else {
@@ -6046,6 +6156,28 @@ mod account_sync_tests {
         }
     }
 
+    #[test]
+    fn unchanged_playlist_polls_preserve_weak_and_strong_readers() {
+        let mut shown = Arc::new(
+            (0..1852)
+                .map(|i| track(&i.to_string(), "Song", 1000))
+                .collect::<Vec<_>>(),
+        );
+        let mut page = shown[..100].to_vec();
+        let observer = Arc::downgrade(&shown);
+        assert!(!playlist_prefix_changed(&mut shown, &page));
+        assert!(Arc::ptr_eq(&shown, &observer.upgrade().unwrap()));
+
+        let reader = shown.clone();
+        assert!(!playlist_prefix_changed(&mut shown, &page));
+        assert!(Arc::ptr_eq(&shown, &reader));
+        page[99].info.unavailable = true;
+        assert!(playlist_prefix_changed(&mut shown, &page));
+        page[99] = page[98].clone();
+        assert!(playlist_prefix_changed(&mut shown, &page));
+        assert!(Arc::ptr_eq(&shown, &reader));
+    }
+
     #[tokio::test]
     async fn rotating_cover_signatures_do_not_download_a_long_playlist_again() {
         let (mut app, _) = App::new(crate::glass::preview_tests::services().await);
@@ -6074,6 +6206,12 @@ mod account_sync_tests {
         }));
         let generation = app.detail_generation;
         let mut first = app.detail_tracks[..100].to_vec();
+        let observer = Arc::downgrade(&app.detail_tracks);
+        sync_first_page(&mut app, playlist.clone(), first.clone()).await;
+        let reader = observer
+            .upgrade()
+            .expect("the view still sees the open list");
+        assert!(Arc::ptr_eq(&reader, &app.detail_tracks));
         playlist.artwork = art("second");
         first[0].artwork = art("second");
         sync_first_page(&mut app, playlist.clone(), first.clone()).await;
@@ -6081,6 +6219,7 @@ mod account_sync_tests {
         assert_eq!(app.detail_generation, generation);
         assert_eq!(app.detail_artwork, art("second"));
         assert_eq!(app.detail_tracks[0].artwork, art("second"));
+        assert_eq!(reader[0].artwork, art("first"));
         assert_eq!(app.playlists[0].artwork, art("second"));
         assert!(!app.account_sync_changed);
 

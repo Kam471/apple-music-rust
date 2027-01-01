@@ -7219,6 +7219,32 @@ pt Continuam sozinhas depois desta música
 ko 이 노래 다음에 자동으로 이어집니다
 tr Bu şarkıdan sonra kendiliğinden devam eder
 
+Avoid Artist Repeats
+it Distanzia gli artisti
+zh-Hans 避免连续播放同一艺人的歌曲
+zh-Hant 避免連續播放同一藝人的歌曲
+ja 同じアーティストの連続再生を避ける
+es Evitar repetir artistas
+fr Espacer les artistes
+de Künstlerwechsel bevorzugen
+ru Не повторять исполнителей
+pt Evitar repetir artistas
+ko 같은 아티스트 연속 재생 피하기
+tr Sanatçı Tekrarını Önle
+
+Next time you shuffle, keep songs by the same artist apart when possible.
+it Alla prossima riproduzione casuale, separa quando possibile i brani dello stesso artista.
+zh-Hans 下次随机播放时，尽量将同一艺人的歌曲隔开。
+zh-Hant 下次隨機播放時，盡量將同一藝人的歌曲隔開。
+ja 次にシャッフルするとき、同じアーティストの曲ができるだけ続かないようにします。
+es La próxima vez que uses el modo aleatorio, intenta separar las canciones del mismo artista.
+fr À la prochaine lecture aléatoire, espacez autant que possible les titres du même artiste.
+de Bei der nächsten Zufallswiedergabe Titel derselben Person oder Band nach Möglichkeit trennen.
+ru При следующем перемешивании по возможности разделять песни одного исполнителя.
+pt Na próxima reprodução aleatória, separe as músicas do mesmo artista sempre que possível.
+ko 다음에 임의 재생할 때 같은 아티스트의 곡을 가급적 떨어뜨려 놓습니다.
+tr Sonraki karıştırmada aynı sanatçının parçalarını mümkün olduğunca ayrı çal.
+
 Similar Songs
 it Brani simili
 zh-Hans 相似歌曲
@@ -7803,6 +7829,19 @@ ru Авто
 pt Automático
 ko 자동
 tr Otomatik
+
+Auto follows your Mac.
+it Automatico segue quello del Mac.
+zh-Hans “自动”会跟随 Mac。
+zh-Hant 「自動」會跟隨 Mac。
+ja 「自動」はMacの設定に従います。
+es Automático sigue a tu Mac.
+fr Automatique suit votre Mac.
+de „Automatisch“ folgt deinem Mac.
+ru «Авто» следует настройке Mac.
+pt Automático segue o Mac.
+ko ‘자동’은 Mac 설정을 따릅니다.
+tr Otomatik tema Mac ayarlarına göre değişir.
 
 Auto follows Windows.
 it Automatico segue quello di Windows.
@@ -12150,6 +12189,19 @@ pt Outra app está a usar o dispositivo: feche-a, depois pause e volte a tocar.
 ko 다른 앱이 기기를 사용 중입니다. 그 앱을 닫은 다음 일시 정지했다가 다시 재생하세요.
 tr Başka bir uygulama aygıtı kullanıyor; kapatın, ardından duraklatıp tekrar çalın.
 
+Bluetooth compresses the sound, so it can't arrive intact. Other apps can use the device too.
+it Il Bluetooth comprime il suono, che quindi non può arrivare intatto. Anche le altre app possono usare il dispositivo.
+zh-Hans 蓝牙会压缩声音，因此无法原样传送。其他应用也可以使用此设备。
+zh-Hant 藍牙會壓縮聲音，因此無法原樣傳送。其他 App 也可以使用此裝置。
+ja Bluetoothは音声を圧縮するため、元のままでは届きません。ほかのアプリもこのデバイスを使用できます。
+es El Bluetooth comprime el sonido, así que no puede llegar intacto. Las demás apps también pueden usar el dispositivo.
+fr Le Bluetooth compresse le son, qui ne peut donc pas arriver intact. Les autres apps peuvent aussi utiliser l’appareil.
+de Bluetooth komprimiert den Ton, daher kann er nicht unverändert ankommen. Andere Apps können das Gerät ebenfalls benutzen.
+ru Bluetooth сжимает звук, поэтому он не может дойти без изменений. Другие приложения тоже могут использовать это устройство.
+pt O Bluetooth comprime o som, por isso não pode chegar intacto. As outras apps também podem usar o dispositivo.
+ko Bluetooth는 소리를 압축하므로 원본 그대로 전달될 수 없습니다. 다른 앱도 이 기기를 사용할 수 있습니다.
+tr Bluetooth sesi sıkıştırır, bu yüzden ses olduğu gibi ulaşamaz. Diğer uygulamalar da aygıtı kullanabilir.
+
 Windows doesn't let apps use this device alone. In its properties, under Advanced, allow exclusive control.
 it Windows non permette alle app di usare da sole questo dispositivo. Nelle sue proprietà, in Avanzate, consenti il controllo esclusivo.
 zh-Hans Windows 不允许应用独占此设备。请在设备属性的“高级”中允许独占控制。
@@ -13553,6 +13605,19 @@ ru Окно
 pt Janela
 ko 윈도우
 tr Pencere
+
+Mini Player
+it Mini player
+zh-Hans 迷你播放程序
+zh-Hant 迷你播放器
+ja ミニプレーヤー
+es Minirreproductor
+fr Mini-lecteur
+de Mini-Player
+ru Мини-плеер
+pt Mini-leitor
+ko 미니 플레이어
+tr Mini Çalar
 
 Show Window
 it Mostra finestra

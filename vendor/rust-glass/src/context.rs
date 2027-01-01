@@ -229,6 +229,9 @@ pub enum HostCommand {
     Drag,
     /// Start an interactive window resize.
     Resize(winit::window::ResizeDirection),
+    /// Make the window small, of this size, and keep it above the others, or give
+    /// it back the size and place it had.
+    Mini(Option<Vec2>),
     /// Hide the window. The app keeps running and can show it again.
     Hide,
     /// Show the window and bring it to the front.
@@ -2014,6 +2017,12 @@ impl Context {
     /// the size and place it had.
     pub fn fullscreen_window(&mut self, on: bool) {
         self.host_commands.push(HostCommand::Fullscreen(on));
+    }
+
+    /// Makes the window small, of `size` points, and keeps it above the others.
+    /// `None` gives it back the size and place it had.
+    pub fn mini_window(&mut self, size: Option<Vec2>) {
+        self.host_commands.push(HostCommand::Mini(size));
     }
 
     /// Shows or removes the title bar and frame of the system.

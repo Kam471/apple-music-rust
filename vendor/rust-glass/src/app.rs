@@ -13,7 +13,7 @@ use winit::event::{ElementState, Ime, MouseButton, MouseScrollDelta, WindowEvent
 use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop, EventLoopProxy};
 use winit::keyboard::{Key as WKey, NamedKey};
 use winit::window::Theme as WinitTheme;
-use winit::window::{CursorIcon, Window, WindowId};
+use winit::window::{CursorIcon, Window, WindowId, WindowLevel};
 
 use crate::color::Color;
 use crate::clipboard::Clipboard;
@@ -355,6 +355,16 @@ struct Host<A: App> {
     show_deadline: Option<Instant>,
     /// The minimum size last given to the window, from the content.
     min_applied: Option<Vec2>,
+    /// The window before it was made small.
+    before_mini: Option<Spot>,
+    /// Where the small window was last.
+    mini_at: Option<LogicalPosition<f64>>,
+}
+
+/// A size and a place on the desktop, in points.
+struct Spot {
+    size: LogicalSize<f64>,
+    position: Option<LogicalPosition<f64>>,
 }
 
 /// How a hidden window was on screen.
@@ -549,6 +559,8 @@ pub fn run(options: Options, app: impl App + 'static) -> Result<(), String> {
         show_pending: false,
         show_deadline: None,
         min_applied: None,
+        before_mini: None,
+        mini_at: None,
     };
     el.run_app(&mut host).map_err(|e| e.to_string())?;
     match host.error {
@@ -1071,10 +1083,51 @@ impl<A: App> Host<A> {
                         let _ = l.window.drag_resize_window(direction);
                     }
                 }
+                HostCommand::Mini(size) => self.mini(size),
                 HostCommand::Hide => self.hide(),
                 HostCommand::Show => self.show(el),
             }
         }
+    }
+
+    fn mini(&mut self, size: Option<Vec2>) {
+        let Some(live) = &self.live else { return };
+        let window = &live.window;
+        let place = || {
+            let at = window.outer_position().ok()?;
+            Some(at.to_logical::<f64>(window.scale_factor()))
+        };
+        if let Some(size) = size {
+            let at = if self.before_mini.is_none() {
+                self.before_mini = Some(Spot {
+                    size: window.inner_size().to_logical(window.scale_factor()),
+                    position: place(),
+                });
+                window.set_min_inner_size(None::<LogicalSize<f64>>);
+                window.set_resizable(false);
+                window.set_window_level(WindowLevel::AlwaysOnTop);
+                let old = self.mini_at.filter(|at| on_a_monitor(window, *at));
+                old.or_else(|| top_right(window, size))
+            } else {
+                place()
+            };
+            let _ = window.request_inner_size(LogicalSize::new(size.x, size.y));
+            if let Some(at) = at {
+                window.set_outer_position(at);
+            }
+        } else if let Some(before) = self.before_mini.take() {
+            self.mini_at = place();
+            window.set_window_level(WindowLevel::Normal);
+            window.set_resizable(true);
+            let _ = window.request_inner_size(before.size);
+            if let Some((w, h)) = self.options.min_size {
+                window.set_min_inner_size(Some(LogicalSize::new(w, h)));
+            }
+            if let Some(at) = before.position {
+                window.set_outer_position(at);
+            }
+        }
+        self.redraw = true;
     }
 
     fn key(&mut self, k: &WKey) -> Option<Key> {
@@ -1452,6 +1505,25 @@ impl<A: App> ApplicationHandler<HostEvent> for Host<A> {
 fn on_wayland(window: &Window) -> bool {
     use winit::raw_window_handle::{HasWindowHandle, RawWindowHandle};
     window.window_handle().is_ok_and(|handle| matches!(handle.as_raw(), RawWindowHandle::Wayland(_)))
+}
+
+/// Whether a window at `at` would show on one of the monitors.
+fn on_a_monitor(window: &Window, at: LogicalPosition<f64>) -> bool {
+    window.available_monitors().any(|m| {
+        let from = m.position().to_logical::<f64>(m.scale_factor());
+        let size = m.size().to_logical::<f64>(m.scale_factor());
+        (from.x..from.x + size.width - 40.0).contains(&at.x)
+            && (from.y..from.y + size.height - 40.0).contains(&at.y)
+    })
+}
+
+/// The corner of the monitor under the menu bar, for a window of `size`.
+fn top_right(window: &Window, size: Vec2) -> Option<LogicalPosition<f64>> {
+    let m = window.current_monitor()?;
+    let from = m.position().to_logical::<f64>(m.scale_factor());
+    let wide = m.size().to_logical::<f64>(m.scale_factor()).width;
+    let x = from.x + wide - f64::from(size.x) - 20.0;
+    Some(LogicalPosition::new(x, from.y + 56.0))
 }
 
 /// Center the window on its monitor, optionally reducing it to fit.

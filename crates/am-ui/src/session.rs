@@ -102,6 +102,9 @@ pub struct SessionState {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub progress_id: Option<u64>,
     pub shuffle: bool,
+    /// A preference for future shuffles, even when the queue does not resume.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub space_artists: bool,
     pub unshuffled: Option<Vec<Track>>,
     pub repeat: Repeat,
     pub transport: SessionTransport,
@@ -128,6 +131,7 @@ impl Default for SessionState {
             position_ms: 0,
             progress_id: None,
             shuffle: false,
+            space_artists: false,
             unshuffled: None,
             repeat: Repeat::Off,
             transport: SessionTransport::Idle,
@@ -332,6 +336,7 @@ mod tests {
             window_size: Some((1200.0, 800.0)),
             screen: Screen::Playlist("p.1".into()),
             queue_index: 99,
+            space_artists: true,
             collapsed_sections: [SidebarSection::Downloads, SidebarSection::Playlists].into(),
             position_ms: 42_000,
             transport: SessionTransport::Paused,
@@ -343,6 +348,12 @@ mod tests {
         assert_eq!(decoded.window_size, state.window_size);
         assert_eq!(decoded.screen, state.screen);
         assert_eq!(decoded.collapsed_sections, state.collapsed_sections);
+        assert!(decoded.space_artists);
+        let old: SessionState = serde_json::from_str("{}").unwrap();
+        assert!(!old.space_artists);
+        assert!(!serde_json::to_string(&old)
+            .unwrap()
+            .contains("space_artists"));
         assert_eq!(decoded.queue_index, 0);
         assert_eq!(decoded.position_ms, 42_000);
         assert_eq!(decoded.transport, SessionTransport::Paused);

@@ -283,7 +283,7 @@ impl GlassApp {
         ui.space(6.0);
         self.drag_rows.clear();
         if let Some(drag) = &mut self.track_drag {
-            if drag.playlist != page_key(app) || drag.from >= tracks.len() {
+            if drag.playlist != page_key(app, drag.from) || drag.from >= tracks.len() {
                 self.track_drag = None;
             } else if let Some(pointer) = ui.ctx.input.pointer {
                 let delta = drag.auto_scroll(ui.available(), pointer.y, ui.ctx.dt);
