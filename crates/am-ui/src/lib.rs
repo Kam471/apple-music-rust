@@ -1278,6 +1278,7 @@ pub struct App {
     /// The song the link of the open album was about.
     linked_song: Option<String>,
     upcoming_song: Option<transition::Upcoming>,
+    handoffs: transition::handoff::Handoffs,
     /// How long the end of a song and the beginning of the next have been heard
     /// together.
     mixing: Option<Duration>,
@@ -1648,6 +1649,7 @@ impl App {
             sound: Default::default(),
             linked_song: None,
             upcoming_song: None,
+            handoffs: Default::default(),
             download_progress: HashMap::new(),
             download_pending: HashSet::new(),
             download_removing: HashSet::new(),
@@ -3731,7 +3733,7 @@ impl App {
                     self.loading.answered();
                     let decoded = self.ruled(&track.id.0, decoded);
                     let label = decoded.describe();
-                    self.lastfm.expect_deck(label.clone());
+                    let retry = self.opening_source(&label);
                     self.services
                         .engine
                         .set_effect(self.effect_for(Some(&track)));
@@ -3747,7 +3749,7 @@ impl App {
                     // The player says what plays: older notices end here.
                     self.status = None;
                     self.position_ms = restoring.as_ref().map_or(0, |pending| pending.position_ms);
-                    let played = if restoring.is_some() {
+                    let played = if restoring.is_some() || retry {
                         Task::none()
                     } else {
                         Task::batch([self.record_play(&track, label), self.expect_similar(&track)])
@@ -3770,7 +3772,7 @@ impl App {
                 self.loading.leave();
                 let rules = self.engine_rules(&track.id.0);
                 let label = path.display().to_string();
-                self.lastfm.expect_deck(label.clone());
+                let retry = self.opening_source(&label);
                 self.services
                     .engine
                     .set_effect(self.effect_for(Some(&track)));
@@ -3787,7 +3789,7 @@ impl App {
                 // The player says what plays: older notices end here.
                 self.status = None;
                 self.position_ms = restoring.as_ref().map_or(0, |pending| pending.position_ms);
-                let played = if restoring.is_some() {
+                let played = if restoring.is_some() || retry {
                     Task::none()
                 } else {
                     Task::batch([self.record_play(&track, label), self.expect_similar(&track)])
@@ -3831,6 +3833,7 @@ impl App {
                 }
                 match self.transport {
                     Transport::Playing => {
+                        self.handoffs.pause_pending = true;
                         self.services.engine.pause();
                     }
                     Transport::Ended | Transport::Idle => {
@@ -3846,12 +3849,16 @@ impl App {
                         }
                         self.services.engine.play();
                     }
-                    Transport::Paused => self.services.engine.play(),
+                    Transport::Paused => {
+                        self.handoffs.pause_pending = false;
+                        self.services.engine.play();
+                    }
                 }
             }
             Message::Pause => {
                 self.cancel_restore();
                 if !self.stop_loading() {
+                    self.handoffs.pause_pending = true;
                     self.services.engine.pause();
                 }
             }
@@ -4166,7 +4173,7 @@ impl App {
                 }
                 tasks.extend(self.follow_lastfm());
                 tasks.push(self.poll_connect());
-                self.sync_preloader();
+                self.sync_preload_window();
                 self.follow_diagnostics();
                 tasks.extend(self.follow_library_rules());
                 tasks.extend(self.keep_reached());
@@ -4751,6 +4758,16 @@ impl App {
     /// The returned task must be spawned by the caller: dropping it would leave the
     /// UI on the next track while the engine keeps playing the old one (or nothing).
     fn apply_engine_event(&mut self, event: Event) -> Task<Message> {
+        // Tick can already have drained a whole batch from the previous
+        // source, including its final position or another end event.
+        if self.handoffs.waiting()
+            && !matches!(
+                event,
+                Event::Warning(_) | Event::Error(_) | Event::OutputFailed(_)
+            )
+        {
+            return Task::none();
+        }
         // The player shows another device: what is left of the song that was
         // here must not change it.
         if self.is_remote_controlling() {
@@ -4818,6 +4835,7 @@ impl App {
                 self.silence_if_closed();
                 self.suppress_track_end = false;
                 if transport == Transport::Paused {
+                    self.handoffs.pause_pending = false;
                     self.stay_awake();
                 }
             }
@@ -4851,8 +4869,15 @@ impl App {
             }
             Event::NextStarted { id } => return self.next_song_started(&id),
             Event::NextMissing { id } => {
-                let track = self.now.clone().filter(|now| now.id.0 == id);
-                return track.map_or_else(Task::none, |track| self.load_song(track));
+                if self.handoffs.missing(&id) {
+                    self.listening_time.interrupt();
+                    self.lastfm.interrupt();
+                    if self.transport == Transport::Paused || self.handoffs.pause_pending {
+                        self.transport = Transport::Ended;
+                    } else if let Some(track) = self.now.clone() {
+                        return self.load_song(track);
+                    }
+                }
             }
             Event::Mixing(since) => self.mixing = since,
             Event::Prepared {
@@ -4860,6 +4885,9 @@ impl App {
                 quality,
                 path,
             } => {
+                if !self.handoffs.prepared(&label) {
+                    return Task::none();
+                }
                 self.listening_time.prepared(&label);
                 self.lastfm.deck_ready(&label);
                 self.path = path;
@@ -4897,9 +4925,15 @@ impl App {
                 self.lastfm.new_song();
                 self.skipped = 0;
                 let end = self.finish_activity(7);
-                if self.ends_with_song() {
-                    // Play begins the next one.
-                    let next = self.advance();
+                let stop = self.ends_with_song();
+                if stop || self.transport == Transport::Paused || self.handoffs.pause_pending {
+                    // An end that raced with Pause, including a cancelled
+                    // handoff, must not start playing again on its own.
+                    let next = if !stop && self.repeat == Repeat::One {
+                        self.now.clone()
+                    } else {
+                        self.advance()
+                    };
                     let shown = next.map_or_else(Task::none, |next| self.show_song(&next));
                     self.transport = Transport::Ended;
                     return Task::batch([end, shown]);
@@ -4993,6 +5027,9 @@ impl App {
         self.lastfm.new_song();
         self.cancel_restore();
         self.loading.leave();
+        self.upcoming_song = None;
+        self.handoffs.leave();
+        self.mixing = None;
         self.station = None;
         self.services.engine.stop();
         self.transport = Transport::Idle;
