@@ -314,6 +314,11 @@ impl Graphics {
     }
 }
 
+/// The most lines drawn on a TV, which scales them up to its own. The GPU of most TVs is made to
+/// show films: at 1080 lines or more it can't follow a page that scrolls.
+#[cfg(target_os = "android")]
+const TV_LINES: u32 = 720;
+
 struct Host<A: App> {
     app: A,
     ctx: Context,
@@ -525,6 +530,11 @@ pub fn run(options: Options, app: impl App + 'static) -> Result<(), String> {
     let mut ctx = Context::new();
     #[cfg(target_os = "android")]
     {
+        if tv {
+            // Few TVs can time a frame, which `Quality::Auto` needs.
+            ctx.quality = crate::Quality::Low;
+            ctx.solid_glass = true;
+        }
         ctx.remote = tv;
         ctx.screen_keyboard = !tv;
     }
@@ -826,6 +836,15 @@ impl<A: App> Host<A> {
         if width == 0 || height == 0 || !self.restore_graphics() {
             return;
         }
+        #[cfg(target_os = "android")]
+        let (width, height, shrink) = if self.ctx.remote && height > TV_LINES {
+            let shrink = TV_LINES as f32 / height as f32;
+            ((width as f32 * shrink).round() as u32, TV_LINES, shrink)
+        } else {
+            (width, height, 1.0)
+        };
+        #[cfg(not(target_os = "android"))]
+        let shrink = 1.0;
         let Some(live) = &mut self.live else { return };
         let Some(g) = &mut live.graphics else { return };
         if (width, height) != (g.config.width, g.config.height) {
@@ -855,7 +874,7 @@ impl<A: App> Host<A> {
             self.redraw = true;
             return;
         }
-        let ppp = live.window.scale_factor() as f32 * self.ctx.zoom;
+        let ppp = live.window.scale_factor() as f32 * self.ctx.zoom * shrink;
         let size = vec2(width as f32, height as f32) / ppp;
         let events = std::mem::take(&mut self.events);
         let time = (now - self.start).as_secs_f64();
@@ -988,7 +1007,7 @@ impl<A: App> Host<A> {
         }
         self.was_animating = self.ctx.wants_repaint();
         // A device that gave out during this frame is replaced on the next.
-        self.redraw |= self.was_animating || g.gpu.lost();
+        self.redraw |= self.was_animating || g.gpu.lost() || g.renderer.glass_behind();
         self.wake_at =
             self.ctx.repaint_deadline().map(|at| self.start + Duration::from_secs_f64(at.max(0.0)));
         self.sync_window_theme();

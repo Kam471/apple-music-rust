@@ -142,6 +142,7 @@ impl GlassApp {
             .now
             .as_ref()
             .and_then(super::player::motion_key)
+            .filter(|_| !ui.ctx.remote)
             .and_then(|key| self.motion_cover(ui.ctx, &key, area.width()));
         let radius = if area.width() > 100.0 { 14.0 } else { 8.0 };
         ui.painter().shadow(

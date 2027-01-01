@@ -304,7 +304,11 @@ impl GlassApp {
         self.request_card_artwork(visible, item.artwork.as_ref());
         if let Some(motion) = item.motion.as_deref().filter(|_| visible) {
             let side = response.rect.width();
-            if let Some(frame) = self.motion_cover(ui.ctx, motion, side) {
+            let frame = self
+                .card_moves(ui.ctx, motion, response.focused)
+                .then(|| self.motion_cover(ui.ctx, motion, side))
+                .flatten();
+            if let Some(frame) = frame {
                 let min = response.rect.min;
                 let area = rect(min.x, min.y, side, side);
                 widgets::cover(ui, area, Some(frame), rounded::COVER, app.dark);
