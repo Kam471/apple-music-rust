@@ -251,7 +251,49 @@ fn push_folders<'a>(
     depth: usize,
     row: &dyn Fn(&'a am_core::Playlist, usize) -> Entry<'a>,
 ) {
-    for folder in &app.playlist_folders {
+    let mut find = folder_members(app.playlists.iter());
+    push_folder_rows(
+        entries,
+        &app.playlist_folders,
+        open,
+        parent,
+        depth,
+        &mut |id, depth| find(id).map(|playlist| row(playlist, depth)),
+    );
+}
+
+/// Share one borrowed index across all levels. A closed folder tree never
+/// reads the playlists or allocates the index.
+fn folder_members<'a>(
+    mut playlists: impl Iterator<Item = &'a am_core::Playlist>,
+) -> impl FnMut(&str) -> Option<&'a am_core::Playlist> {
+    let mut by_id = std::collections::HashMap::new();
+    move |id| {
+        if let Some(&playlist) = by_id.get(id) {
+            return Some(playlist);
+        }
+        // Stop as soon as the requested row is known. Each later lookup
+        // can resume from here, including in a different folder.
+        for playlist in playlists.by_ref() {
+            let key = playlist.id.as_str();
+            by_id.entry(key).or_insert(playlist);
+            if key == id {
+                return Some(playlist);
+            }
+        }
+        None
+    }
+}
+
+fn push_folder_rows<'a>(
+    entries: &mut Vec<Entry<'a>>,
+    folders: &[am_core::PlaylistFolder],
+    open: &HashSet<String>,
+    parent: Option<&str>,
+    depth: usize,
+    row: &mut dyn FnMut(&str, usize) -> Option<Entry<'a>>,
+) {
+    for folder in folders {
         if folder.parent.as_deref() != parent {
             continue;
         }
@@ -265,10 +307,10 @@ fn push_folders<'a>(
         if !is_open {
             continue;
         }
-        push_folders(entries, app, open, Some(&folder.id), depth + 1, row);
+        push_folder_rows(entries, folders, open, Some(&folder.id), depth + 1, row);
         for id in &folder.playlists {
-            if let Some(playlist) = app.playlists.iter().find(|p| p.id.0 == *id) {
-                entries.push(row(playlist, depth + 1));
+            if let Some(entry) = row(id, depth + 1) {
+                entries.push(entry);
             }
         }
     }
@@ -1055,6 +1097,48 @@ fn caption_buttons(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn nested_folder_members_share_one_lazy_lookup() {
+        let (mut playlists, mut folders) = crate::glass::preview_tests::filed_playlists();
+        let mut duplicate = playlists[0].clone();
+        duplicate.name = "Later copy".into();
+        playlists.push(duplicate);
+        folders[0]
+            .playlists
+            .extend(["missing", "p.1"].map(String::from));
+        let reads = std::cell::Cell::new(0usize);
+        let mut find = folder_members(playlists.iter().inspect(|_| reads.set(reads.get() + 1)));
+        assert_eq!(reads.get(), 0);
+        for _ in 0..2 {
+            assert_eq!(find("p.1").unwrap().name, "Mix");
+            assert_eq!(reads.get(), 1);
+        }
+        let mut rows = |open: &[&str]| {
+            let mut listed = Vec::new();
+            let open = open.iter().map(|id| id.to_string()).collect();
+            push_folder_rows(
+                &mut Vec::new(),
+                &folders,
+                &open,
+                None,
+                0,
+                &mut |id, depth| {
+                    let p = find(id)?;
+                    listed.push((p.id.as_str(), p.name.as_str(), depth));
+                    None
+                },
+            );
+            listed
+        };
+        assert!(rows(&["p.2000"]).is_empty());
+        assert_eq!(reads.get(), 1);
+        assert_eq!(
+            rows(&["p.decades", "p.2000"]),
+            [("p.2", "Mix", 2), ("p.1", "Mix", 1), ("p.1", "Mix", 1)]
+        );
+        assert_eq!(reads.get(), playlists.len());
+    }
 
     #[tokio::test]
     async fn the_sidebar_shows_one_row_per_linked_playlist_in_either_load_order() {

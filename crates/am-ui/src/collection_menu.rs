@@ -22,6 +22,7 @@ pub enum CollectionMessage {
         id: String,
     },
     AddedToLibrary {
+        account: u64,
         id: String,
         result: Result<(), String>,
     },
@@ -56,13 +57,16 @@ impl App {
     }
 
     pub(crate) fn update_collection_menu(&mut self, message: CollectionMessage) -> Task<Message> {
+        if !self.library_items.accepts(&message) {
+            return Task::none();
+        }
         match message {
             CollectionMessage::Library(message) => return self.update_library_items(message),
             CollectionMessage::AddToLibrary { kind, id } => {
                 // Shown as added at once; a refusal takes it back.
-                if !self.library_items.start_adding(&id) {
+                let Some(account) = self.library_items.start_adding(&id) else {
                     return Task::none();
-                }
+                };
                 let catalog = self.services.catalog.clone_refs();
                 let sent = id.clone();
                 return Task::perform(
@@ -73,11 +77,15 @@ impl App {
                             .map_err(|e| e.to_string())
                     },
                     move |result| {
-                        Message::Collection(CollectionMessage::AddedToLibrary { id, result })
+                        Message::Collection(CollectionMessage::AddedToLibrary {
+                            account,
+                            id,
+                            result,
+                        })
                     },
                 );
             }
-            CollectionMessage::AddedToLibrary { id, result } => {
+            CollectionMessage::AddedToLibrary { id, result, .. } => {
                 return self.added_to_apple_library(&id, result);
             }
             CollectionMessage::QueueNext(tracks) => {

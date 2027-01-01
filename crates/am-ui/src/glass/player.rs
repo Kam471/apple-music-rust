@@ -785,7 +785,7 @@ pub(super) fn bare_button(ui: &mut Ui, name: &str, enabled: bool) -> (Rect, Colo
 
 /// The glass of the bar, tinted with the color of the song. As `clear` grows
 /// it gives way to a faint dark glass that keeps the light of the page.
-fn bar_material(dark: bool, clear: f32) -> Material {
+pub(super) fn bar_material(dark: bool, clear: f32) -> Material {
     let mut material = theme::regular(dark);
     // An opaque bar stays so: there is no blur to see through it with.
     let clear = if theme::solid() { 0.0 } else { clear };
