@@ -245,6 +245,10 @@ pub fn parse_media(text: &str) -> MediaPlaylist {
             continue;
         }
         if let Some(rest) = line.strip_prefix("#EXT-X-KEY:") {
+            if attribute(rest, "METHOD").as_deref() == Some("NONE") {
+                current_key = None;
+                continue;
+            }
             if let Some(uri) = attribute(rest, "URI") {
                 // Non-FairPlay keys (Widevine/PlayReady data: uris) are kept out of the
                 // segment assignment: we only ever ask for skd contexts.
@@ -565,4 +569,24 @@ mod tests {
         assert_eq!(attribute(r#"URI="unclosed"#, "URI"), None);
     }
 
+    #[test]
+    fn key_method_none_clears_active_key() {
+        let text = "#EXTM3U\n\
+            #EXT-X-KEY:METHOD=SAMPLE-AES,URI=\"skd://itunes.apple.com/p1;c23\"\n\
+            #EXTINF:4.0,\nenc1.mp4\n\
+            #EXT-X-KEY:METHOD=NONE\n\
+            #EXTINF:4.0,\nclear.mp4\n\
+            #EXT-X-KEY:METHOD=SAMPLE-AES,URI=\"skd://itunes.apple.com/p2;c23\"\n\
+            #EXTINF:4.0,\nenc2.mp4\n";
+        let playlist = parse_media(text);
+        assert_eq!(
+            playlist.segments[0].key.as_deref(),
+            Some("skd://itunes.apple.com/p1;c23")
+        );
+        assert_eq!(playlist.segments[1].key, None);
+        assert_eq!(
+            playlist.segments[2].key.as_deref(),
+            Some("skd://itunes.apple.com/p2;c23")
+        );
+    }
 }
