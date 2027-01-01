@@ -405,6 +405,16 @@ mod tests {
             assert_eq!(selected, choose(SongKey::Added));
             drop(app.app.lock().dispatch(Message::SetSongSort(selected)));
             host.settle(&mut app, 0.6);
+            let date = chrono::DateTime::from_timestamp_millis(1_600_000_000_000)
+                .unwrap()
+                .with_timezone(&chrono::Local)
+                .date_naive();
+            let spoken = format!("{} · {date}", tr("Date Added"));
+            let nodes = host.ctx.access_nodes();
+            let zephyr = nodes.iter().find(|n| n.label == "Zephyr").unwrap();
+            assert_eq!(zephyr.value.as_deref(), Some(spoken.as_str()));
+            let echo = nodes.iter().find(|n| n.label == "Echo").unwrap();
+            assert!(echo.value.is_none());
             save_preview(&host, w, h, &format!("songs-added-{w}"));
             click(&mut host, &mut app, "Zephyr");
             let (tracks, start) = std::iter::from_fn(|| rx.try_recv().ok())

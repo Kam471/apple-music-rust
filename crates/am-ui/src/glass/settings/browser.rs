@@ -206,6 +206,8 @@ fn find(query: &str) -> Vec<Hit> {
                 "Seek 5 Seconds",
                 "Volume",
                 "Mute",
+                #[cfg(windows)]
+                "Switch to Mini Player",
                 "Shuffle",
                 "Repeat",
                 "Show Current Song",
@@ -250,6 +252,7 @@ fn find(query: &str) -> Vec<Hit> {
                 "Sidebar" => "hide pages tabs menu",
                 "Blocked from Stations" => "block hide artist song radio autoplay",
                 "Mouse Side Buttons" => "back forward thumb navigation",
+                "Switch to Mini Player" => "miniplayer small window ctrl shift m",
                 "Mouse Wheel Speed" => "scroll scrolling speed sensitivity wheel",
                 "Double-Click to Play Songs" => "mouse single double click song track row select playback",
                 "Open in Full Screen" => "fullscreen window monitor",

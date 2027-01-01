@@ -64,8 +64,16 @@ pub struct Gpu {
     lost: Arc<AtomicBool>,
 }
 
+/// What the graphics card is chosen from.
+pub struct Cards {
+    pub instance: wgpu::Instance,
+    /// Asking for them takes 0.15 seconds each time.
+    #[cfg(target_os = "windows")]
+    directx: Vec<wgpu::Adapter>,
+}
+
 impl Gpu {
-    pub fn instance() -> wgpu::Instance {
+    pub fn cards() -> Cards {
         let mut desc = wgpu::InstanceDescriptor::new_without_display_handle();
         desc.backends = wgpu::Backends::PRIMARY;
         // Older TV boxes have no usable Vulkan, only OpenGL ES. The two can't
@@ -95,16 +103,31 @@ impl Gpu {
         // are not offered by wgpu on DirectX 12 and often have no Vulkan
         // driver: without OpenGL everything would be drawn by the processor.
         #[cfg(target_os = "windows")]
-        if wgpu::Backends::from_env().is_none() && only_opengl_has_a_card(has_card) {
+        if wgpu::Backends::from_env().is_none() {
+            let flags = desc.flags;
+            let instance = wgpu::Instance::new(desc.with_env());
+            let directx = pollster::block_on(instance.enumerate_adapters(wgpu::Backends::DX12));
+            if !only_opengl_has_a_card(|backends| match backends {
+                wgpu::Backends::DX12 => directx.iter().any(is_card),
+                _ => has_card(backends),
+            }) {
+                return Cards { instance, directx };
+            }
             log::info!("no graphics card for DirectX 12 or Vulkan: using OpenGL");
+            desc = wgpu::InstanceDescriptor::new_without_display_handle();
+            desc.flags = flags;
             desc.backends = wgpu::Backends::GL;
         }
-        wgpu::Instance::new(desc.with_env())
+        Cards {
+            instance: wgpu::Instance::new(desc.with_env()),
+            #[cfg(target_os = "windows")]
+            directx: Vec::new(),
+        }
     }
 
     #[cfg(not(target_os = "windows"))]
     pub fn new(
-        instance: wgpu::Instance,
+        Cards { instance }: Cards,
         surface: Option<&wgpu::Surface<'_>>,
         low_power: bool,
     ) -> Result<Self, String> {
@@ -134,26 +157,21 @@ impl Gpu {
 
     #[cfg(target_os = "windows")]
     pub fn new(
-        instance: wgpu::Instance,
+        Cards { instance, directx }: Cards,
         surface: Option<&wgpu::Surface<'_>>,
         low_power: bool,
     ) -> Result<Self, String> {
         // Only the PCs whose Intel driver is known to crash leave the usual
         // choice: a crash inside the driver cannot be caught.
-        let mut candidates = Vec::new();
-        if wgpu::Backends::from_env().is_none() {
-            candidates = usable_adapters(
-                pollster::block_on(instance.enumerate_adapters(wgpu::Backends::DX12)),
-                surface,
-            );
-            if candidates.iter().any(|adapter| {
-                let info = adapter.get_info();
-                crashes_on_vulkan(info.vendor, &info.driver)
-            }) {
-                log::warn!("the Intel driver is too old for Vulkan: using DirectX 12");
-            } else {
-                candidates.clear();
-            }
+        let mut candidates = usable_adapters(directx, surface);
+        if candidates.iter().any(|adapter| {
+            let info = adapter.get_info();
+            crashes_on_vulkan(info.vendor, &info.driver)
+        }) {
+            log::warn!("the Intel driver is too old for Vulkan: using DirectX 12");
+        } else {
+            let vulkan = pollster::block_on(instance.enumerate_adapters(wgpu::Backends::VULKAN));
+            candidates.splice(0..0, usable_adapters(vulkan, surface));
         }
         let want_low = match wgpu::PowerPreference::from_env() {
             Some(wgpu::PowerPreference::HighPerformance) => false,
@@ -322,7 +340,12 @@ fn has_card(backends: wgpu::Backends) -> bool {
     let probe = wgpu::Instance::new(desc);
     pollster::block_on(probe.enumerate_adapters(backends))
         .iter()
-        .any(|adapter| adapter.get_info().device_type != wgpu::DeviceType::Cpu)
+        .any(is_card)
+}
+
+#[cfg(target_os = "windows")]
+fn is_card(adapter: &wgpu::Adapter) -> bool {
+    adapter.get_info().device_type != wgpu::DeviceType::Cpu
 }
 
 /// Whether the Vulkan part of a graphics driver is known to crash while the
@@ -2705,7 +2728,7 @@ mod tests {
 
     #[test]
     fn a_gone_device_is_noticed() {
-        let Ok(gpu) = Gpu::new(Gpu::instance(), None, false) else { return };
+        let Ok(gpu) = Gpu::new(Gpu::cards(), None, false) else { return };
         assert!(!gpu.lost());
         gpu.device.destroy();
         let _ = gpu.device.poll(wgpu::PollType::Poll);
@@ -2714,7 +2737,7 @@ mod tests {
 
     #[test]
     fn frames_that_are_not_drawn_hold_no_memory() {
-        let Ok(gpu) = Gpu::new(Gpu::instance(), None, false) else { return };
+        let Ok(gpu) = Gpu::new(Gpu::cards(), None, false) else { return };
         // Only Vulkan and DirectX 12 say what they hold.
         let held = || gpu.device.generate_allocator_report().map(|r| r.total_allocated_bytes);
         let Some(before) = held() else { return };

@@ -106,6 +106,8 @@ mod collaborators;
 mod collection_menu;
 mod collections;
 mod connect;
+#[cfg(windows)]
+mod desktop_mini;
 mod discord;
 mod downloads;
 mod effects;
@@ -457,6 +459,8 @@ struct GlassApp {
     /// Thumbnails already asked for, so a frame does not ask twice.
     artwork_requested: RefCell<requests::Requests>,
     window: Option<WindowHandle>,
+    #[cfg(windows)]
+    desktop_mini: desktop_mini::Mini,
     window_maximized: bool,
     /// The window buttons on screen.
     window_buttons: am_config::WindowButtons,
@@ -521,6 +525,10 @@ impl GlassApp {
     /// unit used to create the window, so DPI changes do not create a second
     /// source of truth for the saved size.
     fn capture_window_size(&mut self, window: &rust_glass::winit::window::Window) {
+        #[cfg(windows)]
+        if self.desktop_mini.active() {
+            return;
+        }
         let logical = window.inner_size().to_logical::<f32>(window.scale_factor());
         let size = (logical.width, logical.height);
         if size.0.is_finite()
@@ -1772,6 +1780,11 @@ fn app_dark(ui: &Ui) -> bool {
 }
 
 impl AppTrait for GlassApp {
+    #[cfg(windows)]
+    fn window_attached(&mut self, window: std::sync::Weak<rust_glass::winit::window::Window>) {
+        self.desktop_mini.window = window;
+    }
+
     fn window_created(&mut self, window: &rust_glass::winit::window::Window) {
         tracing::info!("native window created");
         self.window = WindowHandle::of(window);
@@ -1847,6 +1860,8 @@ impl AppTrait for GlassApp {
         let size = self
             .last_window_size
             .unwrap_or((self.window_points.x, self.window_points.y));
+        #[cfg(windows)]
+        let size = self.desktop_mini.normal_size().unwrap_or(size);
         if size.0.is_finite() && size.1.is_finite() && size.0 > 0.0 && size.1 > 0.0 {
             app.window_size = Some(size);
         }
@@ -1919,6 +1934,11 @@ impl AppTrait for GlassApp {
                 ui.queue_sidebar,
             )
         };
+        #[cfg(windows)]
+        if self.desktop_mini.active() {
+            self.show_desktop_mini(ctx);
+            return;
+        }
         self.chosen_zoom = zoom_in(self.window_points, scale);
         if !self.big_player.fullscreen {
             let zoom = self.chosen_zoom;
@@ -2126,6 +2146,10 @@ impl AppTrait for GlassApp {
                 side_buttons::Scene::Page
             };
             self.follow_side_buttons(ctx, scene);
+            #[cfg(windows)]
+            if self.enter_desktop_mini(ctx) {
+                return;
+            }
             self.handle_keyboard(ctx);
         }
     }
@@ -2224,6 +2248,8 @@ pub fn run(services: Arc<Services>, link: Option<String>) -> Result<(), String> 
     let result = rust_glass::run(
         options,
         GlassApp {
+            #[cfg(windows)]
+            desktop_mini: desktop_mini::Mini::new(min_size),
             app: shared_app,
             input,
             waker,
@@ -2771,6 +2797,8 @@ pub(crate) mod preview_tests {
         app.transport = am_audio::Transport::Paused;
         let (input, _receiver) = tokio::sync::mpsc::unbounded_channel();
         GlassApp {
+            #[cfg(windows)]
+            desktop_mini: Default::default(),
             app: Arc::new(Mutex::new(app)),
             input,
             waker: Arc::new(Mutex::new(None)),
@@ -4427,6 +4455,8 @@ pub(crate) mod preview_tests {
             editable: true,
         });
         let mut app = GlassApp {
+            #[cfg(windows)]
+            desktop_mini: Default::default(),
             app: Arc::new(Mutex::new(state)),
             input,
             waker: Arc::new(Mutex::new(None)),
