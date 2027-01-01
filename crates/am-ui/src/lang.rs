@@ -219,6 +219,18 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn each_translation_key_is_defined_once() {
+        let mut seen = std::collections::HashSet::new();
+        let mut first = true;
+        for line in FILE.lines() {
+            if first && !line.is_empty() {
+                assert!(seen.insert(line), "duplicate translation key: {line}");
+            }
+            first = line.is_empty();
+        }
+    }
+
+    #[test]
     fn every_text_is_translated() {
         let mut lost = Vec::new();
         let source = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
@@ -252,6 +264,8 @@ pub(crate) mod tests {
         assert_eq!(tr("Settings"), "Ayarlar");
         assert_eq!(tr("Favourites"), "Favoriler");
         assert_eq!(tr("Downloaded|songs"), "İndirilenler");
+        assert_eq!(tr("End"), "Bitiş");
+        assert_eq!(tr("End|sleep timer"), "Son");
         assert_eq!(fill("{0} of {1} songs", &[&2, &9]), "9 şarkıdan 2 tanesi");
         assert_eq!(
             fill("Playlist “{0}” created", &[&"My Playlist"]),

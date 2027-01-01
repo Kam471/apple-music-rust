@@ -15360,7 +15360,7 @@ ja レイアウト
 es Diseño de la interfaz
 fr Disposition
 de Layout
-ru оформление
+ru Компоновка
 pt Disposição
 ko 레이아웃
 tr Düzen
@@ -15651,7 +15651,7 @@ pt Cartão
 ko 카드
 tr Kart
 
-Layout
+Layout|mini player
 it Layout
 zh-Hans 布局
 zh-Hant 排版
@@ -15716,7 +15716,7 @@ pt Bloqueio de clique transparente
 ko 클릭 통과 잠금
 tr Tıklama Geçiş Kilidi
 
-End
+End|sleep timer
 it Fine
 zh-Hans 结尾
 zh-Hant 結尾
