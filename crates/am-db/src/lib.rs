@@ -318,6 +318,31 @@ impl Db {
         Ok(id.get::<i64, _>("id"))
     }
 
+    /// Resolve a single local song by its row id, without sorting the library.
+    pub async fn local_track(&self, id: i64) -> Result<Option<LocalTrack>, DbError> {
+        sqlx::query("SELECT * FROM local_tracks WHERE id = ?1")
+            .bind(id)
+            .fetch_optional(&self.pool)
+            .await?
+            .map(row_to_track)
+            .transpose()
+    }
+
+    /// A file the editor opened or just saved, with its original import time.
+    pub async fn local_track_by_path(
+        &self,
+        path: &str,
+    ) -> Result<Option<(LocalTrack, Option<i64>)>, DbError> {
+        sqlx::query(
+            "SELECT *, unixepoch(added_at) * 1000 AS added_ms FROM local_tracks WHERE path = ?1",
+        )
+        .bind(path)
+        .fetch_optional(&self.pool)
+        .await?
+        .map(dated_track)
+        .transpose()
+    }
+
     /// All library rows, alphabetical by artist then album then disc/track.
     pub async fn list_local_tracks(&self) -> Result<Vec<LocalTrack>, DbError> {
         self.local_track_rows()
@@ -333,10 +358,7 @@ impl Db {
         self.local_track_rows()
             .await?
             .into_iter()
-            .map(|row| {
-                let added = row.try_get("added_ms")?;
-                Ok((row_to_track(row)?, added))
-            })
+            .map(dated_track)
             .collect()
     }
 
@@ -1207,6 +1229,11 @@ fn parse_download_status(value: &str) -> Result<DownloadStatus, DbError> {
     }
 }
 
+fn dated_track(row: sqlx::sqlite::SqliteRow) -> Result<(LocalTrack, Option<i64>), DbError> {
+    let added = row.try_get("added_ms")?;
+    Ok((row_to_track(row)?, added))
+}
+
 fn row_to_track(r: sqlx::sqlite::SqliteRow) -> Result<LocalTrack, DbError> {
     let codec: String = r.get("codec");
     let kind: String = r.get("sample_kind");
@@ -1236,6 +1263,7 @@ fn parse_codec(s: &str) -> Result<Codec, DbError> {
         "flac" => Codec::Flac,
         "alac" => Codec::Alac,
         "aac" => Codec::Aac,
+        "mp3" => Codec::Mp3,
         "ac3" => Codec::Ac3,
         "ec3" => Codec::Ec3,
         "pcm" => Codec::Pcm,
@@ -1301,6 +1329,46 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn local_lookup_reads_only_the_requested_song() {
+        let db = Db::open_memory().await.unwrap();
+        let saved = sample_track("Two/It’s 50% _ Live.flac");
+        let id = db.upsert_local_track(&saved).await.unwrap();
+        let other = db
+            .upsert_local_track(&sample_track("One/Live.flac"))
+            .await
+            .unwrap();
+        let expected = db
+            .local_tracks_with_dates()
+            .await
+            .unwrap()
+            .into_iter()
+            .find(|(track, _)| track.id == id)
+            .unwrap();
+        // An unknown codec elsewhere must not prevent opening this file.
+        sqlx::query("UPDATE local_tracks SET codec = 'unknown' WHERE id = ?1")
+            .bind(other)
+            .execute(&db.pool)
+            .await
+            .unwrap();
+        assert!(matches!(
+            db.local_track(other).await,
+            Err(DbError::UnknownCodec(_))
+        ));
+        assert_eq!(
+            db.local_track(id).await.unwrap().as_ref(),
+            Some(&expected.0)
+        );
+        assert_eq!(
+            db.local_track_by_path(&saved.path).await.unwrap(),
+            Some(expected)
+        );
+        assert!(db.local_track_by_path("Two/%").await.unwrap().is_none());
+        db.delete_local_track(&saved.path).await.unwrap();
+        assert_eq!(db.local_track(id).await.unwrap(), None);
+        assert_eq!(db.local_track_by_path(&saved.path).await.unwrap(), None);
+    }
+
+    #[tokio::test]
     async fn cancelling_an_acquire_keeps_the_in_memory_library() {
         let db = Db::open_memory().await.unwrap();
         db.upsert_local_track(&sample_track("/music/a.flac"))
@@ -1323,6 +1391,23 @@ mod tests {
             }
             assert_eq!(db.local_track_count().await.unwrap(), 1);
         }
+    }
+
+    #[tokio::test]
+    async fn an_mp3_local_track_round_trips() {
+        let db = Db::open_memory().await.expect("db");
+        let mut t = sample_track("/music/a.mp3");
+        t.codec = Codec::Mp3;
+        t.sample_kind = SampleKind::S16;
+        t.sample_rate = 48_000;
+        t.channels = 1;
+        t.bitrate = Some(320_000);
+        db.upsert_local_track(&t).await.expect("insert");
+        let rows = db.list_local_tracks().await.expect("list");
+        assert_eq!(rows[0].codec, Codec::Mp3);
+        assert_eq!(rows[0].sample_rate, 48_000);
+        assert_eq!(rows[0].channels, 1);
+        assert_eq!(rows[0].bitrate, Some(320_000));
     }
 
     #[tokio::test]
@@ -1368,6 +1453,48 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(rows, [(0, false)]);
+    }
+
+    #[tokio::test]
+    async fn every_codec_round_trips_through_local_tracks() {
+        let db = Db::open_memory().await.expect("db");
+        for codec in [
+            Codec::Flac,
+            Codec::Alac,
+            Codec::Aac,
+            Codec::Ac3,
+            Codec::Ec3,
+            Codec::Mp3,
+            Codec::Pcm,
+            Codec::Vorbis,
+            Codec::Opus,
+        ] {
+            let mut track = sample_track(&format!("/music/{}.audio", codec.as_str()));
+            track.codec = codec;
+            db.upsert_local_track(&track).await.expect("insert");
+        }
+        let mut got: Vec<_> = db
+            .list_local_tracks()
+            .await
+            .expect("list")
+            .into_iter()
+            .map(|t| t.codec)
+            .collect();
+        got.sort_by_key(|c| c.as_str());
+        assert_eq!(
+            got,
+            vec![
+                Codec::Aac,
+                Codec::Ac3,
+                Codec::Alac,
+                Codec::Ec3,
+                Codec::Flac,
+                Codec::Mp3,
+                Codec::Opus,
+                Codec::Pcm,
+                Codec::Vorbis,
+            ]
+        );
     }
 
     #[tokio::test]

@@ -78,7 +78,7 @@ impl GlassApp {
         });
     }
 
-    fn connect_panel(&mut self, ui: &mut Ui, app: &App, popup_id: Id) {
+    pub(super) fn connect_panel(&mut self, ui: &mut Ui, app: &App, popup_id: Id) {
         let ink = ui.surface.text_color();
         let soft = ui.surface.secondary_color();
         let accent = crate::song_tone::accent(colors::SYSTEM_BLUE);

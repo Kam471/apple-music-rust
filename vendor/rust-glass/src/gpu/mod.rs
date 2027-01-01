@@ -118,6 +118,20 @@ impl Gpu {
             desc.flags = flags;
             desc.backends = wgpu::Backends::GL;
         }
+        #[cfg(target_os = "linux")]
+        {
+            let flags = desc.flags;
+            let instance = with_a_driver(flags, |flags| {
+                let mut desc = wgpu::InstanceDescriptor::new_without_display_handle();
+                desc.backends = wgpu::Backends::PRIMARY;
+                desc.flags = flags;
+                let instance = wgpu::Instance::new(desc.with_env());
+                let found = pollster::block_on(instance.enumerate_adapters(wgpu::Backends::all()));
+                (instance, !found.is_empty())
+            });
+            Cards { instance }
+        }
+        #[cfg(not(target_os = "linux"))]
         Cards {
             instance: wgpu::Instance::new(desc.with_env()),
             #[cfg(target_os = "windows")]
@@ -320,6 +334,27 @@ impl Gpu {
         let i = self.adapter.get_info();
         format!("{} ({:?})", i.name, i.backend)
     }
+}
+
+/// Opens the graphics with `flags`, and when no driver is found also with the
+/// ones that don't declare to follow Vulkan in full, like Mesa's for the
+/// newest Apple chips. `open` tells whether it found one.
+#[cfg(any(target_os = "linux", test))]
+fn with_a_driver<T>(
+    flags: wgpu::InstanceFlags,
+    mut open: impl FnMut(wgpu::InstanceFlags) -> (T, bool),
+) -> T {
+    let (usual, found) = open(flags);
+    if found {
+        return usual;
+    }
+    let (wider, found) =
+        open(flags | wgpu::InstanceFlags::ALLOW_UNDERLYING_NONCOMPLIANT_ADAPTER);
+    if found {
+        log::warn!("only an uncertified graphics driver was found: using it");
+        return wider;
+    }
+    usual
 }
 
 /// Whether OpenGL reaches a graphics card and neither DirectX 12 nor Vulkan
@@ -2706,6 +2741,29 @@ mod tests {
         for fine in ["31.0.101.2115", "0.0.0.0", "32.0.101.5972", "", "unknown", "30.0"] {
             assert!(!crashes_on_vulkan(0x8086, fine), "{fine}");
         }
+    }
+
+    #[test]
+    fn an_uncertified_driver_is_used_only_when_there_is_no_other() {
+        let uncertified = wgpu::InstanceFlags::ALLOW_UNDERLYING_NONCOMPLIANT_ADAPTER;
+        let chosen = |finds: fn(wgpu::InstanceFlags) -> bool| {
+            let mut asked = Vec::new();
+            let used = with_a_driver(wgpu::InstanceFlags::VALIDATION, |flags| {
+                asked.push(flags);
+                (flags, finds(flags))
+            });
+            (used, asked.len())
+        };
+        let usual = wgpu::InstanceFlags::VALIDATION;
+        assert_eq!(chosen(|_| true), (usual, 1));
+        assert_eq!(
+            chosen(|flags| flags.contains(
+                wgpu::InstanceFlags::ALLOW_UNDERLYING_NONCOMPLIANT_ADAPTER
+            )),
+            (usual | uncertified, 2)
+        );
+        // Nothing at all: the error is the one of the usual choice.
+        assert_eq!(chosen(|_| false), (usual, 2));
     }
 
     #[test]

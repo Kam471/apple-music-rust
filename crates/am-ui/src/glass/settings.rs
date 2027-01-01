@@ -225,6 +225,29 @@ pub(super) fn button(ui: &mut Ui, title: &str, text: &str, label: &str) -> bool 
     })
 }
 
+fn keep_history(ui: &mut Ui, current: crate::HistoryLimit) -> Option<crate::HistoryLimit> {
+    use crate::HistoryLimit::{Days30, Days365, Days90, Forever};
+    let limits = [Forever, Days365, Days90, Days30];
+    let names = [tr("Forever"), tr("365 Days"), tr("90 Days"), tr("30 Days")];
+    let mut selected = limits
+        .iter()
+        .position(|&limit| limit == current)
+        .unwrap_or(0);
+    let text = tr("How long to keep plays and listening statistics on this PC.");
+    let title = tr("Keep History");
+    let changed = row(ui, title, text, 150.0, |ui, width| {
+        let first = ui.ctx.access_nodes().len();
+        let value = names[selected];
+        let changed = ComboBox::new(&mut selected, &names).width(width).show(ui);
+        if let Some(id) = ui.ctx.access_nodes().get(first).map(|n| n.id) {
+            ui.ctx.access_label(id, format!("{title}, {value}"));
+        }
+        changed
+    });
+    let limit = limits[selected];
+    (changed && current != limit).then_some(limit)
+}
+
 /// Keep key combinations together and let translated actions wrap on the left.
 fn keyboard_shortcuts(ui: &mut Ui) {
     fn shortcut(ui: &mut Ui, name: &str, keys: &str) {
@@ -290,6 +313,8 @@ fn keyboard_shortcuts(ui: &mut Ui) {
         shortcut(ui, tr("Switch to Mini Player"), "Ctrl + Shift + M");
         shortcut(ui, tr("Shuffle"), "S");
         shortcut(ui, tr("Repeat"), "R");
+        shortcut(ui, tr("Undo Queue Edit"), &format!("{command} + Z"));
+        shortcut(ui, tr("Redo Queue Edit"), &format!("{command} + Shift + Z"));
     });
     group(ui, tr("General"), |ui| {
         shortcut(ui, tr("Show Current Song"), &format!("{command} + L"));
@@ -1145,6 +1170,13 @@ impl GlassApp {
             let labels = [tr("Off"), tr("Plays"), tr("Detailed")];
             if let Some(index) = choice(ui, tr("Listening History"), text, selected, &labels) {
                 self.send(Message::SetHistoryMode(modes[index]));
+            }
+            if let Some(limit) = keep_history(ui, app.recent.limit()) {
+                if limit == crate::HistoryLimit::Forever {
+                    self.send(Message::SetHistoryLimit(limit));
+                } else {
+                    self.confirm = Some(super::Confirm::KeepHistory(limit));
+                }
             }
             let text = tr("The plays counted on this PC.");
             if button(ui, tr("History"), text, tr("Clear")) {

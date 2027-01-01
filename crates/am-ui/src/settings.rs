@@ -200,6 +200,8 @@ impl App {
             };
             config.audio.device.clone()
         };
+        self.preloader
+            .invalidate_mismatched(&self.preload_context());
         let mode = self.open_mode();
         // The two modes call the same device in two ways; the name is what they share.
         let name = device.as_deref().and_then(|key| {
@@ -243,6 +245,8 @@ impl App {
         let same = find(name.as_deref()).or_else(|| find(key.as_deref()));
         let device = same.map(|device| device.key.clone());
         self.services.config.lock().audio.device = device.clone();
+        self.preloader
+            .invalidate_mismatched(&self.preload_context());
         self.services.engine.reconfigure(mode, device);
         if !self.is_direct() {
             return Task::none();
@@ -325,6 +329,8 @@ impl App {
                 if before == format {
                     return Task::none();
                 }
+                self.preloader
+                    .invalidate_mismatched(&self.preload_context());
                 self.sync_preloader();
                 return self.reopen_in(format);
             }
@@ -417,6 +423,11 @@ impl App {
                     self.error = Some(error.to_string());
                 }
             }
+            Message::SetHistoryLimit(limit) if limit != self.recent.limit() => {
+                self.clear_listening();
+                self.recent.set_limit(limit);
+                return self.recent.read(self.db());
+            }
             Message::ClearHistory => {
                 self.clear_listening();
                 self.played.clear();
@@ -446,11 +457,11 @@ impl App {
             Message::LoadListening if self.screen == Screen::Account => {
                 self.listening_request = self.listening_request.wrapping_add(1);
                 let request = self.listening_request;
-                let ready = self.recent.ready();
                 let db = self.db();
+                let ready = self.recent.ready(&db);
                 return Task::perform(
                     async move {
-                        ready.await;
+                        ready.await?;
                         listening_report(db, chrono::Local::now().date_naive()).await
                     },
                     move |result| Message::ListeningLoaded { request, result },
