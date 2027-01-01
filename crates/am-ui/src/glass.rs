@@ -128,6 +128,7 @@ mod mini;
 mod mini_player;
 mod motion;
 mod new_playlist;
+mod page_turn;
 mod phone;
 mod player;
 mod playlist_folders;
@@ -146,6 +147,7 @@ mod sidebar_icons;
 mod smart_playlists;
 mod song_click;
 mod song_order;
+mod song_table;
 mod sound;
 mod traffic_lights;
 mod tray;
@@ -520,6 +522,8 @@ struct GlassApp {
     queue_sidebar: queue::Sidebar,
     /// The page on screen, and how many are behind it.
     on_screen: Option<(Screen, usize)>,
+    /// The page just left, on its way out.
+    page_turn: Option<page_turn::Turn>,
     /// Where the pages left were scrolled to, for who goes back to them.
     left_at: Vec<(Screen, f32)>,
     /// Playlist waiting for the delete confirmation, if any.
@@ -1201,12 +1205,13 @@ impl GlassApp {
 
     /// All the pages share one scrolled area: a page opened now starts from its
     /// top, one reached by going back or forward from where it was left.
-    fn start_page(&mut self, ui: &mut Ui, app: &App) {
+    fn start_page(&mut self, ui: &mut Ui, app: &App, metrics: Metrics) {
         let behind = app.history.len();
         let before = self.on_screen.replace((app.screen.clone(), behind));
         let Some((before, depth)) = before.filter(|(before, _)| *before != app.screen) else {
             return;
         };
+        self.plan_turn(ui, app, (&before, depth), metrics);
         let left = scroll_offset(ui, "apple-music-page").y;
         self.left_at.retain(|(screen, _)| *screen != before);
         self.left_at.push((before, left));
@@ -2175,10 +2180,12 @@ impl AppTrait for GlassApp {
                     // While a row is carried to an edge, the page scrolls by
                     // itself: it moves the page this frame is drawn with.
                     self.scroll_for_drag(ui, &app, height, metrics);
-                    self.start_page(ui, &app);
+                    self.start_page(ui, &app, metrics);
+                    let turning = self.begin_turn(ui);
                     locate::queue_top(ui, &app);
                     if app.screen == Screen::Settings {
                         self.settings_page(ui, &app, metrics.bottom_inset);
+                        self.end_turn(ui, &app, turning);
                         return;
                     }
                     search::back_to_top(ui, &app);
@@ -2204,6 +2211,7 @@ impl AppTrait for GlassApp {
                             24.0,
                         )
                         .show(ui, |ui| self.draw_page(ui, &app, metrics));
+                    self.end_turn(ui, &app, turning);
                 },
             );
         }
@@ -2426,6 +2434,7 @@ pub fn run(services: Arc<Services>, link: Option<String>) -> Result<(), String> 
             drag_rows: Vec::new(),
             queue_sidebar: Default::default(),
             on_screen: None,
+            page_turn: None,
             left_at: Vec::new(),
             playlist_deletion: None,
             folder_question: None,
@@ -2625,6 +2634,7 @@ pub fn run_android_ui(session: &AndroidSession, link: Option<String>) -> Result<
             drag_rows: Vec::new(),
             queue_sidebar: Default::default(),
             on_screen: None,
+            page_turn: None,
             left_at: Vec::new(),
             playlist_deletion: None,
             folder_question: None,
@@ -2667,12 +2677,14 @@ pub(crate) mod preview_tests {
     mod mini;
     mod mixing_pace;
     mod narrow_player;
+    mod page_turns;
     mod preferences;
     mod queue_page;
     mod selected_label;
     mod side_buttons;
     mod smart_playlist_pages;
     mod song_menu;
+    mod song_table;
     mod square_covers;
     mod tv;
     use super::*;
@@ -2713,6 +2725,7 @@ pub(crate) mod preview_tests {
                 } else {
                     am_core::AudioBadge::Lossless
                 }),
+                composer: None,
             },
         }
     }
@@ -3010,6 +3023,7 @@ pub(crate) mod preview_tests {
             drag_rows: Vec::new(),
             queue_sidebar: Default::default(),
             on_screen: None,
+            page_turn: None,
             left_at: Vec::new(),
             playlist_deletion: None,
             folder_question: None,
@@ -3838,6 +3852,7 @@ pub(crate) mod preview_tests {
             origin: Some("Turin, Italy".into()),
             genre: Some("Electronic".into()),
             featured: Some(Featured {
+                latest: false,
                 card: card("Songs From The Motion Picture", CardLink::Album("1".into())),
                 date: "2026-04-24".into(),
                 tracks: Some(13),
@@ -3869,7 +3884,15 @@ pub(crate) mod preview_tests {
             state.artists.info = Some("Studio Aurora".into());
         }
         render(&mut app, 1207, 1100, "artist-light");
+        app.app.lock().artists.info = None;
+        // The release beside the top songs, in two to four columns.
+        app.app.lock().services.config.lock().ui.interface = am_config::InterfaceStyle::Golden;
+        render(&mut app, 1000, 1100, "artist-golden-light");
         app.app.lock().dark = true;
+        render(&mut app, 1280, 1100, "artist-golden");
+        render(&mut app, 1920, 1100, "artist-golden-wide");
+        app.app.lock().services.config.lock().ui.interface = am_config::InterfaceStyle::Classic;
+        app.app.lock().artists.info = Some("Studio Aurora".into());
 
         // The dots in the corner open the menu.
         let mut headless = Headless::new(1207, 787, 1.0).expect("GPU headless renderer");
@@ -4711,6 +4734,7 @@ pub(crate) mod preview_tests {
             drag_rows: Vec::new(),
             queue_sidebar: Default::default(),
             on_screen: None,
+            page_turn: None,
             left_at: Vec::new(),
             playlist_deletion: None,
             folder_question: None,
@@ -5004,12 +5028,14 @@ pub(crate) mod preview_tests {
         use crate::discord::Status;
         use rust_glass::input::Event;
         let services = services().await;
-        for (width, height, dark, name) in [
-            (1200, 900, true, "discord"),
-            (390, 920, false, "discord-compact"),
-            (2100, 900, true, "discord-wide"),
-            (2560, 720, false, "discord-ultrawide"),
+        for (width, height, dark, name, language) in [
+            (1200, 900, true, "discord", "en-GB"),
+            (390, 920, false, "discord-compact", "en-GB"),
+            (390, 920, true, "discord-french", "fr-FR"),
+            (2100, 900, true, "discord-wide", "en-GB"),
+            (2560, 720, false, "discord-ultrawide", "en-GB"),
         ] {
+            crate::lang::tests::only_here(language);
             let mut app = preview_app(services.clone());
             let (tx, mut sent) = tokio::sync::mpsc::unbounded_channel();
             app.input = tx;
@@ -5022,6 +5048,7 @@ pub(crate) mod preview_tests {
                 state.services.config.lock().discord = am_config::DiscordConfig {
                     enabled: true,
                     application_id: "123456789012345678".into(),
+                    lyrics: true,
                     ..Default::default()
                 };
             }
@@ -5054,6 +5081,8 @@ pub(crate) mod preview_tests {
                 tr("Album Cover"),
                 tr("Playback Progress"),
                 tr("Listen on Apple Music"),
+                tr("Show Artist"),
+                tr("Keep During Breaks"),
             ] {
                 let bounds = find(&host, title);
                 assert!(bounds.min.x >= 0.0 && bounds.max.x <= width as f32);

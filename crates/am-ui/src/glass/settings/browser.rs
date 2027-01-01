@@ -230,8 +230,15 @@ fn find(query: &str) -> Vec<Hit> {
                 super::super::connect::CONTROL_SECTION,
                 "Last.fm",
                 "Discord",
+                "Synced Lyrics",
             ],
-            Integrations => &["Pause Sharing", "Other Devices", "Last.fm", "Discord"],
+            Integrations => &[
+                "Pause Sharing",
+                "Other Devices",
+                "Last.fm",
+                "Discord",
+                "Synced Lyrics",
+            ],
             Shortcuts => &[
                 "Mouse Side Buttons",
                 "Mouse Wheel Speed",
