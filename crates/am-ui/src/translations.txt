@@ -4748,6 +4748,19 @@ pt Fixar playlist
 ko 플레이리스트 고정
 tr Çalma Listesini Sabitle
 
+Pins
+it In evidenza
+zh-Hans 置顶内容
+zh-Hant 釘選
+ja ピン留め
+es Fijados
+fr Éléments épinglés
+de Angepinnt
+ru Закрепленные
+pt Itens Fixados
+ko 고정 항목
+tr Sabitlenenler
+
 Copy Song List
 it Copia elenco brani
 zh-Hans 拷贝歌曲列表
