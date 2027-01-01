@@ -4,13 +4,14 @@ mod entries;
 mod spacing;
 pub use entries::history::Command as EditCommand;
 pub(crate) use entries::history::History;
-pub(crate) use entries::Entries;
+pub(crate) use entries::{Entries, QueuedPlaylist};
 
 use crate::lang::tr;
 use am_connect::RemoteCommand;
 use am_core::Track;
 use rand::seq::SliceRandom;
 use rand::Rng;
+use std::collections::HashSet;
 
 use crate::{App, Message, Repeat, Task};
 
@@ -193,10 +194,12 @@ impl App {
             return Task::none();
         }
         self.skipped = 0;
+        let playlist = self.opened_playlist(&tracks);
         // A normal playlist or album replaces the station continuation.
         self.station = None;
         self.queue_source = None;
         self.queue_entries.replace(tracks.len());
+        self.queue_entries.come_from(playlist);
         self.queue_history.clear();
         self.queue = tracks;
         self.queue_index = start;
@@ -206,6 +209,42 @@ impl App {
         }
         let track = self.queue[self.queue_index].clone();
         self.play(track)
+    }
+
+    /// The playlist on screen, if `tracks` are songs of it and Apple knows it.
+    fn opened_playlist(&self, tracks: &[Track]) -> Option<QueuedPlaylist> {
+        let crate::Screen::Playlist(page) = &self.screen else {
+            return None;
+        };
+        if self
+            .detail_owner
+            .as_ref()
+            .is_some_and(|owner| owner != page)
+        {
+            return None;
+        }
+        let id = if page.starts_with("db:") {
+            let linked = self
+                .local_playlists
+                .iter()
+                .find(|playlist| crate::collections::local_playlist_id(playlist.id) == *page);
+            linked?.apple_id.clone()?
+        } else {
+            page.clone()
+        };
+        // Another list can be played from beside the page.
+        let songs: HashSet<&str> = self.detail_tracks.iter().map(|t| t.id.as_str()).collect();
+        if !tracks.iter().all(|track| songs.contains(track.id.as_str())) {
+            return None;
+        }
+        let shown = self.detail_playlist.as_ref();
+        Some(QueuedPlaylist {
+            id,
+            global: shown.and_then(|playlist| playlist.share_id.clone()),
+            title: self.detail_title.clone(),
+            artwork: self.detail_artwork.clone(),
+            keys: Vec::new(),
+        })
     }
 
     /// Turns shuffle on and plays `tracks`, beginning anywhere.

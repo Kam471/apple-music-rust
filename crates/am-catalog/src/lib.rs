@@ -378,6 +378,13 @@ impl Catalog {
             }
             return container;
         }
+        // The album of the song is not what was opened.
+        if matches!(
+            container,
+            Some(am_applemusic::activity::ActivityContainer::Playlist { .. })
+        ) {
+            return container;
+        }
         if let Some(album_id) = track.album_id.as_ref() {
             return Some(am_applemusic::activity::ActivityContainer::Album(
                 album_id.0.clone(),
@@ -2456,6 +2463,25 @@ mod tests {
         let catalog = seeded().await;
         let tracks = catalog.local_album_tracks("First").await.expect("tracks");
         assert_eq!(tracks.len(), 2);
+    }
+
+    #[tokio::test]
+    async fn a_song_played_from_a_playlist_is_not_reported_from_its_album() {
+        use am_applemusic::activity::ActivityContainer::{Album, Playlist};
+        let apple = AppleClient::new(Default::default()).expect("client");
+        let mut song = library_track("1");
+        song.album_id = Some(Id::new("2"));
+        let playlist = Playlist {
+            id: "pl.mix".into(),
+            global: None,
+        };
+        for (opened, reported) in [
+            (Some(playlist.clone()), playlist),
+            (None, Album("2".into())),
+        ] {
+            let container = Catalog::resolve_activity_container(&apple, &song, opened).await;
+            assert_eq!(container, Some(reported));
+        }
     }
 
     #[tokio::test]
