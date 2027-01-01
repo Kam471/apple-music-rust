@@ -168,7 +168,8 @@ fn grid(ui: &mut Ui, month: &Month, selection: Id) -> Option<usize> {
         if available && response.clicked() {
             selected = if selected == Some(i) { None } else { Some(i) };
         }
-        if available && ui.ctx.shows_focus(id) {
+        // TV focus already moves spatially and must be free to leave the grid.
+        if available && !ui.ctx.remote && ui.ctx.shows_focus(id) {
             ui.ctx.input.take_key(Key::Space);
             for (arrow, delta) in [
                 (Key::Left, -1),

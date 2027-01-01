@@ -55,6 +55,7 @@ mod playlist_refresh;
 mod playlist_view;
 mod preferences;
 mod queue;
+mod saved_queues;
 mod search;
 mod session;
 mod settings;
@@ -876,6 +877,7 @@ pub enum Message {
     AlbumNotFound(Option<String>),
     NewPlaylist(NewPlaylistMessage),
     SmartPlaylist(smart_playlists::Change),
+    SavedQueue(saved_queues::Change),
     PlaylistCover(CoverMessage),
     SetPlaylistSort(String, playlist_view::PlaylistSort),
     /// Prefer Shuffle for a playlist without changing the current queue.
@@ -1555,6 +1557,7 @@ pub struct App {
     /// The library generation that supplied the local playlist links.
     local_playlist_generation: u64,
     smart: smart_playlists::Playlists,
+    saved_queues: saved_queues::Shelf,
     /// Visible account playlist ID to the local copy made at creation.
     playlist_links: HashMap<String, i64>,
     /// Local tracks on their way to (or just arrived in) the cloud library.
@@ -1595,6 +1598,7 @@ impl App {
         );
         let restore_library = library_cache.restore();
         let smart = smart_playlists::Playlists::load(&services, account.as_ref());
+        let saved_queues = saved_queues::Shelf::new(&services, account.as_ref());
         drop(account);
         let library_link = if web_only {
             LibraryLink::Ready
@@ -1876,6 +1880,7 @@ impl App {
             local_playlists: Vec::new(),
             local_playlist_generation: 0,
             smart,
+            saved_queues,
             playlist_links: HashMap::new(),
             removal_pending: HashSet::new(),
             uploads: std::collections::HashMap::new(),
@@ -2249,6 +2254,7 @@ impl App {
     /// Drops what was read from the account: it is another one, or none.
     fn forget_account_library(&mut self) {
         self.clear_listening();
+        self.saved_queues = Default::default();
         self.library_cache.leave();
         self.listening_time.finish(false);
         self.cover_uploads.clear();
@@ -2846,6 +2852,7 @@ impl App {
                 }
             }
             Message::SmartPlaylist(change) => return self.update_smart_playlist(change),
+            Message::SavedQueue(change) => return self.change_saved_queue(change),
             Message::PlaylistEdit(message) => return self.update_playlist_edit(message),
             Message::PlaylistFolder(message) => return self.update_playlist_folders(message),
             Message::ArtistPictures(message) => return self.update_artist_pictures(message),
@@ -4971,6 +4978,13 @@ impl App {
                 self.path.source = Some(quality);
             }
             Event::PathChanged(path) => self.path = path,
+            Event::DefaultOutputChanged => {
+                // The list of the outputs says which one it is.
+                let page = self.preferences.page;
+                if self.screen == Screen::Settings && page == Some(preferences::Page::Quality) {
+                    return Task::done(Message::LoadDevices);
+                }
+            }
             Event::Stats {
                 quality,
                 sink_format,

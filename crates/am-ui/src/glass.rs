@@ -147,6 +147,7 @@ mod song_click;
 mod song_order;
 mod sound;
 mod tray;
+mod tv;
 mod video;
 mod welcome;
 
@@ -469,6 +470,8 @@ struct GlassApp {
     turn: sound::Turn,
     waker: SharedWaker,
     pending_artwork: PendingArtwork,
+    /// Which window this is for `pending_artwork`.
+    artwork_window: u64,
     lyrics_view: lyrics::LyricsView,
     glow: glow::Glow,
     covers: artwork::ArtworkCache,
@@ -500,6 +503,7 @@ struct GlassApp {
     /// The playlist folders open in the sidebar.
     open_folders: HashSet<String>,
     big_player: big_player::BigPlayer,
+    tv: tv::Tv,
     mini_player: mini_player::MiniPlayer,
     full_screen: full_screen::FullScreen,
     mini: mini::Mini,
@@ -675,6 +679,9 @@ impl GlassApp {
     }
 
     fn upload_artwork(&mut self, ctx: &mut Context) {
+        if self.replaced() {
+            return;
+        }
         self.sweep_card_motion(ctx);
         let evicted = self.covers.next_frame(artwork::CAPACITY);
         if !evicted.is_empty() {
@@ -742,12 +749,15 @@ impl GlassApp {
         if metrics.compact {
             self.compact_account(ui, app);
         }
+        if ui.ctx.remote {
+            self.tv_settings(ui, app);
+        }
         match &app.screen {
             Screen::Home => self.draw_home(ui, app, metrics),
             Screen::Stations => self.draw_stations(ui, app, metrics),
             Screen::Browse => self.draw_browse(ui, app, metrics),
             Screen::Search => self.draw_search(ui, app, metrics),
-            Screen::Library if metrics.compact => self.draw_compact_library(ui, app, metrics),
+            Screen::Library if metrics.strips => self.draw_compact_library(ui, app, metrics),
             Screen::Library => self.draw_library(ui, app, metrics),
             Screen::Radio => self.draw_radio(ui, app, metrics),
             Screen::Downloaded => self.draw_downloaded(ui, app, metrics),
@@ -1941,7 +1951,9 @@ impl AppTrait for GlassApp {
 
     fn setup(&mut self, ctx: &mut Context) {
         tracing::info!("glass app setup");
-        *self.waker.lock() = ctx.waker();
+        if !self.replaced() {
+            *self.waker.lock() = ctx.waker();
+        }
         crate::tray::install(ctx.waker(), self.input.clone());
         if !self.install_fonts(ctx) {
             self.send(Message::LoadFonts);
@@ -2072,8 +2084,18 @@ impl AppTrait for GlassApp {
             app.screen == Screen::Queue,
             self.big_player.covers || self.welcome.shown,
         );
-        let mut metrics = Metrics::new(width - dock.reserved, height);
+        let tv = ctx.remote;
+        let mut metrics = if tv {
+            Metrics::tv(width, height, app.now.is_some())
+        } else {
+            Metrics::new(width - dock.reserved, height)
+        };
         metrics.grid_width = (metrics.content_width + dock.reserved - dock.grid).max(0.0);
+        let page_top = if tv {
+            metrics.top
+        } else {
+            phone::page_top(&app, metrics, self.window_buttons)
+        };
         ctx.theme.dark = app.dark;
         self.draw_glow(ctx, &app);
         ctx.theme.accent = crate::song_tone::fill(colors::SYSTEM_BLUE);
@@ -2124,6 +2146,10 @@ impl AppTrait for GlassApp {
 
         // Nothing of the page shows below the immersive player.
         let covered = self.big_player.covers;
+        if tv {
+            self.follow_remote(ctx, &app);
+            Self::page_begins(ctx);
+        }
         if covered {
         } else if matches!(app.screen, Screen::Lyrics) {
             self.draw_lyrics(ctx, &app, metrics);
@@ -2133,9 +2159,9 @@ impl AppTrait for GlassApp {
                 "page-content",
                 rect(
                     metrics.content_x + dock.page_offset,
-                    TITLE_BAR,
+                    page_top,
                     metrics.content_width,
-                    height - TITLE_BAR,
+                    height - page_top - metrics.bottom,
                 ),
                 |ui| {
                     ui.opacity *= dock.opacity;
@@ -2176,7 +2202,13 @@ impl AppTrait for GlassApp {
             );
         }
 
+        if tv {
+            Self::page_done(ctx);
+        }
         if covered {
+        } else if tv {
+            self.draw_tv_bar(ctx, &app, metrics);
+            self.draw_tv_sidebar(ctx, &app, height);
         } else if metrics.sidebar {
             self.draw_sidebar(ctx, &app, height);
         } else {
@@ -2185,7 +2217,7 @@ impl AppTrait for GlassApp {
         if !metrics.sidebar && !covered {
             self.draw_compact_back(ctx, &app);
         }
-        if !covered {
+        if !covered && !tv {
             if dock.reserved > 0.0 {
                 self.draw_queue_sidebar(ctx, &app, &dock);
             }
@@ -2214,6 +2246,9 @@ impl AppTrait for GlassApp {
         if self.track_drag.is_some() || self.queue_sidebar.carrying() {
             ctx.cursor = rust_glass::context::Cursor::Grab;
         }
+        if self.draw_saved_queues(ctx, &app) {
+            return;
+        }
         drop(app);
         let confirming_playlist_delete = self.draw_confirmation(ctx)
             | self.draw_playlist_deletion_confirmation(ctx)
@@ -2241,6 +2276,9 @@ impl AppTrait for GlassApp {
                 side_buttons::Scene::Page
             };
             self.follow_side_buttons(ctx, scene);
+            if tv {
+                self.remote_back(ctx, &shared.lock());
+            }
             self.handle_keyboard(ctx);
         }
     }
@@ -2343,6 +2381,7 @@ pub fn run(services: Arc<Services>, link: Option<String>) -> Result<(), String> 
             input,
             waker,
             pending_artwork,
+            artwork_window: 0,
             lyrics_view: Default::default(),
             glow: Default::default(),
             covers: Default::default(),
@@ -2366,6 +2405,7 @@ pub fn run(services: Arc<Services>, link: Option<String>) -> Result<(), String> 
             smart_page: None,
             open_folders: Default::default(),
             big_player: Default::default(),
+            tv: Default::default(),
             mini_player: Default::default(),
             full_screen: Default::default(),
             mini: Default::default(),
@@ -2529,6 +2569,9 @@ pub fn run_android_ui(session: &AndroidSession, link: Option<String>) -> Result<
         low_power: true,
         ..Options::default()
     };
+    let artwork_window = session.pending_artwork.lock().open_window();
+    // This window holds none of the covers yet.
+    session.app.lock().artwork_loaded.clear();
     tracing::info!("starting Android UI event loop");
     let result = rust_glass::run(
         options,
@@ -2537,6 +2580,7 @@ pub fn run_android_ui(session: &AndroidSession, link: Option<String>) -> Result<
             input: session.input.clone(),
             waker: session.waker.clone(),
             pending_artwork: session.pending_artwork.clone(),
+            artwork_window,
             connect_name: None,
             lyrics_view: Default::default(),
             glow: Default::default(),
@@ -2560,6 +2604,7 @@ pub fn run_android_ui(session: &AndroidSession, link: Option<String>) -> Result<
             smart_page: None,
             open_folders: Default::default(),
             big_player: Default::default(),
+            tv: Default::default(),
             mini_player: Default::default(),
             full_screen: Default::default(),
             mini: Default::default(),
@@ -2583,7 +2628,9 @@ pub fn run_android_ui(session: &AndroidSession, link: Option<String>) -> Result<
             turn: Default::default(),
         },
     );
-    *session.waker.lock() = None;
+    if session.pending_artwork.lock().window() == artwork_window {
+        *session.waker.lock() = None;
+    }
     {
         let mut app = session.app.lock();
         app.save_config_if_changed();
@@ -2605,7 +2652,9 @@ pub(crate) mod preview_tests {
     mod selected_label;
     mod side_buttons;
     mod smart_playlist_pages;
+    mod song_menu;
     mod square_covers;
+    mod tv;
     use super::*;
     use rust_glass::headless::Headless;
 
@@ -2907,6 +2956,7 @@ pub(crate) mod preview_tests {
             sound: Default::default(),
             turn: Default::default(),
             pending_artwork: PendingArtwork::default(),
+            artwork_window: 0,
             lyrics_view: Default::default(),
             glow: Default::default(),
             covers: Default::default(),
@@ -2930,6 +2980,7 @@ pub(crate) mod preview_tests {
             smart_page: None,
             open_folders: Default::default(),
             big_player: Default::default(),
+            tv: Default::default(),
             mini_player: Default::default(),
             full_screen: Default::default(),
             mini: Default::default(),
@@ -3998,6 +4049,7 @@ pub(crate) mod preview_tests {
             app.app.lock().dark = dark;
             app.big_player = Default::default();
             let mut headless = Headless::new(1280, 800, 1.0).expect("GPU headless renderer");
+            headless.ctx.set_accessibility(true);
             app.setup(&mut headless.ctx);
             app.covers = Default::default();
             let cover = headless.ctx.add_image(256, 256, cover_pixels());
@@ -4042,6 +4094,34 @@ pub(crate) mod preview_tests {
             step(&mut app, &[Event::PointerDown], 1);
             step(&mut app, &[Event::PointerUp], 150);
             assert!(app.big_player.open && app.big_player.covers);
+
+            // The same cover, in the bar of the immersive player, closes it. The
+            // round button above the bar is still there.
+            let mut closing: Vec<Rect> = headless
+                .ctx
+                .access_nodes()
+                .iter()
+                .filter(|node| node.label == tr("Close the Player"))
+                .map(|node| node.rect)
+                .collect();
+            closing.sort_by(|a, b| a.min.y.total_cmp(&b.min.y));
+            let [_, cover] = closing[..] else {
+                panic!("the button and the cover: {closing:?}");
+            };
+            let mut step = |app: &mut GlassApp, events: &[Event], frames: usize| {
+                headless.step(app, 1.0 / 60.0, events);
+                for _ in 0..frames {
+                    headless.step(app, 1.0 / 60.0, &[]);
+                }
+                headless.pixels()
+            };
+            save(
+                step(&mut app, &[Event::PointerMoved(cover.center())], 30),
+                "immersive-arrow",
+            );
+            step(&mut app, &[Event::PointerDown], 1);
+            step(&mut app, &[Event::PointerUp], 150);
+            assert!(!app.big_player.open && !app.big_player.risen);
         }
         services.engine.shutdown();
     }
@@ -4174,6 +4254,7 @@ pub(crate) mod preview_tests {
             ("ultrawide-words", 68_000, (5120, 1440), true, true),
             ("long", 5_000, (1440, 900), false, true),
             ("long-compact", 5_000, (430, 860), false, true),
+            ("vietnamese", 5_000, (1440, 900), false, true),
             ("flat", 68_000, (1440, 900), false, true),
             ("bare", 82_000, (1440, 900), false, false),
             ("options", 68_000, (1440, 900), false, true),
@@ -4221,6 +4302,14 @@ pub(crate) mod preview_tests {
                             ..Default::default()
                         })
                         .collect();
+                }
+                if name == "vietnamese" {
+                    // Most of these letters are not in Georgia.
+                    state.lyrics = vec![am_applemusic::lyrics::LyricLine {
+                        begin: 4.0,
+                        text: "Mưa vẫn rơi trên những mái phố cũ".into(),
+                        ..Default::default()
+                    }];
                 }
                 state.position_ms = position;
                 state.dark = dark;
@@ -4568,6 +4657,7 @@ pub(crate) mod preview_tests {
             sound: Default::default(),
             turn: Default::default(),
             pending_artwork: PendingArtwork::default(),
+            artwork_window: 0,
             lyrics_view: Default::default(),
             glow: Default::default(),
             covers: Default::default(),
@@ -4591,6 +4681,7 @@ pub(crate) mod preview_tests {
             smart_page: None,
             open_folders: Default::default(),
             big_player: Default::default(),
+            tv: Default::default(),
             mini_player: Default::default(),
             full_screen: Default::default(),
             mini: Default::default(),

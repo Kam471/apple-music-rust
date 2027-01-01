@@ -12,6 +12,7 @@ use crate::track_drag::{insertion, line_y, TrackDrag, SLOP};
 use crate::{widgets, App, Message, Repeat, Screen};
 
 mod edit;
+mod saved;
 mod sidebar;
 pub(super) use sidebar::Sidebar;
 
@@ -84,14 +85,18 @@ impl GlassApp {
     }
 
     pub(super) fn draw_queue(&mut self, ui: &mut Ui, app: &App, metrics: Metrics) {
-        let back = widgets::plain_icon(ui, Icon::ChevronLeft);
-        ui.ctx.access_label(back.id, tr("Back"));
-        if back.clicked() {
-            self.leave_queue(app);
+        // A phone has the arrow above the page.
+        if !(cfg!(target_os = "android") && metrics.compact) {
+            let back = widgets::plain_icon(ui, Icon::ChevronLeft);
+            ui.ctx.access_label(back.id, tr("Back"));
+            if back.clicked() {
+                self.leave_queue(app);
+            }
+            ui.space(spacing::SM);
         }
-        ui.space(spacing::SM);
         if app.now.is_none() && app.queue.is_empty() {
             widgets::page_title(ui, tr("Up Next"), None, app.dark);
+            self.saved_button(ui, app);
             widgets::empty_state(
                 ui,
                 tr("The Queue Is Empty"),
@@ -142,6 +147,7 @@ impl GlassApp {
             .now
             .as_ref()
             .and_then(super::player::motion_key)
+            .filter(|_| !ui.ctx.remote)
             .and_then(|key| self.motion_cover(ui.ctx, &key, area.width()));
         let radius = if area.width() > 100.0 { 14.0 } else { 8.0 };
         ui.painter().shadow(
@@ -288,7 +294,8 @@ impl GlassApp {
         let area = ui.allocate(vec2(ui.available_width(), PILL));
         let gap = 10.0;
         let can_save = app.queue_songs().next().is_some();
-        let count = if can_save { 5 } else { 4 };
+        let local = app.saved_queues_available();
+        let count = if can_save || local { 5 } else { 4 };
         let wide = (area.width() + gap) / count as f32 - gap;
         let autoplay = app.goes_on();
         let timer = match app.sleeps_in() {
@@ -336,6 +343,9 @@ impl GlassApp {
         for (index, (name, active, message)) in modes.into_iter().take(count).enumerate() {
             let x = area.min.x + (wide + gap) * index as f32;
             let pill = rect(x, area.min.y, wide, PILL);
+            let options = index == 4 && local;
+            let playlist = can_save.then_some(name);
+            let name = if options { tr("Saved Queues") } else { name };
             let id = ui.make_id(("queue-mode", index));
             let response = ui.interact(id, pill, Sense::Click);
             queue_focus(ui, id);
@@ -393,6 +403,10 @@ impl GlassApp {
                 }
             }
             ui.focus_ring(id, pill, Corner::Capsule);
+            if options {
+                self.queue_options(ui, app, &response, playlist);
+                continue;
+            }
             match message {
                 Some(message) if response.clicked() => self.send(message),
                 None => {

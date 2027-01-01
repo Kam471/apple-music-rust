@@ -400,6 +400,8 @@ impl GlassApp {
         // Windows puts the buttons on the other side. The wordmark can sit
         // in the draggable strip, with the same inset above it as to its left.
         let top = match self.window_buttons {
+            // A TV has no buttons and no strip to drag the window by.
+            _ if ctx.remote => LOGO_INSET,
             WindowButtons::Windows => LOGO_INSET,
             _ => TITLE_BAR + 4.0,
         };
@@ -412,7 +414,12 @@ impl GlassApp {
         let entries = entries(ctx, app, &self.open_folders);
         let entries = without_hidden(entries, &app.services.config.lock().ui.hidden_sidebar);
         // The native drag strip keeps its height even when the app scales down.
-        let top = (top + logo::HEIGHT + 16.0).max(TITLE_BAR / ctx.zoom);
+        let strip = if ctx.remote {
+            0.0
+        } else {
+            TITLE_BAR / ctx.zoom
+        };
+        let top = (top + logo::HEIGHT + 16.0).max(strip);
         let list = rect(0.0, top, width, (height - top - FOOTER).max(ROW));
         region(ctx, "sidebar-list", list, |ui| {
             ui.spacing = 0.0;
@@ -421,6 +428,9 @@ impl GlassApp {
                 .show(ui, |ui| self.draw_entries(ui, app, &entries));
         });
 
+        if ctx.remote {
+            ctx.focus_zone(super::tv::FOOT);
+        }
         let footer = rect(0.0, height - FOOTER, width, FOOTER);
         region(ctx, "sidebar-footer", footer, |ui| {
             let account = [
@@ -507,7 +517,10 @@ impl GlassApp {
                     let expanded = !app.collapsed_sections.contains(section);
                     let id = ui.make_id(("sidebar-section", section));
                     let response = ui.interact(id, row, Sense::Click);
-                    ui.focusable(id);
+                    // With a remote it would be one press more on the way to what is below.
+                    if !ui.ctx.remote {
+                        ui.focusable(id);
+                    }
                     if let Some(node) = ui.access(id, Role::Button, row) {
                         node.label(title).expanded(expanded);
                     }
@@ -592,7 +605,9 @@ impl GlassApp {
                         arrow,
                         secondary,
                     );
-                    ui.focus_ring(response.id, row, Corner::Radius(8.0));
+                    // Inside the row, where the edge of the list does not cut it.
+                    let ring = if ui.ctx.remote { row.shrink(3.0) } else { row };
+                    ui.focus_ring(response.id, ring, Corner::Radius(8.0));
                     self.folder_menu(ui, &response, app, folder);
                     if response.clicked {
                         if !self.open_folders.remove(folder) {
@@ -612,6 +627,14 @@ impl GlassApp {
                     let id = ui.make_id(("sidebar-item", index));
                     let response = ui.interact(id, row, Sense::Press);
                     ui.ctx.focusable(response.id);
+                    let zone = ui.ctx.zone_drawn();
+                    // The lower end of the sidebar of a TV is entered at Settings.
+                    let settings = zone == super::tv::FOOT
+                        && *screen == Screen::Settings
+                        && app.screen != Screen::Account;
+                    if selected(app, screen) || settings {
+                        ui.ctx.zone_home(zone, id);
+                    }
                     ui.ctx.access_label(response.id, title.as_str());
                     if row.intersects(&ui.clip) {
                         let selected = selected(app, screen);
@@ -684,7 +707,9 @@ impl GlassApp {
                             );
                         }
                     }
-                    ui.focus_ring(response.id, row, Corner::Radius(8.0));
+                    // Inside the row, where the edge of the list does not cut it.
+                    let ring = if ui.ctx.remote { row.shrink(3.0) } else { row };
+                    ui.focus_ring(response.id, ring, Corner::Radius(8.0));
                     // The first press opens the page immediately. Require the same
                     // selected row on the second press in case the sidebar moved.
                     if response.double_clicked && !ui.ctx.input.touch && *screen == app.screen {
@@ -702,6 +727,8 @@ impl GlassApp {
                             Screen::Playlist(id) => Message::OpenPlaylist(id.clone()),
                             screen => Message::Navigate(screen.clone()),
                         });
+                    } else if response.clicked && ui.ctx.remote {
+                        ui.ctx.enter_zone(super::tv::start_of(screen), None);
                     }
                     // Secondary click on a playlist: the menu offers to delete
                     // it, locally or on Apple's servers for account playlists.
