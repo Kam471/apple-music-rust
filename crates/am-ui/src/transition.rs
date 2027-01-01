@@ -119,6 +119,7 @@ struct Opener {
     keys: Arc<dyn am_applemusic::KeySource>,
     ram_cache: Option<Arc<am_applemusic::RamCachePolicy>>,
     preloader: Option<am_applemusic::PreloadManager>,
+    preload_context: Option<am_applemusic::PreloadContext>,
     format: am_core::AudioFormat,
 }
 
@@ -129,6 +130,7 @@ impl Opener {
             format: am_core::AudioFormat::Normal,
             ram_cache: None,
             preloader: None,
+            preload_context: None,
             ..self.clone()
         };
         let (source, words) = tokio::join!(small.open(id, downloaded), self.words(id));
@@ -171,7 +173,8 @@ impl Opener {
         if let Some(entry) = self
             .preloader
             .as_ref()
-            .and_then(|preloader| preloader.take_for_playback(id, self.format))
+            .zip(self.preload_context.as_ref())
+            .and_then(|(preloader, context)| preloader.take_for_playback(id, context))
         {
             match entry.open_source().await {
                 Ok(opened) => return Ok(Box::new(opened)),
@@ -260,13 +263,27 @@ impl App {
         }
     }
 
+    /// Current format and output target used to key and invalidate preloader entries.
+    pub(crate) fn preload_context(&self) -> am_applemusic::PreloadContext {
+        let config = self.services.config.lock();
+        am_applemusic::PreloadContext::new(
+            config.apple_music.format,
+            config.audio.output_mode.is_exclusive(),
+            config.audio.device.clone(),
+        )
+    }
+
     /// Synchronizes the 2-tier background preloader with the upcoming queue window.
     pub(crate) fn sync_preloader(&self) {
-        let (preload_count, format) = {
+        let (preload_count, context) = {
             let config = self.services.config.lock();
             (
                 usize::from(config.apple_music.preload_count.min(5)),
-                config.apple_music.format,
+                am_applemusic::PreloadContext::new(
+                    config.apple_music.format,
+                    config.audio.output_mode.is_exclusive(),
+                    config.audio.device.clone(),
+                ),
             )
         };
         if preload_count == 0
@@ -327,7 +344,7 @@ impl App {
         }
         self.preloader.sync_window(
             &window,
-            format,
+            &context,
             apple,
             self.services.key_source.clone(),
             Some(self.services.ram_cache.clone()),
@@ -409,8 +426,8 @@ impl App {
                         let Some(sink_fmt) = self.path.sink_format else {
                             return Task::none();
                         };
-                        let format = self.config().apple_music.format;
-                        if let Some((_, next_q)) = self.preloader.peek(&next.id.0, format) {
+                        let context = self.preload_context();
+                        if let Some((_, next_q)) = self.preloader.peek(&next.id.0, &context) {
                             let matches = sink_fmt.sample_kind == next_q.sample_kind
                                 && sink_fmt.sample_rate == next_q.sample_rate
                                 && sink_fmt.channels == next_q.channels.count();
@@ -509,13 +526,15 @@ impl App {
     }
 
     fn opener(&self) -> Opener {
+        let context = self.preload_context();
         Opener {
             catalog: self.services.catalog.clone_refs(),
             apple: self.services.apple.read().clone(),
             keys: self.services.key_source.clone(),
             ram_cache: Some(self.services.ram_cache.clone()),
             preloader: Some(self.preloader.clone()),
-            format: self.config().apple_music.format,
+            format: context.format(),
+            preload_context: Some(context),
         }
     }
 

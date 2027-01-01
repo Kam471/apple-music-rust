@@ -10,6 +10,7 @@
 //! [`MAX_CONCURRENT_PRELOADS`] permits so active playback is never starved or throttled.
 
 use std::collections::{HashMap, HashSet};
+use std::hash::{Hash, Hasher};
 use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
@@ -99,21 +100,56 @@ pub struct PreloadRequest {
     pub tier: PreloadTier,
 }
 
+fn format_tag(format: AudioFormat) -> u8 {
+    match format {
+        AudioFormat::Normal => 0,
+        AudioFormat::Lossless => 1,
+        AudioFormat::HiRes => 2,
+        AudioFormat::Dolby => 3,
+    }
+}
+
+/// Requested stream format and output target used to key preloaded entries.
+/// Changing quality, exclusive mode, or selected device produces a distinct key
+/// so stale assets are invalidated immediately.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PreloadContext {
+    format: AudioFormat,
+    exclusive: bool,
+    device: Option<String>,
+}
+
+impl PreloadContext {
+    pub fn new(format: AudioFormat, exclusive: bool, device: Option<String>) -> Self {
+        Self {
+            format,
+            exclusive,
+            device,
+        }
+    }
+
+    pub fn format(&self) -> AudioFormat {
+        self.format
+    }
+}
+
+impl Hash for PreloadContext {
+    fn hash<H: Hasher>(&self, state: &mut H) {
+        format_tag(self.format).hash(state);
+        self.exclusive.hash(state);
+        self.device.hash(state);
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 struct CacheKey {
     song_id: String,
-    format: u8,
+    context: PreloadContext,
 }
 
 impl CacheKey {
-    fn new(song_id: String, format: AudioFormat) -> Self {
-        let format = match format {
-            AudioFormat::Normal => 0,
-            AudioFormat::Lossless => 1,
-            AudioFormat::HiRes => 2,
-            AudioFormat::Dolby => 3,
-        };
-        Self { song_id, format }
+    fn new(song_id: String, context: PreloadContext) -> Self {
+        Self { song_id, context }
     }
 }
 
@@ -202,7 +238,7 @@ struct PreloadState {
     entries: HashMap<CacheKey, CachedAsset>,
     total_bytes: usize,
     active_window: Vec<PreloadRequest>,
-    active_format: Option<AudioFormat>,
+    active_context: Option<PreloadContext>,
     generation: CancellationToken,
     in_flight: usize,
     backoff_until: Option<Instant>,
@@ -217,7 +253,7 @@ impl PreloadState {
             entries: HashMap::new(),
             total_bytes: 0,
             active_window: Vec::new(),
-            active_format: None,
+            active_context: None,
             generation: CancellationToken::new(),
             in_flight: 0,
             backoff_until: None,
@@ -245,17 +281,30 @@ impl PreloadState {
         }
     }
 
-    fn retain_window(&mut self, keep: &HashSet<&str>, format: AudioFormat) {
-        let wanted_format = CacheKey::new(String::new(), format).format;
+    fn retain_window(&mut self, keep: &HashSet<&str>, context: &PreloadContext) {
         let drop_keys: Vec<CacheKey> = self
             .entries
             .keys()
-            .filter(|key| key.format != wanted_format || !keep.contains(key.song_id.as_str()))
+            .filter(|key| &key.context != context || !keep.contains(key.song_id.as_str()))
             .cloned()
             .collect();
         for key in drop_keys {
             let _ = self.remove_entry(&key);
         }
+    }
+
+    fn drop_mismatched(&mut self, context: &PreloadContext) -> usize {
+        let drop_keys: Vec<CacheKey> = self
+            .entries
+            .keys()
+            .filter(|key| &key.context != context)
+            .cloned()
+            .collect();
+        let dropped = drop_keys.len();
+        for key in drop_keys {
+            let _ = self.remove_entry(&key);
+        }
+        dropped
     }
 
     fn insert_or_replace(&mut self, key: CacheKey, entry: CachedAsset, now: Instant) {
@@ -376,26 +425,55 @@ impl PreloadManager {
         state.entries.clear();
         state.total_bytes = 0;
         state.active_window.clear();
-        state.active_format = None;
+        state.active_context = None;
+    }
+
+    /// Drops cached entries and cancels in-flight work whose format, exclusive mode,
+    /// or device no longer matches `context`.
+    pub fn invalidate_mismatched(&self, context: &PreloadContext) {
+        let stale_token = {
+            let mut state = self.state.lock();
+            let dropped = state.drop_mismatched(context);
+            let context_changed = state
+                .active_context
+                .as_ref()
+                .is_some_and(|active| active != context);
+            if !context_changed && dropped == 0 {
+                return;
+            }
+            state.active_window.clear();
+            state.active_context = Some(context.clone());
+            std::mem::replace(&mut state.generation, CancellationToken::new())
+        };
+        stale_token.cancel();
     }
 
     /// Returns the tier and declared quality of a fresh cached entry, if present.
-    pub fn peek(&self, song_id: &str, format: AudioFormat) -> Option<(PreloadTier, SourceQuality)> {
+    pub fn peek(
+        &self,
+        song_id: &str,
+        context: &PreloadContext,
+    ) -> Option<(PreloadTier, SourceQuality)> {
         let now = Instant::now();
         let mut state = self.state.lock();
         state.purge_expired(now);
-        let key = CacheKey::new(song_id.to_owned(), format);
+        let key = CacheKey::new(song_id.to_owned(), context.clone());
         let entry = state.entries.get_mut(&key)?;
         entry.last_used = now;
         Some((entry.tier, entry.plan.quality()))
     }
 
     /// Removes and returns a fresh cached asset for immediate playback.
-    pub fn take_for_playback(&self, song_id: &str, format: AudioFormat) -> Option<PreloadedEntry> {
+    pub fn take_for_playback(
+        &self,
+        song_id: &str,
+        context: &PreloadContext,
+    ) -> Option<PreloadedEntry> {
         let now = Instant::now();
         let mut state = self.state.lock();
         state.purge_expired(now);
-        let key = CacheKey::new(song_id.to_owned(), format);
+        let key = CacheKey::new(song_id.to_owned(), context.clone());
+        let format = key.context.format();
         let entry = state.remove_entry(&key)?;
         Some(entry.into_preloaded(key.song_id, format))
     }
@@ -432,11 +510,12 @@ impl PreloadManager {
     pub fn sync_window(
         &self,
         window: &[PreloadRequest],
-        format: AudioFormat,
+        context: &PreloadContext,
         client: Arc<AppleClient>,
         keys: Arc<dyn KeySource>,
         ram_cache: Option<Arc<RamCachePolicy>>,
     ) {
+        let format = context.format();
         let mut deduped: Vec<PreloadRequest> =
             Vec::with_capacity(window.len().min(MAX_PRELOAD_COUNT));
         let mut seen: HashSet<&str> = HashSet::new();
@@ -461,18 +540,19 @@ impl PreloadManager {
         let (token, jobs, max_hot_entry_bytes, max_ttl) = {
             let mut state = self.state.lock();
             state.purge_expired(now);
-            let same_window = state.active_format == Some(format) && state.active_window == deduped;
+            let same_window =
+                state.active_context.as_ref() == Some(context) && state.active_window == deduped;
             if same_window {
                 return;
             }
-            // Window or format changed: cancel previous in-flight work immediately.
+            // Window or output context changed: cancel previous in-flight work immediately.
             state.generation.cancel();
             state.generation = CancellationToken::new();
             state.active_window = deduped.clone();
-            state.active_format = Some(format);
+            state.active_context = Some(context.clone());
 
             let keep: HashSet<&str> = deduped.iter().map(|req| req.song_id.as_str()).collect();
-            state.retain_window(&keep, format);
+            state.retain_window(&keep, context);
 
             if state.backoff_until.is_some_and(|until| now < until) {
                 return;
@@ -481,7 +561,7 @@ impl PreloadManager {
             let mut jobs: Vec<(PreloadRequest, Option<Arc<StreamPlan>>, Instant, Duration)> =
                 Vec::new();
             for req in &deduped {
-                let key = CacheKey::new(req.song_id.clone(), format);
+                let key = CacheKey::new(req.song_id.clone(), context.clone());
                 let mut byte_delta: Option<(usize, usize)> = None;
                 match state.entries.get_mut(&key) {
                     Some(existing) if existing.tier >= req.tier => {
@@ -532,6 +612,7 @@ impl PreloadManager {
             let client = client.clone();
             let keys = keys.clone();
             let ram_cache = ram_cache.clone();
+            let context = context.clone();
             tokio::spawn(async move {
                 let _permit = tokio::select! {
                     biased;
@@ -655,7 +736,7 @@ impl PreloadManager {
                 }
                 let now = Instant::now();
                 let mut guard = state.lock();
-                if guard.active_format != Some(format)
+                if guard.active_context.as_ref() != Some(&context)
                     || !guard
                         .active_window
                         .iter()
@@ -686,7 +767,7 @@ impl PreloadManager {
                     return;
                 }
                 entry.recompute_bytes();
-                let key = CacheKey::new(req.song_id, format);
+                let key = CacheKey::new(req.song_id, context);
                 guard.insert_or_replace(key, entry, now);
             });
         }
@@ -909,9 +990,10 @@ mod tests {
         );
         hot.last_used = t0;
 
-        let wk1 = CacheKey::new("w1".into(), AudioFormat::Lossless);
-        let wk2 = CacheKey::new("w2".into(), AudioFormat::Lossless);
-        let hk = CacheKey::new("h".into(), AudioFormat::Lossless);
+        let ctx = PreloadContext::new(AudioFormat::Lossless, false, None);
+        let wk1 = CacheKey::new("w1".into(), ctx.clone());
+        let wk2 = CacheKey::new("w2".into(), ctx.clone());
+        let hk = CacheKey::new("h".into(), ctx.clone());
 
         state.insert_or_replace(wk1.clone(), warm1, t0);
         state.insert_or_replace(wk2.clone(), warm2, t0);
@@ -931,7 +1013,7 @@ mod tests {
             Duration::from_millis(5),
         );
         short.fetched_at = t0;
-        let ek = CacheKey::new("exp".into(), AudioFormat::Lossless);
+        let ek = CacheKey::new("exp".into(), ctx);
         state.insert_or_replace(ek.clone(), short, t0);
         state.purge_expired(t0 + Duration::from_secs(1));
         assert!(!state.entries.contains_key(&ek));
@@ -1054,13 +1136,8 @@ mod tests {
                 tier: PreloadTier::Warm,
             },
         ];
-        manager.sync_window(
-            &window,
-            AudioFormat::Lossless,
-            client.clone(),
-            Arc::new(TestKeys),
-            None,
-        );
+        let ctx = PreloadContext::new(AudioFormat::Lossless, false, None);
+        manager.sync_window(&window, &ctx, client.clone(), Arc::new(TestKeys), None);
 
         tokio::time::timeout(Duration::from_secs(5), async {
             loop {
@@ -1076,16 +1153,13 @@ mod tests {
         assert!(max_active.load(Ordering::SeqCst) <= MAX_CONCURRENT_PRELOADS);
         // Only N+1 ("1") fetches media segments: 2 segments of 6s = 12s.
         assert_eq!(seg_hits.load(Ordering::SeqCst), 2);
+        assert_eq!(manager.peek("1", &ctx).map(|p| p.0), Some(PreloadTier::Hot));
         assert_eq!(
-            manager.peek("1", AudioFormat::Lossless).map(|p| p.0),
-            Some(PreloadTier::Hot)
-        );
-        assert_eq!(
-            manager.peek("2", AudioFormat::Lossless).map(|p| p.0),
+            manager.peek("2", &ctx).map(|p| p.0),
             Some(PreloadTier::Warm)
         );
         assert_eq!(
-            manager.peek("3", AudioFormat::Lossless).map(|p| p.0),
+            manager.peek("3", &ctx).map(|p| p.0),
             Some(PreloadTier::Warm)
         );
 
@@ -1100,16 +1174,10 @@ mod tests {
                 tier: PreloadTier::Warm,
             },
         ];
-        manager.sync_window(
-            &shifted,
-            AudioFormat::Lossless,
-            client,
-            Arc::new(TestKeys),
-            None,
-        );
+        manager.sync_window(&shifted, &ctx, client, Arc::new(TestKeys), None);
         tokio::time::timeout(Duration::from_secs(5), async {
             loop {
-                if manager.peek("2", AudioFormat::Lossless).map(|p| p.0) == Some(PreloadTier::Hot)
+                if manager.peek("2", &ctx).map(|p| p.0) == Some(PreloadTier::Hot)
                     && manager.stats().in_flight == 0
                 {
                     break;
@@ -1119,11 +1187,9 @@ mod tests {
         })
         .await
         .expect("promotion completes");
-        assert!(manager.peek("1", AudioFormat::Lossless).is_none());
+        assert!(manager.peek("1", &ctx).is_none());
         assert_eq!(seg_hits.load(Ordering::SeqCst), 4);
-        assert!(manager
-            .take_for_playback("2", AudioFormat::Lossless)
-            .is_some());
+        assert!(manager.take_for_playback("2", &ctx).is_some());
 
         manager.clear();
         server.abort();
