@@ -1867,6 +1867,19 @@ pt Ordem da playlist atualizada
 ko 플레이리스트 순서 업데이트됨
 tr Çalma listesi sırası güncellendi
 
+The playlist changed. The song wasn’t moved.
+it La playlist è cambiata. Il brano non è stato spostato.
+zh-Hans 歌单已更改。歌曲未移动。
+zh-Hant 播放列表已更改。歌曲未移動。
+ja プレイリストが変更されたため、曲は移動されませんでした。
+es La playlist ha cambiado. No se ha movido la canción.
+fr La playlist a changé. Le morceau n’a pas été déplacé.
+de Die Playlist wurde geändert. Der Titel wurde nicht verschoben.
+ru Плейлист изменился. Песня не была перемещена.
+pt A playlist mudou. A música não foi movida.
+ko 플레이리스트가 변경되어 노래가 이동되지 않았습니다.
+tr Çalma listesi değişti. Parça taşınmadı.
+
 Playlist not found on this PC
 it Playlist locale non trovata
 ru Плейлист не найден на этом ПК
@@ -3444,18 +3457,18 @@ pt Após salvar, ative o Rich Presence para compartilhar.
 ko 저장한 후 Rich Presence를 켜면 공유됩니다.
 tr Kaydettikten sonra paylaşmak için Rich Presence'ı açın.
 
-Time stays still when paused.
-it Il tempo si ferma durante la pausa.
-zh-Hans 暂停时，时间保持不变。
-zh-Hant 暫停時，時間保持不變。
-ja 一時停止中は時間表示が止まります。
-es El tiempo se detiene al pausar.
-fr Le temps se fige pendant la pause.
-de Bei einer Pause bleibt die Zeit stehen.
-ru На паузе время останавливается.
-pt O tempo para durante a pausa.
-ko 일시 정지하면 시간 표시도 멈춥니다.
-tr Duraklatıldığında süre sabit kalır.
+When paused, hover over the badge to see the time.
+it In pausa, passa il puntatore sul simbolo per vedere il tempo.
+zh-Hans 暂停时，将指针悬停在暂停标记上可查看播放时间。
+zh-Hant 暫停時，將指標移到暫停標記上可查看播放時間。
+ja 一時停止中はバッジにポインタを合わせると再生時間が表示されます。
+es En pausa, coloca el puntero sobre el icono para ver el tiempo.
+fr En pause, survolez l’icône pour voir le temps de lecture.
+de Bewege den Zeiger in der Pause über das Symbol, um die Wiedergabezeit zu sehen.
+ru Во время паузы наведите указатель на значок, чтобы увидеть время.
+pt Em pausa, passe o cursor sobre o ícone para ver o tempo de reprodução.
+ko 일시 정지 중에는 배지 위에 포인터를 올리면 재생 시간이 표시됩니다.
+tr Duraklatıldığında süreyi görmek için imleci rozetin üzerine getirin.
 
 Add a button for albums with a public Apple Music link.
 it Aggiungi un pulsante per gli album con un link pubblico ad Apple Music.
@@ -6477,6 +6490,45 @@ pt Remover regra
 ko 규칙 제거
 tr Kuralı Kaldır
 
+Add Group
+it Aggiungi gruppo
+zh-Hans 添加组
+zh-Hant 加入群組
+ja グループを追加
+es Añadir grupo
+fr Ajouter un groupe
+de Gruppe hinzufügen
+ru Добавить группу
+pt Adicionar grupo
+ko 그룹 추가
+tr Grup Ekle
+
+Add to Group
+it Aggiungi al gruppo
+zh-Hans 添加到组
+zh-Hant 加入群組中
+ja グループに追加
+es Añadir al grupo
+fr Ajouter au groupe
+de Zur Gruppe hinzufügen
+ru Добавить в группу
+pt Adicionar ao grupo
+ko 그룹에 추가
+tr Gruba Ekle
+
+Remove Group
+it Rimuovi gruppo
+zh-Hans 移除组
+zh-Hant 移除群組
+ja グループを削除
+es Eliminar grupo
+fr Supprimer le groupe
+de Gruppe entfernen
+ru Удалить группу
+pt Remover grupo
+ko 그룹 제거
+tr Grubu Kaldır
+
 Match All
 it Tutte le regole
 zh-Hans 符合所有规则
@@ -6488,7 +6540,7 @@ de Alle Regeln
 ru Все правила
 pt Todas as regras
 ko 모두 일치
-tr Tüm Kurallar Eşleşsin
+tr Tüm Kurallar
 
 Match Any
 it Una qualsiasi
@@ -6501,7 +6553,7 @@ de Beliebige Regel
 ru Любое правило
 pt Qualquer regra
 ko 하나 이상 일치
-tr Herhangi Bir Kural Eşleşsin
+tr Herhangi Bir Kural
 
 Contains
 it Contiene
@@ -13124,6 +13176,45 @@ ru Интеграции
 pt Integrações
 ko 연동
 tr Entegrasyonlar
+
+Switch to Mini Player
+it Passa al mini player
+zh-Hans 切换到迷你播放器
+zh-Hant 切換至迷你播放器
+ja ミニプレーヤーに切り替え
+es Cambiar al minirreproductor
+fr Passer au mini-lecteur
+de Zum Miniplayer wechseln
+ru Переключиться на мини-плеер
+pt Mudar para o minirreprodutor
+ko 미니 플레이어로 전환
+tr Mini Oynatıcıya Geç
+
+Keep on Top
+it Mantieni in primo piano
+zh-Hans 置顶显示
+zh-Hant 置於最上層
+ja 常に手前に表示
+es Mantener en primer plano
+fr Toujours au premier plan
+de Immer im Vordergrund
+ru Поверх всех окон
+pt Manter à frente
+ko 항상 위에 표시
+tr Her Zaman Üstte Tut
+
+Full Player
+it Lettore completo
+zh-Hans 完整播放器
+zh-Hant 完整播放器
+ja フルプレーヤー
+es Reproductor completo
+fr Lecteur complet
+de Vollansicht
+ru Полный плеер
+pt Reprodutor completo
+ko 전체 플레이어
+tr Tam Oynatıcı
 
 Open the Immersive Player
 it Apri il player immersivo
