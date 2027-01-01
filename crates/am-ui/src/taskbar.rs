@@ -38,8 +38,8 @@ mod native {
     use rust_glass::winit::window::Window;
     use windows::Win32::System::Com::{CoCreateInstance, CLSCTX_INPROC_SERVER};
     use windows::Win32::UI::Shell::{
-        ITaskbarList3, TaskbarList, THBF_DISABLED, THBF_ENABLED, THB_FLAGS, THB_ICON, THB_TOOLTIP,
-        THUMBBUTTON,
+        ITaskbarList3, TaskbarList, THBF_DISABLED, THBF_ENABLED, THBF_NOBACKGROUND,
+        THBF_NONINTERACTIVE, THB_FLAGS, THB_ICON, THB_TOOLTIP, THUMBBUTTON,
     };
     use windows::Win32::UI::WindowsAndMessaging::HICON;
     use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
@@ -196,7 +196,12 @@ mod native {
         HICON(handle)
     }
 
-    fn describe(buttons: &Buttons) -> [THUMBBUTTON; 4] {
+    /// Windows allows up to 7 thumbnail buttons and always centers the whole row.
+    /// Placing invisible non-interactive spacers at slots 1, 5 and 6 puts Favourite
+    /// on the left and keeps `[⏮] [▶/⏸] [⏭]` dead-center (matching Apple Music).
+    const SPACER_IDS: [u32; 3] = [100, 101, 102];
+
+    fn describe(buttons: &Buttons) -> [THUMBBUTTON; 7] {
         let state = PLAYBACK.load(Ordering::Acquire);
         let flags = if state & HAS_TRACK != 0 {
             THBF_ENABLED
@@ -233,11 +238,20 @@ mod native {
             }
             button
         };
+        let spacer = |id: u32| THUMBBUTTON {
+            dwMask: THB_FLAGS,
+            iId: id,
+            dwFlags: THBF_NOBACKGROUND | THBF_NONINTERACTIVE,
+            ..Default::default()
+        };
         [
             button(Button::Favourite, fav_icon, fav_label, fav_flags),
+            spacer(SPACER_IDS[0]),
             button(Button::Previous, previous, tr("Previous"), flags),
             button(Button::TogglePlay, toggle, label, flags),
             button(Button::Next, next, tr("Next"), flags),
+            spacer(SPACER_IDS[1]),
+            spacer(SPACER_IDS[2]),
         ]
     }
 
@@ -347,6 +361,7 @@ mod native {
                 assert_ne!(DestroyIcon(filled.0), 0);
             }
         }
+
     }
 }
 
