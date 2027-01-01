@@ -7,6 +7,7 @@
 use std::future::Future;
 use std::path::PathBuf;
 use std::sync::Arc;
+use std::time::{Duration, Instant};
 
 use am_auth::store::StoreSession;
 use am_auth::AuthError;
@@ -37,6 +38,12 @@ pub trait SessionRenewal: Send + Sync {
 /// and a fresh one if that is too old as well.
 const RENEWALS: usize = 2;
 
+/// How long no other session is asked for when even a fresh one was refused: then the
+/// reason is not its age, and every song would sign in again for nothing.
+const AFTER_REFUSALS: Duration = Duration::from_secs(10 * 60);
+/// The same when there was none to have: the sign-in service may only be in trouble.
+const AFTER_NO_RENEWAL: Duration = Duration::from_secs(60);
+
 /// Native FairPlay Streaming key source.
 ///
 /// The store session lives in `session.json`; reading it on each request means a new
@@ -51,6 +58,9 @@ pub struct FpsKeySource {
     /// The token of the saved session that Apple refused, with the session that took
     /// its place. A new sign-in saves another token and so ends this.
     replaced: Mutex<Option<(String, StoreSession)>>,
+    /// The token of the saved session that could not be replaced, and until when that
+    /// is not tried again.
+    resting: Mutex<Option<(String, Instant)>>,
 }
 
 impl FpsKeySource {
@@ -62,6 +72,7 @@ impl FpsKeySource {
             cert: tokio::sync::OnceCell::new(),
             renewal: None,
             replaced: Mutex::new(None),
+            resting: Mutex::new(None),
         }
     }
 
@@ -80,26 +91,45 @@ impl FpsKeySource {
     where
         F: Future<Output = std::result::Result<T, AuthError>>,
     {
+        let token = &saved.password_token;
         let mut session = match &*self.replaced.lock() {
-            Some((token, fresh)) if *token == saved.password_token => fresh.clone(),
+            Some((old, fresh)) if old == token => fresh.clone(),
             _ => saved.clone(),
         };
-        for _ in 0..RENEWALS {
-            let answer = attempt(session.clone()).await;
-            let Err(AuthError::SessionExpired) = answer else {
-                return answer;
+        let resting = matches!(&*self.resting.lock(),
+            Some((old, until)) if old == token && Instant::now() < *until);
+        let mut left = if resting { 0 } else { RENEWALS };
+        loop {
+            match attempt(session.clone()).await {
+                Err(AuthError::SessionExpired) => {}
+                // Another kind of session may be refused in another way: what matters
+                // is still that the saved one has expired.
+                Err(AuthError::Unexpected(status, reason)) if session.password_token != *token => {
+                    tracing::warn!(status, %reason, "no key with the session that replaced the saved one");
+                    return Err(AuthError::SessionExpired);
+                }
+                answer => return answer,
+            }
+            let Some(renewal) = self.renewal.as_ref().filter(|_| !resting) else {
+                return Err(AuthError::SessionExpired);
             };
-            let Some(renewal) = &self.renewal else {
-                return answer;
-            };
+            if left == 0 {
+                self.rest(token, AFTER_REFUSALS);
+                return Err(AuthError::SessionExpired);
+            }
+            left -= 1;
             tracing::info!("the Store session has expired, replacing it");
             let Some(fresh) = renewal.replace(&session).await else {
-                return answer;
+                self.rest(token, AFTER_NO_RENEWAL);
+                return Err(AuthError::SessionExpired);
             };
-            *self.replaced.lock() = Some((saved.password_token.clone(), fresh.clone()));
+            *self.replaced.lock() = Some((token.clone(), fresh.clone()));
             session = fresh;
         }
-        attempt(session).await
+    }
+
+    fn rest(&self, token: &str, time: Duration) {
+        *self.resting.lock() = Some((token.to_owned(), Instant::now() + time));
     }
 
     async fn certificate(&self) -> Result<Vec<u8>> {
@@ -275,6 +305,48 @@ mod tests {
         let (tokens, accepted) = asked(&source, "old", "fresh").await;
         assert_eq!(tokens, ["old", "a", "b"]);
         assert!(!accepted);
+    }
+
+    #[tokio::test]
+    async fn a_refused_fresh_session_does_not_make_every_song_sign_in_again() {
+        let (source, renewals) = source_with(&["a", "b", "c", "d"]);
+        asked(&source, "old", "none").await;
+        assert_eq!(renewals.refused.lock().len(), 2);
+        for _ in 0..5 {
+            assert_eq!(asked(&source, "old", "none").await.0, ["b"]);
+        }
+        assert_eq!(renewals.refused.lock().len(), 2);
+        // Apple takes it after all, and a new sign-in is not held back.
+        assert!(asked(&source, "old", "b").await.1);
+        assert_eq!(asked(&source, "signed", "c").await.0, ["signed", "c"]);
+
+        // The same when there is nothing to replace it with.
+        let (source, renewals) = source_with(&[]);
+        for _ in 0..3 {
+            assert_eq!(asked(&source, "old", "none").await.0, ["old"]);
+        }
+        assert_eq!(renewals.refused.lock().len(), 1);
+    }
+
+    #[tokio::test]
+    async fn another_refusal_of_the_replacement_is_still_an_expired_session() {
+        let (source, _) = source_with(&["other"]);
+        let answer: std::result::Result<(), _> = source
+            .ask(&store("old"), |session| async move {
+                Err(match session.password_token.as_str() {
+                    "old" => AuthError::SessionExpired,
+                    _ => AuthError::Unexpected(403, String::new()),
+                })
+            })
+            .await;
+        assert!(matches!(answer, Err(AuthError::SessionExpired)));
+        // Of the saved session it stays what it is.
+        let answer: std::result::Result<(), _> = source
+            .ask(&store("good"), |_| async {
+                Err(AuthError::Unexpected(403, String::new()))
+            })
+            .await;
+        assert!(matches!(answer, Err(AuthError::Unexpected(403, _))));
     }
 
     #[tokio::test]
