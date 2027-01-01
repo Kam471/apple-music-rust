@@ -2384,9 +2384,9 @@ pub fn run(services: Arc<Services>, link: Option<String>) -> Result<(), String> 
         shrink_to_fit,
         min_size: Some(min_size),
         icon: crate::app_icon::load(),
-        // On Linux use the high-performance adapter. There is no frame cap: the
-        // window follows the refresh rate of the monitor it is on.
-        low_power: !cfg!(target_os = "linux"),
+        // There is no frame cap: the window follows the refresh rate of the
+        // monitor it is on.
+        low_power: shared_app.lock().config().ui.graphics.low_power(),
         // Linux draws its own frame, so the corners need a transparent window.
         transparent: cfg!(target_os = "linux"),
         ..Options::default()

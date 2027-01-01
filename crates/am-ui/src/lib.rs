@@ -915,6 +915,9 @@ pub enum Message {
         minimised: bool,
     },
     SetCorners(am_config::Corners),
+    SetGraphicsCard(am_config::GraphicsCard),
+    /// Closes the app and starts it again.
+    Restart,
     SetSquareCovers(bool),
     SetQueueSidebar(bool),
     SetImmersive(am_config::ImmersiveConfig),
@@ -1311,6 +1314,8 @@ pub(crate) struct PlaylistDownloadState {
 }
 
 pub struct App {
+    /// The card asked for when the window was made.
+    graphics_at_start: am_config::GraphicsCard,
     home: home::Home,
     stations: Vec<stations::StationDefinition>,
     station_create_pending: bool,
@@ -1911,6 +1916,7 @@ impl App {
             connect: Default::default(),
             control: Default::default(),
             data_move: None,
+            graphics_at_start: config.ui.graphics,
             discord_status: discord::Status::default(),
             saved_config: config,
             preferences: Default::default(),
@@ -4118,6 +4124,11 @@ impl App {
             }
             Message::SetCorners(corners) => self.services.config.lock().ui.corners = corners,
             Message::SetSquareCovers(on) => self.services.config.lock().ui.square_covers = on,
+            Message::SetGraphicsCard(card) => self.services.config.lock().ui.graphics = card,
+            Message::Restart => match std::env::current_exe() {
+                Ok(program) => self.restart_into(program),
+                Err(error) => tracing::warn!(%error, "the app can't restart itself"),
+            },
             Message::SetQueueSidebar(on) => self.services.config.lock().ui.queue_sidebar = on,
             Message::SetImmersive(shown) => self.services.config.lock().ui.immersive = shown,
             Message::SetMiniPlayer(shown) => self.services.config.lock().ui.mini_player = shown,
