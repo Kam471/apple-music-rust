@@ -239,7 +239,7 @@ impl App {
             && (p.id.as_str().starts_with("p.")
                 || self.playlists.iter().any(|item| item.id == p.id))
         {
-            store.save(Record::Playlist(p.clone(), self.detail_tracks.to_vec()));
+            store.save_playlist(p.clone(), Arc::clone(&self.detail_tracks));
         }
     }
 
