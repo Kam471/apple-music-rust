@@ -222,8 +222,14 @@ impl GlassApp {
             self.send(Message::Video(VideoMsg::LookUp(Box::new(track.clone()))));
             self.look_up_library("songs", &track.id.0);
         }
-        let limit = (ui.ctx.screen.height() - 90.0).max(240.0);
-        context_menu(ui.ctx, target, 340.0, |ui| {
+        let (menu_width, limit) = if self.mini_player.open {
+            let width = (ui.ctx.screen.width() - 28.0).clamp(240.0, 296.0);
+            let height = (ui.ctx.screen.height() - 140.0).clamp(180.0, 300.0);
+            (width, height)
+        } else {
+            (340.0, (ui.ctx.screen.height() - 90.0).max(240.0))
+        };
+        context_menu(ui.ctx, target, menu_width, |ui| {
             let face = ui.ctx.get::<u8>(face_id);
             match face {
                 1 => self.playlist_choices(ui, menu, face_id, position, track, app),

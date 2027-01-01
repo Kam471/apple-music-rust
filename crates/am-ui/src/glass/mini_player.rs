@@ -229,17 +229,23 @@ impl MiniPlayer {
                 }
             }
             if let Some((w, h)) = card_size {
-                if w >= BASE_MIN.x && h >= BASE_MIN.y {
+                // Only remember card size when no panel is open or shrinking; otherwise
+                // closing a drawer would mistake the expanded window height for a user resize.
+                let no_panels = !self.show_lyrics
+                    && !self.show_queue
+                    && !self.show_playback
+                    && !self.show_settings
+                    && self.pending_shrink.is_none();
+                if no_panels && w >= BASE_MIN.x && h >= BASE_MIN.y {
                     let rw = w.round();
                     let rh = h.round();
-                    // Only store when notably different from the automatic panel target.
                     let (auto, _) = target_size(
                         MiniLayout::Card,
-                        self.show_lyrics,
+                        false,
                         self.config.lyrics_style,
-                        self.show_queue,
-                        self.show_playback,
-                        self.show_settings,
+                        false,
+                        false,
+                        false,
                         None,
                         None,
                     );
@@ -375,15 +381,22 @@ impl MiniPlayer {
 
         // Track window dragging/resizing with a short debounce so `config.toml`
         // remembers where you parked Mini Player without hammering disk writes.
+        // Never record code-driven panel expansion/shrink heights as user resizes.
         if let Some(handle) = window {
             let pos = handle.outer_position();
-            let card_size = if self.config.layout == MiniLayout::Card {
-                Some((ctx.screen.width().round(), ctx.screen.height().round()))
-            } else {
-                None
-            };
+            let can_track_size = self.config.layout == MiniLayout::Card
+                && interior_settled
+                && self.pending_shrink.is_none()
+                && !self.show_lyrics
+                && !self.show_queue
+                && !self.show_playback
+                && !self.show_settings;
+            let card_size =
+                can_track_size.then(|| (ctx.screen.width().round(), ctx.screen.height().round()));
             let pos_changed = pos.is_some() && pos != self.last_pos;
-            let size_changed = card_size.is_some() && card_size != self.last_card_size;
+            let size_changed = card_size.is_some()
+                && card_size != self.last_card_size
+                && card_size.is_none_or(|(w, h)| self.applied_size != Some(vec2(w, h)));
             if pos_changed || size_changed {
                 if pos_changed {
                     self.last_pos = pos;
@@ -391,7 +404,7 @@ impl MiniPlayer {
                 if size_changed {
                     self.last_card_size = card_size;
                 }
-                self.pending_geom = Some((pos, card_size, Instant::now()));
+                self.pending_geom = Some((pos, card_size.filter(|_| size_changed), Instant::now()));
             }
         }
     }
@@ -412,24 +425,32 @@ impl MiniPlayer {
                 changed = true;
             }
         }
-        if let Some((w, h)) = card_size {
-            if w >= BASE_MIN.x && h >= BASE_MIN.y {
-                let (auto, _) = target_size(
-                    MiniLayout::Card,
-                    self.show_lyrics,
-                    self.config.lyrics_style,
-                    self.show_queue,
-                    self.show_playback,
-                    self.show_settings,
-                    None,
-                    None,
-                );
-                if ((w - auto.x).abs() > 8.0 || (h - auto.y).abs() > 8.0)
-                    && (self.config.saved_width != Some(w) || self.config.saved_height != Some(h))
-                {
-                    self.config.saved_width = Some(w);
-                    self.config.saved_height = Some(h);
-                    changed = true;
+        let no_panels = !self.show_lyrics
+            && !self.show_queue
+            && !self.show_playback
+            && !self.show_settings
+            && self.pending_shrink.is_none();
+        if no_panels {
+            if let Some((w, h)) = card_size {
+                if w >= BASE_MIN.x && h >= BASE_MIN.y {
+                    let (auto, _) = target_size(
+                        MiniLayout::Card,
+                        false,
+                        self.config.lyrics_style,
+                        false,
+                        false,
+                        false,
+                        None,
+                        None,
+                    );
+                    if ((w - auto.x).abs() > 8.0 || (h - auto.y).abs() > 8.0)
+                        && (self.config.saved_width != Some(w)
+                            || self.config.saved_height != Some(h))
+                    {
+                        self.config.saved_width = Some(w);
+                        self.config.saved_height = Some(h);
+                        changed = true;
+                    }
                 }
             }
         }
@@ -488,8 +509,15 @@ fn target_size(
         size.x = size.x.max(w.clamp(BASE_MIN.x, 560.0));
     }
     if let Some(h) = saved_height {
-        // Never clamp below the active drawers' minimum required height.
-        size.y = size.y.max(h.clamp(min.y, 920.0));
+        let max_extra = if show_lyrics || show_queue || show_playback || show_settings {
+            h.clamp(min.y, 920.0)
+        } else {
+            // In bare Card mode, ignore bloated heights captured from open drawers
+            // (e.g. `BASE_SIZE + QUEUE_HEIGHT = 666 pt`).
+            let ceiling = BASE_SIZE.y + 120.0;
+            h.clamp(min.y, ceiling)
+        };
+        size.y = size.y.max(max_extra);
     }
     (size, min)
 }
@@ -626,6 +654,9 @@ impl GlassApp {
 
         self.mini_player
             .sync_window(ctx, self.window, interior_settled);
+        if self.mini_player.pending_shrink.is_some() {
+            ctx.request_repaint();
+        }
 
         let width = ctx.screen.width();
         let height = ctx.screen.height();
@@ -2322,9 +2353,42 @@ mod tests {
             false,
             false,
             Some(420.0),
-            Some(610.0),
+            Some(540.0),
         );
-        assert_eq!(custom, vec2(420.0, 610.0));
+        assert_eq!(custom, vec2(420.0, 540.0));
+        // Closing Queue with a previously poisoned height (BASE_SIZE + QUEUE_HEIGHT)
+        // must never keep a giant empty gap in bare Card mode.
+        let (bare_after_queue, _) = target_size(
+            MiniLayout::Card,
+            false,
+            MiniLyricsStyle::Full,
+            false,
+            false,
+            false,
+            None,
+            Some(BASE_SIZE.y + QUEUE_HEIGHT),
+        );
+        assert!(bare_after_queue.y <= BASE_SIZE.y + 120.0);
+    }
+
+    #[test]
+    fn closing_queue_shrinks_back_without_saving_expanded_height() {
+        let mut mini = MiniPlayer::default();
+        let mut ctx = Context::new();
+        mini.enter(&mut ctx, MiniPlayerConfig::default(), None);
+        mini.show_queue = true;
+        mini.sync_window(&mut ctx, None, true);
+        let expanded = mini.applied_size.unwrap();
+        assert_eq!(expanded.y, BASE_SIZE.y + QUEUE_HEIGHT);
+
+        // Close Queue: shrink is deferred until animation settles, then snaps back cleanly.
+        mini.show_queue = false;
+        mini.sync_window(&mut ctx, None, false);
+        assert!(mini.pending_shrink.is_some());
+        mini.sync_window(&mut ctx, None, true);
+        assert!(mini.pending_shrink.is_none());
+        assert_eq!(mini.applied_size.unwrap().y, BASE_SIZE.y);
+        assert_eq!(mini.config.saved_height, None);
     }
 
     #[test]
