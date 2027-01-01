@@ -13177,6 +13177,45 @@ pt Integrações
 ko 연동
 tr Entegrasyonlar
 
+Switch to Mini Player
+it Passa al mini player
+zh-Hans 切换到迷你播放器
+zh-Hant 切換至迷你播放器
+ja ミニプレーヤーに切り替え
+es Cambiar al minirreproductor
+fr Passer au mini-lecteur
+de Zum Miniplayer wechseln
+ru Переключиться на мини-плеер
+pt Mudar para o minirreprodutor
+ko 미니 플레이어로 전환
+tr Mini Oynatıcıya Geç
+
+Keep on Top
+it Mantieni in primo piano
+zh-Hans 置顶显示
+zh-Hant 置於最上層
+ja 常に手前に表示
+es Mantener en primer plano
+fr Toujours au premier plan
+de Immer im Vordergrund
+ru Поверх всех окон
+pt Manter à frente
+ko 항상 위에 표시
+tr Her Zaman Üstte Tut
+
+Full Player
+it Lettore completo
+zh-Hans 完整播放器
+zh-Hant 完整播放器
+ja フルプレーヤー
+es Reproductor completo
+fr Lecteur complet
+de Vollansicht
+ru Полный плеер
+pt Reprodutor completo
+ko 전체 플레이어
+tr Tam Oynatıcı
+
 Open the Immersive Player
 it Apri il player immersivo
 zh-Hans 打开沉浸式播放器

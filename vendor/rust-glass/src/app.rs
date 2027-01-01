@@ -110,6 +110,8 @@ pub trait App {
     /// shown. It gives the platform handle for calls rust-glass does not make
     /// itself, through `winit::raw_window_handle::HasWindowHandle`.
     fn window_created(&mut self, _window: &winit::window::Window) {}
+    /// A non-owning handle for native window changes requested by the UI.
+    fn window_attached(&mut self, _window: std::sync::Weak<Window>) {}
     /// Called after the native client size or the display scale changes.
     fn window_resized(&mut self, _window: &winit::window::Window) {}
     /// Called when the window becomes hidden, minimized, occluded, or visible
@@ -1159,6 +1161,7 @@ impl<A: App> ApplicationHandler<HostEvent> for Host<A> {
         match self.create(el) {
             Ok(l) => {
                 self.app.window_created(&l.window);
+                self.app.window_attached(Arc::downgrade(&l.window));
                 self.live = Some(l);
                 self.app.setup(&mut self.ctx);
                 if self.options.visible {
