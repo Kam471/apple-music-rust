@@ -318,6 +318,31 @@ impl Db {
         Ok(id.get::<i64, _>("id"))
     }
 
+    /// Resolve a single local song by its row id, without sorting the library.
+    pub async fn local_track(&self, id: i64) -> Result<Option<LocalTrack>, DbError> {
+        sqlx::query("SELECT * FROM local_tracks WHERE id = ?1")
+            .bind(id)
+            .fetch_optional(&self.pool)
+            .await?
+            .map(row_to_track)
+            .transpose()
+    }
+
+    /// A file the editor opened or just saved, with its original import time.
+    pub async fn local_track_by_path(
+        &self,
+        path: &str,
+    ) -> Result<Option<(LocalTrack, Option<i64>)>, DbError> {
+        sqlx::query(
+            "SELECT *, unixepoch(added_at) * 1000 AS added_ms FROM local_tracks WHERE path = ?1",
+        )
+        .bind(path)
+        .fetch_optional(&self.pool)
+        .await?
+        .map(dated_track)
+        .transpose()
+    }
+
     /// All library rows, alphabetical by artist then album then disc/track.
     pub async fn list_local_tracks(&self) -> Result<Vec<LocalTrack>, DbError> {
         self.local_track_rows()
@@ -333,10 +358,7 @@ impl Db {
         self.local_track_rows()
             .await?
             .into_iter()
-            .map(|row| {
-                let added = row.try_get("added_ms")?;
-                Ok((row_to_track(row)?, added))
-            })
+            .map(dated_track)
             .collect()
     }
 
@@ -1207,6 +1229,11 @@ fn parse_download_status(value: &str) -> Result<DownloadStatus, DbError> {
     }
 }
 
+fn dated_track(row: sqlx::sqlite::SqliteRow) -> Result<(LocalTrack, Option<i64>), DbError> {
+    let added = row.try_get("added_ms")?;
+    Ok((row_to_track(row)?, added))
+}
+
 fn row_to_track(r: sqlx::sqlite::SqliteRow) -> Result<LocalTrack, DbError> {
     let codec: String = r.get("codec");
     let kind: String = r.get("sample_kind");
@@ -1239,7 +1266,6 @@ fn parse_codec(s: &str) -> Result<Codec, DbError> {
         "mp3" => Codec::Mp3,
         "ac3" => Codec::Ac3,
         "ec3" => Codec::Ec3,
-        "mp3" => Codec::Mp3,
         "pcm" => Codec::Pcm,
         "vorbis" => Codec::Vorbis,
         "opus" => Codec::Opus,
@@ -1300,6 +1326,46 @@ mod tests {
         assert_eq!(rows.len(), 1);
         assert_eq!(rows[0].0.title, "Edited");
         assert_eq!(rows[0].1, Some(1_577_836_800_000));
+    }
+
+    #[tokio::test]
+    async fn local_lookup_reads_only_the_requested_song() {
+        let db = Db::open_memory().await.unwrap();
+        let saved = sample_track("Two/It’s 50% _ Live.flac");
+        let id = db.upsert_local_track(&saved).await.unwrap();
+        let other = db
+            .upsert_local_track(&sample_track("One/Live.flac"))
+            .await
+            .unwrap();
+        let expected = db
+            .local_tracks_with_dates()
+            .await
+            .unwrap()
+            .into_iter()
+            .find(|(track, _)| track.id == id)
+            .unwrap();
+        // An unknown codec elsewhere must not prevent opening this file.
+        sqlx::query("UPDATE local_tracks SET codec = 'unknown' WHERE id = ?1")
+            .bind(other)
+            .execute(&db.pool)
+            .await
+            .unwrap();
+        assert!(matches!(
+            db.local_track(other).await,
+            Err(DbError::UnknownCodec(_))
+        ));
+        assert_eq!(
+            db.local_track(id).await.unwrap().as_ref(),
+            Some(&expected.0)
+        );
+        assert_eq!(
+            db.local_track_by_path(&saved.path).await.unwrap(),
+            Some(expected)
+        );
+        assert!(db.local_track_by_path("Two/%").await.unwrap().is_none());
+        db.delete_local_track(&saved.path).await.unwrap();
+        assert_eq!(db.local_track(id).await.unwrap(), None);
+        assert_eq!(db.local_track_by_path(&saved.path).await.unwrap(), None);
     }
 
     #[tokio::test]

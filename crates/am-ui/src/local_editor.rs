@@ -260,13 +260,17 @@ impl App {
                 let open = self.navigate(Screen::LocalSongs);
                 if share {
                     let catalog = self.services.catalog.clone_refs();
-                    let id = format!("local:{row_id}");
                     let find = Task::perform(
                         async move {
-                            let tracks = catalog.local_tracks().await.map_err(|e| e.to_string())?;
-                            tracks
-                                .into_iter()
-                                .find(|t| t.id.0 == id)
+                            let saved = catalog.db().local_track(row_id).await;
+                            let path = saved
+                                .map_err(|e| e.to_string())?
+                                .ok_or_else(|| tr("song not found").to_string())?
+                                .path;
+                            catalog
+                                .local_track_by_path(&path)
+                                .await
+                                .map_err(|e| e.to_string())?
                                 .ok_or_else(|| tr("song not found").to_string())
                         },
                         |found| match found {
