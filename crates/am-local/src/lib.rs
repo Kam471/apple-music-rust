@@ -85,6 +85,7 @@ pub async fn scan_folder(
     if !folder.is_dir() {
         return Err(ScanError::NotADirectory(folder.display().to_string()));
     }
+    let edits = custom::EditedPaths::in_folder(db, folder).await?;
     let mut report = ScanReport::default();
     db.add_folder(&folder.display().to_string()).await?;
     let mut seen = Vec::new();
@@ -111,6 +112,9 @@ pub async fn scan_folder(
         let path = entry.path();
         if !supported(path, config) {
             continue;
+        }
+        if let Some((old, new)) = edits.case_change(path) {
+            db.rename_edited_track(old, new).await?;
         }
         report.visited += 1;
         seen.push(path.to_path_buf());
