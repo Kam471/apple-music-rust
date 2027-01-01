@@ -612,6 +612,48 @@ mod tests {
         assert_eq!(db.playlist_items(row).await.unwrap()[0].1, "b");
     }
 
+    #[tokio::test]
+    async fn a_partial_view_never_starts_a_drag_write() {
+        use crate::glass::preview_tests::{filed_playlists, services, track};
+        let services = services().await;
+        let (mut app, _) = App::new(services.clone());
+        let mut playlist = filed_playlists().0.remove(0);
+        let id = playlist.id.0.clone();
+        app.screen = Screen::Playlist(id.clone());
+        app.detail_owner = Some(id.clone());
+        let rows = Arc::new(vec![track(0), track(1)]);
+        app.detail_tracks = rows.clone();
+        let drag = || PlaylistEdit::Reorder {
+            playlist: id.clone(),
+            from: 1,
+            to: 0,
+        };
+
+        for (loading, next, count) in [
+            (true, None, None),
+            (false, Some("next"), None),
+            (false, None, Some(1852)),
+        ] {
+            app.detail_loading = loading;
+            app.detail_next = next.map(String::from);
+            app.detail_total = count;
+            playlist.track_count = count;
+            app.detail_playlist = Some(playlist.clone());
+            drop(app.update_playlist_edit(drag()));
+            assert!(Arc::ptr_eq(&rows, &app.detail_tracks));
+            assert_eq!(app.playlist_edit_pending, 0);
+        }
+
+        playlist.track_count = Some(2);
+        app.detail_playlist = Some(playlist);
+        app.detail_total = Some(2);
+        // Dropping the task exercises the optimistic move without sending it.
+        drop(app.update_playlist_edit(drag()));
+        assert_eq!(app.detail_tracks[0].id, rows[1].id);
+        assert_eq!(app.playlist_edit_pending, 1);
+        services.engine.shutdown();
+    }
+
     #[test]
     fn a_rejected_move_can_only_reload_the_original_view() {
         for id in ["db:7", "p.mix"] {
