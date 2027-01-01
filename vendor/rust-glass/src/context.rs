@@ -334,6 +334,8 @@ pub struct Context {
     /// start with [`Quality::Auto`](crate::Quality::Auto), which steps down
     /// only on a GPU that cannot keep up.
     pub quality: crate::Quality,
+    /// The most frames a second the window may draw, asked for by this frame.
+    frame_cap: Option<u32>,
     /// Bars and panels are plain surfaces. Glass has to draw the page below it first and then
     /// blur it, which takes the GPU of a TV longer than the page itself.
     pub solid_glass: bool,
@@ -513,6 +515,7 @@ impl Context {
             wheel_multiplier: 1.0,
             zoom: 1.0,
             clear_color: Color::gray(0.85),
+            frame_cap: None,
             quality: crate::Quality::Auto,
             solid_glass: false,
             cursor: Cursor::Default,
@@ -590,6 +593,17 @@ impl Context {
         }
     }
 
+    /// Draws at most `fps` frames a second for as long as this is called in
+    /// every frame: for a page that is costly to draw and needs no more.
+    pub fn cap_frame_rate(&mut self, fps: u32) {
+        self.frame_cap = Some(self.frame_cap.map_or(fps, |old| old.min(fps)));
+    }
+
+    /// The limit set with [`Self::cap_frame_rate`] in this frame.
+    pub fn frame_cap(&self) -> Option<u32> {
+        self.frame_cap
+    }
+
     // ----- frame -----
 
     /// Starts a frame of `size` points at `pixels_per_point`, `time` seconds after
@@ -621,6 +635,7 @@ impl Context {
         self.repaint = false;
         self.relayout = false;
         self.repaint_at = None;
+        self.frame_cap = None;
         self.hidden = 0;
         self.ime_area = None;
         self.typed_kind = TypedKind::Text;
