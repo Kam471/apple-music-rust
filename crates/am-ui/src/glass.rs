@@ -113,6 +113,7 @@ mod downloads;
 mod effects;
 mod equalizer;
 mod form;
+mod full_screen;
 mod glow;
 mod home;
 mod icons;
@@ -486,6 +487,7 @@ struct GlassApp {
     /// The playlist folders open in the sidebar.
     open_folders: HashSet<String>,
     big_player: big_player::BigPlayer,
+    full_screen: full_screen::FullScreen,
     card_motion: card_motion::CardMotion,
     /// Playlist page whose rows can be dragged into a new order, if any.
     /// Set while the page is drawn and cleared at the start of every frame.
@@ -537,7 +539,7 @@ impl GlassApp {
             && size.1 > 0.0
             && self.last_window_size != Some(size)
             // The size to come back to is the one before filling the monitor.
-            && !self.big_player.fullscreen
+            && !self.fills_screen()
         {
             self.last_window_size = Some(size);
             self.send(Message::WindowResized(size.0, size.1));
@@ -1906,6 +1908,8 @@ impl AppTrait for GlassApp {
     }
 
     fn update(&mut self, ctx: &mut Context, _: &FrameInfo) {
+        self.follow_hiding(ctx);
+        self.full_screen_key(ctx);
         self.receive_fonts(ctx);
         let notifications = {
             let mut app = self.app.lock();
@@ -1984,10 +1988,7 @@ impl AppTrait for GlassApp {
         let width = ctx.screen.width();
         let height = ctx.screen.height();
         let window_size = (self.window_points.x, self.window_points.y);
-        if self.last_window_size != Some(window_size)
-            && !self.big_player.fullscreen
-            && !self.video.full
-        {
+        if self.last_window_size != Some(window_size) && !self.fills_screen() && !self.video.full {
             self.last_window_size = Some(window_size);
             self.send(Message::WindowResized(window_size.0, window_size.1));
         }
@@ -2018,6 +2019,7 @@ impl AppTrait for GlassApp {
         ctx.clear_color = colors::canvas(app.dark);
 
         if self.draw_welcome(ctx, &app) {
+            self.follow_fullscreen(ctx, None);
             self.queue_sidebar = Default::default();
             #[cfg(any(target_os = "linux", target_os = "macos"))]
             self.handle_window_input(ctx, phone::back_inset(&app, metrics, self.window_buttons));
@@ -2277,6 +2279,7 @@ pub fn run(services: Arc<Services>, link: Option<String>) -> Result<(), String> 
             smart_page: None,
             open_folders: Default::default(),
             big_player: Default::default(),
+            full_screen: Default::default(),
             card_motion: Default::default(),
             drag_reorder: None,
             track_drag: None,
@@ -2463,6 +2466,7 @@ pub fn run_android_ui(session: &AndroidSession, link: Option<String>) -> Result<
             smart_page: None,
             open_folders: Default::default(),
             big_player: Default::default(),
+            full_screen: Default::default(),
             card_motion: Default::default(),
             drag_reorder: None,
             track_drag: None,
@@ -2497,6 +2501,7 @@ pub fn run_android_ui(session: &AndroidSession, link: Option<String>) -> Result<
 pub(crate) mod preview_tests {
     mod artists;
     mod artwork_contrast;
+    mod full_screen;
     mod narrow_player;
     mod preferences;
     mod selected_label;
@@ -2829,6 +2834,7 @@ pub(crate) mod preview_tests {
             smart_page: None,
             open_folders: Default::default(),
             big_player: Default::default(),
+            full_screen: Default::default(),
             card_motion: Default::default(),
             drag_reorder: None,
             track_drag: None,
@@ -4487,6 +4493,7 @@ pub(crate) mod preview_tests {
             smart_page: None,
             open_folders: Default::default(),
             big_player: Default::default(),
+            full_screen: Default::default(),
             card_motion: Default::default(),
             drag_reorder: None,
             track_drag: None,
