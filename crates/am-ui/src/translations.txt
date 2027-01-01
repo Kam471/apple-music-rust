@@ -7310,6 +7310,32 @@ pt Continuam sozinhas depois desta música
 ko 이 노래 다음에 자동으로 이어집니다
 tr Bu şarkıdan sonra kendiliğinden devam eder
 
+Play Queued Songs First
+it Dai precedenza ai brani in coda
+zh-Hans 优先播放队列中的歌曲
+zh-Hant 優先播放佇列中的歌曲
+ja キューに追加した曲を優先
+es Reproducir primero la cola
+fr Lire les ajouts en priorité
+de Titel in der Warteliste zuerst
+ru Сначала песни из очереди
+pt Reproduzir primeiro as músicas da fila
+ko 대기 목록에 추가한 곡 먼저 재생
+tr Sıraya Eklenenleri Önce Çal
+
+Songs you add play before the rest of the album or playlist.
+it I brani che aggiungi vengono riprodotti prima del resto dell’album o della playlist.
+zh-Hans 先播放你添加的歌曲，然后继续播放专辑或播放列表中的其他歌曲。
+zh-Hant 先播放你加入的歌曲，然後繼續播放專輯或播放列表中的其他歌曲。
+ja 追加した曲を再生してから、アルバムやプレイリストの続きを再生します。
+es Las canciones que añadas se reproducen antes que el resto del álbum o la playlist.
+fr Les morceaux ajoutés sont lus avant la suite de l’album ou de la playlist.
+de Hinzugefügte Titel werden vor dem Rest des Albums oder der Playlist gespielt.
+ru Добавленные песни звучат перед остальными песнями альбома или плейлиста.
+pt As músicas adicionadas tocam antes das demais faixas do álbum ou da playlist.
+ko 추가한 곡을 먼저 재생한 다음 앨범이나 플레이리스트의 나머지 곡을 재생합니다.
+tr Eklediğin parçalar albümün veya çalma listesinin geri kalanından önce çalınır.
+
 Avoid Artist Repeats
 it Distanzia gli artisti
 zh-Hans 避免连续播放同一艺人的歌曲
