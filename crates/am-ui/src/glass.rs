@@ -1533,7 +1533,7 @@ impl GlassApp {
                 let width: f32 = if notes.is_empty() { 300.0 } else { 400.0 };
                 let width = width.min(screen.width() - 24.0);
                 // What is left of the window after the title and the buttons.
-                let room = (screen.height() - 390.0).clamp(80.0, 280.0);
+                let room = (screen.height() - 470.0).clamp(80.0, 280.0);
                 modal(ctx, id, &mut open, width, |ui| {
                     ui.align = Align::Center;
                     ui.subheading(tr("Update Available"));
