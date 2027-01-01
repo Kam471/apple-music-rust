@@ -443,6 +443,7 @@ enum Confirm {
     LastFm(crate::lastfm::Action),
     ResetSettings(crate::preferences::Page),
     ClearHistory,
+    KeepHistory(crate::HistoryLimit),
     /// An album of the account's library, with the songs shown on its page.
     RemoveAlbum {
         id: String,
@@ -1446,6 +1447,19 @@ impl GlassApp {
                 },
                 Message::LastFm(action),
             ),
+            Confirm::KeepHistory(limit) => {
+                let Some(days) = limit.days() else {
+                    self.confirm = None;
+                    return false;
+                };
+                name = fill("Keep only the last {0} days?", &[&days.to_string()]);
+                (
+                    name.as_str(),
+                    tr("Older plays and their statistics will be permanently deleted from this PC as you use the app. Your history on Apple Music and Last.fm won’t change."),
+                    tr("Delete"),
+                    Message::SetHistoryLimit(limit),
+                )
+            }
             Confirm::ClearHistory => (
                 tr("Clear History?"),
                 tr("The plays counted on this PC disappear. This cannot be undone."),
@@ -1455,11 +1469,18 @@ impl GlassApp {
         };
         let mut open = true;
         let id = Id::new(("confirmation", title));
-        let choice = alert(ctx, id, &mut open, title, text, &[tr("Cancel"), action]);
+        // Enter on the selection or an unfocused alert must never opt into
+        // automatic removal. The toolkit makes the last button the default.
+        let (buttons, accept) = if matches!(&message, Message::SetHistoryLimit(_)) {
+            ([action, tr("Cancel")], 0)
+        } else {
+            ([tr("Cancel"), action], 1)
+        };
+        let choice = alert(ctx, id, &mut open, title, text, &buttons);
         if choice.is_some() || !open {
             self.confirm = None;
         }
-        if choice == Some(1) {
+        if choice == Some(accept) {
             self.send(message);
         }
         choice.is_none() && open
@@ -1701,6 +1722,7 @@ impl GlassApp {
 
     fn handle_keyboard(&self, ctx: &mut Context) {
         self.reveal_playing(ctx);
+        self.queue_edit_shortcut(ctx);
         use rust_glass::input::Key;
         if take_command(&mut ctx.input, Key::Char(',')) {
             self.send(Message::Navigate(Screen::Settings));

@@ -137,9 +137,11 @@ async fn nothing_listens_until_it_is_switched_on_and_after_it_is_off() {
 #[tokio::test]
 async fn the_queue_here_comes_back_after_controlling_another_device() {
     let (mut a, mut b) = (started().await, started().await);
-    plays(&mut a, 1..4, 1);
-    let entries = a.app.queue_entries.restored(&a.app.queue, None);
-    a.app.queue_entries = entries.clone();
+    plays(&mut a, 1..5, 1);
+    // Leave a local removal available to undo before changing devices.
+    assert!(a.app.remove_upcoming_at(3));
+    let previous = a.app.queue_history.command(false).unwrap();
+    let entries = a.app.queue_entries.clone();
     a.app.position_ms = 60_000;
     a.app.volume = 0.3;
     a.app.shuffle = true;
@@ -153,6 +155,9 @@ async fn the_queue_here_comes_back_after_controlling_another_device() {
     assert_eq!(a.ids(), b.ids());
     assert_eq!(a.app.now.as_ref().unwrap().id, track(7).id);
     assert_eq!((a.app.volume, a.app.shuffle), (0.8, false));
+    assert!(a.app.queue_history.is_empty());
+    a.send(Message::QueueEdit(previous));
+    assert_eq!(a.ids(), b.ids());
     let old_row = a.app.queue_row(1).unwrap();
     assert!(a.app.can_remove_queue_row(1));
     assert!((5_000..8_000).contains(&a.app.position_ms));
@@ -165,7 +170,8 @@ async fn the_queue_here_comes_back_after_controlling_another_device() {
 
     // The controls act there and not here.
     a.send(Message::SetVolume(0.5));
-    a.send(Message::ToggleShuffle);
+    a.send(Message::SetShuffle(true));
+    a.send(Message::SetRepeat(Repeat::One));
     a.send(Message::QueueAdd(vec![track(20)]));
     a.send(Message::QueueAddFirst(track(21)));
     a.send(Message::Seek(90_000.0));
@@ -178,6 +184,12 @@ async fn the_queue_here_comes_back_after_controlling_another_device() {
     assert!(b.app.shuffle);
     assert_eq!((b.app.volume, b.app.position_ms), (0.5, 90_000));
     assert_eq!(a.app.services.config.lock().audio.volume, before);
+    until(&mut [&mut a, &mut b], |s| s[0].app.repeat == Repeat::One).await;
+    assert_eq!(b.app.repeat, Repeat::One);
+    let first = a.app.upcoming()[0].id.0.clone();
+    a.send(Message::QueueRemove(first));
+    until(&mut [&mut a, &mut b], |s| s[0].app.queue.len() == 3).await;
+    assert!(b.app.queue_history.is_empty());
     a.send(Message::QueueClear);
     until(&mut [&mut a, &mut b], |s| s[0].app.queue.len() == 1).await;
     a.send(Message::PlayTracks {
@@ -189,6 +201,8 @@ async fn the_queue_here_comes_back_after_controlling_another_device() {
 
     a.act(ConnectAction::StopControl);
     assert_eq!(a.app.queue.len(), 3);
+    assert!(a.app.queue_history.is_empty());
+    a.send(Message::QueueEdit(previous));
     assert_eq!(a.app.queue_entries, entries);
     assert_eq!((a.app.queue_index, a.app.position_ms), (1, 60_000));
     assert_eq!((a.app.volume, a.app.shuffle), (0.3, true));

@@ -2,6 +2,8 @@
 
 mod entries;
 mod spacing;
+pub use entries::history::Command as EditCommand;
+pub(crate) use entries::history::History;
 pub(crate) use entries::Entries;
 
 use crate::lang::tr;
@@ -88,9 +90,25 @@ pub(crate) fn playable(track: &Track) -> bool {
 }
 
 impl App {
+    pub(super) fn repeat_queue_edit(&mut self, command: EditCommand) {
+        if self.is_remote_controlling() {
+            return;
+        }
+        if self.queue_history.run(
+            command,
+            &mut self.queue_entries,
+            &mut self.queue,
+            self.unshuffled.as_mut(),
+            self.queue_index,
+        ) {
+            self.sync_preloader();
+        }
+    }
+
     /// Number a newly received queue as a replacement. A late menu action
     /// from the previous snapshot must not use the same index in this one.
     pub(crate) fn number_received_queue(&mut self) {
+        self.queue_history.clear();
         self.queue_entries.replace(self.queue.len());
         if self.unshuffled.is_some() {
             self.queue_entries.remember();
@@ -114,6 +132,7 @@ impl App {
     fn align_entries(&mut self) {
         let original = self.unshuffled.as_deref();
         if !self.queue_entries.aligned(&self.queue, original) {
+            self.queue_history.clear();
             self.queue_entries = self.queue_entries.restored(&self.queue, original);
         }
     }
@@ -178,6 +197,7 @@ impl App {
         self.station = None;
         self.queue_source = None;
         self.queue_entries.replace(tracks.len());
+        self.queue_history.clear();
         self.queue = tracks;
         self.queue_index = start;
         self.unshuffled = None;
@@ -214,6 +234,10 @@ impl App {
             self.command_remote(RemoteCommand::Enqueue { tracks });
             return;
         }
+        if tracks.is_empty() {
+            return;
+        }
+        self.queue_history.clear();
         self.align_entries();
         let original_at = self.unshuffled.as_ref().map(Vec::len);
         if let Some(original) = self.unshuffled.as_mut() {
@@ -264,26 +288,36 @@ impl App {
     pub(crate) fn move_upcoming(&mut self, from: usize, to: usize) {
         let first = self.queue_index + 1;
         let count = self.upcoming().len();
-        if from >= count || from == to {
+        if from >= count {
             return;
         }
         let to = to.min(count - 1);
+        if from == to {
+            return;
+        }
         let id = self.queue[first + from].id.0.clone();
         if self.command_remote(RemoteCommand::Move { from, to, id }) {
             return;
         }
-        let chosen = self.chosen_upcoming();
         self.align_entries();
-        self.queue_entries.move_to(first + from, first + to);
-        let track = self.queue.remove(first + from);
-        self.queue.insert(first + to, track);
+        let chosen = self.chosen_upcoming();
         // Without the moved song, the chosen ones end here.
         let end = if from < chosen { chosen - 1 } else { chosen };
-        let similar = to > end || (to == end && from >= chosen);
-        if chosen < count {
-            self.queue_entries.move_suggestion(first + to, similar);
+        let similar = if chosen < count {
+            to > end || (to == end && from >= chosen)
+        } else {
+            self.queue_entries.suggested_at(first + from)
+        };
+        if self.queue_history.move_row(
+            &mut self.queue_entries,
+            &mut self.queue,
+            self.queue_index,
+            first + from,
+            first + to,
+            similar,
+        ) {
+            self.sync_preloader();
         }
-        self.sync_preloader();
     }
 
     pub(crate) fn autoplay(&self) -> bool {
@@ -324,6 +358,7 @@ impl App {
             self.command_remote(RemoteCommand::PlayNext { track });
             return;
         }
+        self.queue_history.clear();
         self.align_entries();
         let current = self.queue_entries.original_index(self.queue_index);
         let at = if self.queue.is_empty() {
@@ -349,6 +384,7 @@ impl App {
         if self.is_remote_controlling() {
             return self.enqueue(vec![track]);
         }
+        self.queue_history.clear();
         self.align_entries();
         let current = self.queue_entries.original_index(self.queue_index);
         let at = if self.queue.is_empty() {
@@ -414,8 +450,15 @@ impl App {
             });
         } else {
             self.align_entries();
-            self.queue_entries.remove(index, self.unshuffled.as_mut());
-            self.queue.remove(index);
+            if !self.queue_history.remove(
+                &mut self.queue_entries,
+                &mut self.queue,
+                self.unshuffled.as_mut(),
+                self.queue_index,
+                index,
+            ) {
+                return false;
+            }
             self.sync_preloader();
         }
         let status = tr("Song removed from the queue").to_string();
@@ -425,6 +468,7 @@ impl App {
     }
 
     pub(crate) fn drop_upcoming_where(&mut self, gone: impl Fn(&Track, bool) -> bool) {
+        self.queue_history.clear();
         self.align_entries();
         self.queue_entries.filter(
             &mut self.queue,
@@ -458,6 +502,7 @@ impl App {
         if self.command_remote(RemoteCommand::SetShuffle { enabled }) {
             return;
         }
+        self.queue_history.clear();
         self.align_entries();
         self.shuffle = !self.shuffle;
         if self.shuffle {
@@ -493,6 +538,7 @@ impl App {
         }
         self.align_entries();
         self.queue_entries.prune(remove, self.unshuffled.as_mut());
+        self.queue_history.clear();
         self.queue.drain(..remove);
         self.queue_index -= remove;
     }
@@ -524,6 +570,7 @@ impl App {
     /// Moves to the next track, if the queue has one.
     pub(crate) fn advance(&mut self) -> Option<Track> {
         let next = self.following_index()?;
+        self.queue_history.clear();
         if self.shuffled_repeat() && self.queue_index + 1 == self.queue.len() {
             // Reuse this queue, including duplicates and manual edits. Leave
             // the original order available for turning shuffle off.
@@ -636,6 +683,174 @@ mod tests {
     }
 
     #[test]
+    fn queue_edit_restores_the_exact_shuffled_suggestion_and_original() {
+        let mut original = [0, 1, 2, 1, 3].map(track).to_vec();
+        let mut queue = original.clone();
+        let mut entries = Entries::default();
+        entries.replace(queue.len());
+        entries.remember();
+        // One copy is hidden from shuffle, a different copy is automatic.
+        entries.filter(&mut queue, None, 1, |song, _| song.id == track(2).id);
+        entries.move_to(2, 3);
+        let auto = queue.remove(2);
+        queue.push(auto);
+        entries.mark_tail(3);
+        let before = entries.clone();
+        let mut edits = History::default();
+        assert!(edits.remove(&mut entries, &mut queue, Some(&mut original), 0, 3));
+        assert_eq!(original, [0, 1, 2, 3].map(track));
+        assert_eq!(queue, [0, 1, 3].map(track));
+        assert_eq!(entries.chosen(2), 2);
+        let undo = edits.command(false).unwrap();
+        assert!(!undo.redo);
+        assert!(edits.run(undo, &mut entries, &mut queue, Some(&mut original), 0));
+        assert_eq!(entries, before);
+        assert_eq!(entries.chosen(3), 2);
+        assert_eq!(original, [0, 1, 2, 1, 3].map(track));
+        assert_eq!(queue, [0, 1, 3, 1].map(track));
+        assert!(!edits.run(undo, &mut entries, &mut queue, Some(&mut original), 0));
+        let redo = edits.command(true).unwrap();
+        assert!(redo.redo);
+        assert!(edits.run(redo, &mut entries, &mut queue, Some(&mut original), 0));
+        assert_eq!(original, [0, 1, 2, 3].map(track));
+        assert_eq!(queue, [0, 1, 3].map(track));
+    }
+
+    #[test]
+    fn queue_edit_drag_preserves_both_sides_of_the_suggestion_boundary() {
+        let mut queue = [0, 1, 2, 1].map(track).to_vec();
+        let mut entries = Entries::default();
+        entries.replace(queue.len());
+        entries.mark_tail(3);
+        let before = entries.clone();
+        let mut edits = History::default();
+        assert!(edits.move_row(&mut entries, &mut queue, 0, 3, 1, false));
+        assert_eq!(entries.chosen(3), 3);
+        let moved = entries.clone();
+        assert!(edits.run(
+            edits.command(false).unwrap(),
+            &mut entries,
+            &mut queue,
+            None,
+            0
+        ));
+        assert_eq!(entries, before);
+        assert_eq!(queue, [0, 1, 2, 1].map(track));
+        assert!(edits.run(
+            edits.command(true).unwrap(),
+            &mut entries,
+            &mut queue,
+            None,
+            0
+        ));
+        assert_eq!(entries, moved);
+        assert_eq!(queue, [0, 1, 1, 2].map(track));
+    }
+
+    #[test]
+    fn queue_edit_restores_an_empty_tail_and_rejects_stale_commands() {
+        let mut edits = History::default();
+        let mut queue = [0, 1].map(track).to_vec();
+        let mut entries = Entries::default();
+        entries.replace(queue.len());
+        assert!(!edits.remove(&mut entries, &mut queue, None, 0, 0));
+        assert_eq!(edits.command(false), None);
+        assert!(edits.remove(&mut entries, &mut queue, None, 0, 1));
+        assert_eq!(queue, [track(0)]);
+        let undo = edits.command(false).unwrap();
+        assert!(edits.run(undo, &mut entries, &mut queue, None, 0));
+        let redo = edits.command(true).unwrap();
+        assert!(edits.remove(&mut entries, &mut queue, None, 0, 1));
+        assert!(!edits.run(redo, &mut entries, &mut queue, None, 0));
+        assert!(!edits.run(undo, &mut entries, &mut queue, None, 0));
+        let latest = edits.command(false).unwrap();
+        entries.replace(1);
+        assert!(!edits.run(latest, &mut entries, &mut queue, None, 0));
+        assert_eq!(queue, [track(0)]);
+        assert_eq!(edits.command(false), None);
+    }
+
+    #[test]
+    fn queue_edit_cannot_move_a_song_that_started_playing() {
+        let mut queue = [0, 1, 2].map(track).to_vec();
+        let mut entries = Entries::default();
+        entries.replace(queue.len());
+        let mut edits = History::default();
+        assert!(edits.move_row(&mut entries, &mut queue, 0, 2, 1, false));
+        let undo = edits.command(false).unwrap();
+        assert!(!edits.run(undo, &mut entries, &mut queue, None, 1));
+        assert_eq!(queue, [0, 2, 1].map(track));
+        assert!(edits.move_row(&mut entries, &mut queue, 0, 1, 2, false));
+        let undo = edits.command(false).unwrap();
+        edits.clear();
+        assert!(!edits.run(undo, &mut entries, &mut queue, None, 0));
+    }
+
+    #[test]
+    fn queue_edit_can_walk_back_through_a_move_and_two_removals() {
+        let mut queue = [0, 1, 2, 1, 3].map(track).to_vec();
+        let mut original = queue.clone();
+        let mut entries = Entries::default();
+        entries.replace(queue.len());
+        entries.remember();
+        entries.mark_tail(3);
+        let before = entries.clone();
+        let mut edits = History::default();
+        assert!(edits.move_row(&mut entries, &mut queue, 0, 3, 1, false));
+        assert!(edits.remove(&mut entries, &mut queue, Some(&mut original), 0, 2));
+        assert!(edits.remove(&mut entries, &mut queue, Some(&mut original), 0, 1));
+        let after = entries.clone();
+        let step = |edits: &mut History,
+                    entries: &mut Entries,
+                    queue: &mut Vec<Track>,
+                    original: &mut Vec<Track>,
+                    redo| {
+            let command = edits.command(redo).unwrap();
+            assert!(edits.run(command, entries, queue, Some(original), 0));
+            assert!(!edits.run(command, entries, queue, Some(original), 0));
+        };
+        for _ in 0..3 {
+            step(&mut edits, &mut entries, &mut queue, &mut original, false);
+        }
+        assert_eq!(entries, before);
+        assert_eq!(queue, original);
+        assert_eq!(queue, [0, 1, 2, 1, 3].map(track));
+        assert!(edits.command(false).is_none());
+        for _ in 0..3 {
+            step(&mut edits, &mut entries, &mut queue, &mut original, true);
+        }
+        assert_eq!(entries, after);
+        assert_eq!(queue, [0, 2, 3].map(track));
+        assert_eq!(queue, original);
+        step(&mut edits, &mut entries, &mut queue, &mut original, false);
+        assert!(edits.command(true).is_some());
+        assert!(edits.move_row(&mut entries, &mut queue, 0, 1, 2, false));
+        assert_eq!(edits.command(true), None);
+    }
+
+    #[test]
+    fn queue_edit_keeps_only_the_latest_thirty_two_actions() {
+        let mut queue = (0..40).map(track).collect();
+        let mut entries = Entries::default();
+        entries.replace(40);
+        let mut edits = History::default();
+        for _ in 0..39 {
+            assert!(edits.remove(&mut entries, &mut queue, None, 0, 1));
+        }
+        for _ in 0..32 {
+            let undo = edits.command(false).unwrap();
+            assert!(edits.run(undo, &mut entries, &mut queue, None, 0));
+        }
+        assert_eq!(edits.command(false), None);
+        assert_eq!(queue.len(), 33);
+        assert_eq!(queue[0], track(0));
+        assert_eq!(queue[1], track(8));
+        assert_eq!(queue[32], track(39));
+        edits.clear();
+        assert!(edits.is_empty());
+    }
+
+    #[test]
     fn removing_a_moved_copy_also_removes_that_copy_from_the_original_order() {
         let mut original = [0, 1, 2, 1].map(track).to_vec();
         let mut entries = Entries::default();
@@ -649,7 +864,7 @@ mod tests {
         let row = Row::capture(&entries, 1, 0).unwrap();
         assert_eq!(row.key, second);
         let index = row.resolve(&entries, 0).unwrap();
-        entries.remove(index, Some(&mut original));
+        let _ = entries.remove(index, Some(&mut original));
         assert_eq!(entries.key_at(1), Some(first));
         assert_eq!(row.resolve(&entries, 0), None);
         assert_eq!(entries.restore_order(0), Some(0));
@@ -734,7 +949,7 @@ mod tests {
         let legacy = ["1", "2", "4", "5"].map(String::from);
         entries.migrate_suggestions(&legacy, &queue, None);
         check(&entries, queue.len());
-        entries.remove(5, None);
+        let _ = entries.remove(5, None);
         queue.remove(5);
         check(&entries, queue.len());
         entries.insert(5, None, 1);
@@ -935,6 +1150,22 @@ mod tests {
         assert!(app.clear_upcoming());
         app.toggle_shuffle();
         assert_eq!(app.queue, [track(1)]);
+        app.services.engine.shutdown();
+    }
+
+    #[tokio::test]
+    async fn the_system_says_which_shuffle_and_repeat_it_wants() {
+        let (mut app, _) = App::new(crate::glass::preview_tests::services().await);
+        app.queue = (0..6).map(track).collect();
+        for on in [true, true, false, false] {
+            drop(app.update(Message::SetShuffle(on)));
+            assert_eq!(app.shuffle, on);
+        }
+        assert_eq!(app.queue, (0..6).map(track).collect::<Vec<_>>());
+        for repeat in [Repeat::One, Repeat::One, Repeat::Off, Repeat::All] {
+            drop(app.update(Message::SetRepeat(repeat)));
+            assert_eq!(app.repeat, repeat);
+        }
         app.services.engine.shutdown();
     }
 

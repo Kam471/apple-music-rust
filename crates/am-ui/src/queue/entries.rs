@@ -6,6 +6,7 @@ use rand::Rng;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeSet, HashMap, HashSet};
 
+pub(super) mod history;
 mod suggestions;
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -222,18 +223,22 @@ impl Entries {
         self.refresh_tail();
     }
 
-    pub(super) fn remove(&mut self, index: usize, original: Option<&mut Vec<Track>>) {
+    pub(super) fn remove(
+        &mut self,
+        index: usize,
+        original: Option<&mut Vec<Track>>,
+    ) -> Option<(usize, Track)> {
         if let Some(keys) = &mut self.suggested {
             keys.remove(&self.current[index]);
         }
-        if let Some(original) = original {
-            if let Some(at) = self.original_index(index) {
-                self.original.remove(at);
-                original.remove(at);
-            }
-        }
+        let removed = original.and_then(|original| {
+            let at = self.original_index(index)?;
+            self.original.remove(at);
+            Some((at, original.remove(at)))
+        });
         self.current.remove(index);
         self.refresh_tail();
+        removed
     }
 
     pub(super) fn prune(&mut self, count: usize, original: Option<&mut Vec<Track>>) {

@@ -7,6 +7,7 @@ use rust_glass::prelude::*;
 pub(super) mod controls;
 mod golden;
 pub(super) mod modes;
+mod overflow;
 
 use super::{icons, marquee, GlassApp};
 use crate::theme::{self, colors, Metrics};
@@ -237,7 +238,7 @@ impl GlassApp {
         let phone = inner.width() < 430.0;
         let chosen = super::connect::buttons(app);
         let (show, controls) = controls::narrow(chosen, inner.width());
-        let text_width = (inner.width() - controls - 62.0).max(40.0);
+        let text_width = (inner.width() - controls - controls::INSETS).max(40.0);
         let titles = vec2(art.max.x + 8.0, art.min.y + 2.0);
         self.player_titles(ui, app, titles, text_width, turn);
         let row = rect(
@@ -251,7 +252,6 @@ impl GlassApp {
                 let sound = ui.allocate(vec2(CONTROL, CONTROL));
                 self.sound_badge(ui, app, sound);
             }
-            // On a phone the heart is in the menu of the song.
             if show.favourite {
                 let heart = ui.allocate(vec2(CONTROL, CONTROL));
                 self.favourite_button(ui, app, heart);
@@ -279,6 +279,11 @@ impl GlassApp {
             }
             if show.lyrics {
                 self.lyrics_button(ui, app);
+            }
+            if chosen != show {
+                overflow::menu(ui, chosen, show, |ui, id| {
+                    self.other_buttons(ui, app, id, chosen, show)
+                });
             }
         });
         let progress = rect(
@@ -351,7 +356,13 @@ impl GlassApp {
         centred: bool,
     ) {
         let style = TextStyle::new(size);
-        let color = caption(ui);
+        // The compact bar has no second inset behind the artist. Keep the
+        // glass's own ink over bright artwork, with less of it showing through.
+        let color = if !centred && ui.surface.is_glass() {
+            ui.surface.text_color().fade(0.9)
+        } else {
+            caption(ui)
+        };
         let Some(track) = app.now.as_ref() else {
             let segments = [marquee::Segment::plain(tr("Choose a song to start"))];
             marquee::line(ui, key, area, &segments, &style, color, centred);
@@ -415,16 +426,9 @@ impl GlassApp {
     }
 
     pub(super) fn favourite_button(&mut self, ui: &mut Ui, app: &App, area: Rect) {
-        // The radio is not a song to keep.
-        let track = app.now.as_ref().filter(|_| !app.on_radio());
-        let favourite = track.is_some_and(|track| app.favourite_ids.contains(&track.id.0));
+        let (track, favourite, label) = favourite_action(app);
         let id = ui.make_id("player-favourite");
         let response = ui.interact(id, area, Sense::Click);
-        let label = if favourite {
-            tr("Remove from Favourites")
-        } else {
-            tr("Add to Favourites")
-        };
         controls::accessible(ui, &response, label, track.is_some());
         if track.is_some() {
             controls::hint(ui, &response, label);
@@ -449,13 +453,16 @@ impl GlassApp {
     fn lyrics_button(&mut self, ui: &mut Ui, app: &App) {
         let enabled = app.lyrics_available();
         if icon_button(ui, &icons::LYRICS, tr("Lyrics"), enabled) {
-            if let Some(track) = app.now.as_ref() {
-                if app.screen != Lyrics {
-                    self.send(Message::Navigate(Screen::Lyrics));
-                    self.send(Message::LoadLyrics(track.id.0.clone()));
-                    return;
-                }
+            self.toggle_lyrics(app);
+        }
+    }
 
+    fn toggle_lyrics(&mut self, app: &App) {
+        if let Some(track) = app.now.as_ref() {
+            if app.screen != Lyrics {
+                self.send(Message::Navigate(Screen::Lyrics));
+                self.send(Message::LoadLyrics(track.id.0.clone()));
+            } else {
                 self.send(Message::Back);
             }
         }
@@ -738,6 +745,17 @@ pub(super) fn motion_key(track: &am_core::Track) -> Option<String> {
     catalog(&track.id.0).then(|| format!("songs/{}", track.id.0))
 }
 
+fn favourite_action(app: &App) -> (Option<&am_core::Track>, bool, &'static str) {
+    let track = app.now.as_ref().filter(|_| !app.on_radio());
+    let favourite = track.is_some_and(|track| app.favourite_ids.contains(&track.id.0));
+    let label = if favourite {
+        tr("Remove from Favourites")
+    } else {
+        tr("Add to Favourites")
+    };
+    (track, favourite, label)
+}
+
 fn mode_button(ui: &mut Ui, key: &str, name: &str, mode: Mode) -> bool {
     let area = ui.allocate(vec2(CONTROL, CONTROL));
     let id = ui.make_id(key);
@@ -759,8 +777,13 @@ fn icon_button(ui: &mut Ui, icon: &icons::Icon, name: &str, enabled: bool) -> bo
 }
 
 fn queue_toggle(ui: &mut Ui, sidebar: &mut super::queue::Sidebar, page: bool) -> bool {
+    let open = sidebar.visible() || page;
+    let response = disclosure(ui, tr("Queue"), Icon::Layers, open);
+    sidebar.button_clicked(ui.ctx, &response)
+}
+
+fn disclosure(ui: &mut Ui, name: &str, icon: Icon, open: bool) -> Response {
     use rust_glass::widgets::press::PressEffect;
-    let name = tr("Queue");
     let area = ui.allocate(vec2(CONTROL, CONTROL));
     let id = ui.make_id(("player-button", name));
     let response = ui.interact(id, area, Sense::Click);
@@ -768,13 +791,12 @@ fn queue_toggle(ui: &mut Ui, sidebar: &mut super::queue::Sidebar, page: bool) ->
     if ui.ctx.shows_focus(id) {
         ui.ctx.input.take_key(rust_glass::input::Key::Space);
     }
-    let open = sidebar.visible() || page;
     if let Some(node) = ui.access(id, rust_glass::accessibility::Role::Button, area) {
         node.label(name).expanded(open);
     }
     if response.hovered {
         ui.ctx.cursor = rust_glass::context::Cursor::Pointer;
-        tooltip(ui.ctx, id, area, name);
+        controls::hint(ui, &response, name);
     }
     let press = PressEffect::update(ui.ctx, &response, 1.0);
     let (bounds, scale) = if ui.ctx.theme.reduce_motion {
@@ -795,10 +817,9 @@ fn queue_toggle(ui: &mut Ui, sidebar: &mut super::queue::Sidebar, page: bool) ->
         )
     };
     ui.painter().fill(bounds.shrink(2.0), 8.0, fill);
-    ui.painter()
-        .icon(bounds.center(), 17.0 * scale, Icon::Layers, ink);
+    ui.painter().icon(bounds.center(), 17.0 * scale, icon, ink);
     ui.focus_ring(id, area, Corner::Capsule);
-    sidebar.button_clicked(ui.ctx, &response)
+    response
 }
 
 /// The clickable area of a button, the color of its icon and whether it was

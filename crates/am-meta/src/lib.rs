@@ -47,7 +47,15 @@ impl TagQuality {
     /// Domain quality, when every required field is present.
     pub fn to_quality(self) -> Option<SourceQuality> {
         let rate = self.sample_rate?;
-        let kind = self.sample_kind?;
+        // Lossy formats declare no bit depth. The engine decodes them as
+        // 16-bit, so claim that instead of discarding every measured field
+        // and letting the caller invent a lossless format. A lossless codec
+        // without a depth is still unknown: it stays `None`.
+        let kind = match self.sample_kind {
+            Some(kind) => kind,
+            None if !self.codec.is_lossless() => SampleKind::S16,
+            None => return None,
+        };
         let layout = match self.channels {
             1 => ChannelLayout::Mono,
             2 => ChannelLayout::Stereo,
@@ -96,7 +104,8 @@ pub fn read_tags(path: &Path) -> Result<Tags, MetaError> {
         },
         sample_rate: properties.sample_rate(),
         channels,
-        bitrate: properties.audio_bitrate(),
+        // Lofty reports kbps; `SourceQuality::bitrate` is bits per second.
+        bitrate: properties.audio_bitrate().map(|kbps| kbps * 1_000),
     };
 
     let mut tags = Tags {
@@ -149,7 +158,8 @@ fn codec_for(path: &Path) -> Option<Codec> {
         match path.extension()?.to_str()?.to_ascii_lowercase().as_str() {
             "flac" => Codec::Flac,
             "m4a" | "alac" | "mp4" => Codec::Alac,
-            "mp3" | "aac" => Codec::Aac,
+            "mp3" => Codec::Mp3,
+            "aac" => Codec::Aac,
             "wav" | "aiff" | "aif" => Codec::Pcm,
             "ogg" => Codec::Vorbis,
             "opus" => Codec::Opus,
@@ -184,6 +194,10 @@ mod tests {
         assert_eq!(codec_for(Path::new("a.FLAC")), Some(Codec::Flac));
         assert_eq!(codec_for(Path::new("a.m4a")), Some(Codec::Alac));
         assert_eq!(codec_for(Path::new("a.wav")), Some(Codec::Pcm));
+        assert_eq!(codec_for(Path::new("a.mp3")), Some(Codec::Mp3));
+        assert_eq!(codec_for(Path::new("a.aac")), Some(Codec::Aac));
+        assert_eq!(codec_for(Path::new("a.ogg")), Some(Codec::Vorbis));
+        assert_eq!(codec_for(Path::new("a.opus")), Some(Codec::Opus));
         assert_eq!(codec_for(Path::new("a.txt")), None);
     }
 
@@ -216,6 +230,24 @@ mod tests {
         let quality = q.to_quality().expect("quality");
         assert_eq!(quality.sample_rate, 96_000);
         assert_eq!(quality.channels, ChannelLayout::Stereo);
+    }
+
+    #[test]
+    fn lossy_quality_keeps_the_measured_fields() {
+        // Lofty reports no bit depth for lossy formats; that must not throw
+        // away the measured codec, rate, channels and bitrate.
+        let q = TagQuality {
+            codec: Codec::Mp3,
+            sample_kind: None,
+            sample_rate: Some(48_000),
+            channels: 1,
+            bitrate: Some(320_000),
+        };
+        let quality = q.to_quality().expect("lossy quality");
+        assert_eq!(quality.codec, Codec::Mp3);
+        assert_eq!(quality.sample_rate, 48_000);
+        assert_eq!(quality.channels, ChannelLayout::Mono);
+        assert_eq!(quality.bitrate, Some(320_000));
     }
 
     #[test]
