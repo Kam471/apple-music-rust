@@ -35,6 +35,8 @@ pub const MAX_HOT_ENTRY_BYTES: usize = 32 * 1024 * 1024;
 pub const MAX_TTL: Duration = Duration::from_secs(20 * 60);
 /// Default cooldown after a 429 / FairPlay `-1002` response without `Retry-After`.
 const DEFAULT_BUSY_BACKOFF: Duration = Duration::from_secs(30);
+/// Default debounce window for rapid queue mutations and skips.
+pub const DEFAULT_DEBOUNCE: Duration = Duration::from_millis(200);
 /// Target buffered audio duration for Hot tier (first 1–3 segments, ~10–15s).
 const HOT_TARGET_SECS: f64 = 10.0;
 const MIN_HOT_SEGMENTS: usize = 1;
@@ -268,6 +270,15 @@ impl Drop for InFlightGuard {
     }
 }
 
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+struct ReconcileSummary {
+    hit: usize,
+    miss: usize,
+    kept: usize,
+    promoted: usize,
+    cancelled: usize,
+}
+
 struct PreloadState {
     entries: HashMap<CacheKey, CachedAsset>,
     total_bytes: usize,
@@ -276,6 +287,8 @@ struct PreloadState {
     in_flight_tasks: HashMap<CacheKey, InFlightTask>,
     next_task_id: u64,
     in_flight: usize,
+    debounce_delay: Duration,
+    debounce_token: CancellationToken,
     backoff_until: Option<Instant>,
     max_cache_bytes: usize,
     max_hot_entry_bytes: usize,
@@ -292,11 +305,115 @@ impl PreloadState {
             in_flight_tasks: HashMap::new(),
             next_task_id: 0,
             in_flight: 0,
+            debounce_delay: DEFAULT_DEBOUNCE,
+            debounce_token: CancellationToken::new(),
             backoff_until: None,
             max_cache_bytes,
             max_hot_entry_bytes,
             max_ttl: max_ttl.min(MAX_TTL),
         }
+    }
+
+    fn reset_debounce(&mut self) -> CancellationToken {
+        std::mem::take(&mut self.debounce_token)
+    }
+
+    fn reconcile_diff(
+        &mut self,
+        deduped: &[PreloadRequest],
+        old_window: &[PreloadRequest],
+        context: &PreloadContext,
+        now: Instant,
+        cancelled: usize,
+    ) -> (bool, ReconcileSummary) {
+        let mut summary = ReconcileSummary {
+            cancelled,
+            ..Default::default()
+        };
+        let mut needs_dispatch = false;
+        for req in deduped {
+            let key = CacheKey::new(req.song_id.clone(), context.clone());
+            let mut byte_delta: Option<(usize, usize)> = None;
+            match self.entries.get_mut(&key) {
+                Some(existing) if existing.tier >= req.tier => {
+                    existing.last_used = now;
+                    summary.hit += 1;
+                    summary.kept += 1;
+                    // If a Hot entry moved back to Warm (e.g. Play Next), shed
+                    // its buffered segments so RAM stays focused on N+1.
+                    if existing.tier == PreloadTier::Hot && req.tier == PreloadTier::Warm {
+                        let old_bytes = existing.byte_size;
+                        existing.hot_segments.clear();
+                        existing.tier = PreloadTier::Warm;
+                        existing.recompute_bytes();
+                        byte_delta = Some((old_bytes, existing.byte_size));
+                    }
+                }
+                Some(existing) => {
+                    existing.last_used = now;
+                    summary.hit += 1;
+                    summary.kept += 1;
+                    summary.promoted += 1;
+                    if !self.in_flight_tasks.contains_key(&key) {
+                        needs_dispatch = true;
+                    }
+                }
+                None => {
+                    if self.in_flight_tasks.contains_key(&key) {
+                        summary.kept += 1;
+                        let was_lower = old_window
+                            .iter()
+                            .any(|prev| prev.song_id == req.song_id && prev.tier < req.tier);
+                        if was_lower {
+                            summary.promoted += 1;
+                        }
+                    } else {
+                        summary.miss += 1;
+                        needs_dispatch = true;
+                    }
+                }
+            }
+            if let Some((old_bytes, new_bytes)) = byte_delta {
+                self.total_bytes = self
+                    .total_bytes
+                    .saturating_sub(old_bytes)
+                    .saturating_add(new_bytes);
+            }
+        }
+        (needs_dispatch, summary)
+    }
+
+    fn build_pending_jobs(&mut self, context: &PreloadContext, now: Instant) -> Vec<PreloadJob> {
+        let mut jobs = Vec::new();
+        let window = self.active_window.clone();
+        for req in window {
+            let key = CacheKey::new(req.song_id.clone(), context.clone());
+            if self.in_flight_tasks.contains_key(&key) {
+                continue;
+            }
+            let spawn_plan = match self.entries.get(&key) {
+                Some(existing) if existing.tier >= req.tier => None,
+                Some(existing) => Some((
+                    Some(existing.plan.clone()),
+                    existing.fetched_at,
+                    existing.ttl,
+                )),
+                None => Some((None, now, self.max_ttl)),
+            };
+            if let Some((existing_plan, fetched_at, ttl)) = spawn_plan {
+                let (task_id, token) = self.register_task(key.clone());
+                jobs.push(PreloadJob {
+                    req,
+                    key,
+                    task_id,
+                    token,
+                    existing_plan,
+                    fetched_at,
+                    ttl,
+                });
+            }
+        }
+        jobs
     }
 
     fn register_task(&mut self, key: CacheKey) -> (u64, CancellationToken) {
@@ -513,13 +630,22 @@ impl PreloadManager {
         }
     }
 
+    /// Overrides the reconciliation debounce delay (used by tests).
+    pub fn with_debounce(self, debounce: Duration) -> Self {
+        self.state.lock().debounce_delay = debounce;
+        self
+    }
+
     /// Cancels all in-flight preload tasks immediately without dropping fresh cache entries.
     /// The window is forgotten, so that the next one is asked for even if it is the same.
     pub fn cancel_in_flight(&self) {
         let tokens = {
             let mut state = self.state.lock();
             state.active_window.clear();
-            state.take_all_in_flight()
+            let debounce = state.reset_debounce();
+            let mut tokens = state.take_all_in_flight();
+            tokens.push(debounce);
+            tokens
         };
         cancel_all(tokens);
     }
@@ -532,7 +658,10 @@ impl PreloadManager {
             state.total_bytes = 0;
             state.active_window.clear();
             state.active_context = None;
-            state.take_all_in_flight()
+            let debounce = state.reset_debounce();
+            let mut tokens = state.take_all_in_flight();
+            tokens.push(debounce);
+            tokens
         };
         cancel_all(tokens);
     }
@@ -540,10 +669,10 @@ impl PreloadManager {
     /// Drops cached entries and cancels in-flight work whose format, exclusive mode,
     /// or device no longer matches `context`.
     pub fn invalidate_mismatched(&self, context: &PreloadContext) {
-        let tokens = {
+        let (dropped, cancelled, tokens) = {
             let mut state = self.state.lock();
             let dropped = state.drop_mismatched(context);
-            let tokens = state.take_mismatched_in_flight(context);
+            let mut tokens = state.take_mismatched_in_flight(context);
             let context_changed = state
                 .active_context
                 .as_ref()
@@ -551,11 +680,14 @@ impl PreloadManager {
             if !context_changed && dropped == 0 && tokens.is_empty() {
                 return;
             }
+            let cancelled = tokens.len();
+            tokens.push(state.reset_debounce());
             state.active_window.clear();
             state.active_context = Some(context.clone());
-            tokens
+            (dropped, cancelled, tokens)
         };
         cancel_all(tokens);
+        tracing::debug!(dropped, cancelled, "invalidated mismatched preload entries");
     }
 
     /// Returns the tier and declared quality of a fresh cached entry, if present.
@@ -580,12 +712,22 @@ impl PreloadManager {
         context: &PreloadContext,
     ) -> Option<PreloadedEntry> {
         let now = Instant::now();
-        let mut state = self.state.lock();
-        state.purge_expired(now);
-        let key = CacheKey::new(song_id.to_owned(), context.clone());
-        let format = key.context.format();
-        let entry = state.remove_entry(&key)?;
-        Some(entry.into_preloaded(key.song_id, format))
+        let entry = {
+            let mut state = self.state.lock();
+            state.purge_expired(now);
+            let key = CacheKey::new(song_id.to_owned(), context.clone());
+            let format = key.context.format();
+            state
+                .remove_entry(&key)
+                .map(|entry| entry.into_preloaded(key.song_id, format))
+        };
+        tracing::debug!(
+            song_id,
+            hit = entry.is_some(),
+            miss = entry.is_none(),
+            "preload lookup for playback"
+        );
+        entry
     }
 
     /// Current cache counters.
@@ -616,7 +758,8 @@ impl PreloadManager {
     /// Computes a set diff against the previous window, cancels only dropped or
     /// mismatched in-flight tasks via per-entry [`CancellationToken`]s, keeps
     /// surviving cached and in-flight tracks, promotes Warm entries to Hot
-    /// without re-resolving manifests/keys, and caps active network fetches at
+    /// without re-resolving manifests/keys, debounces new network scheduling
+    /// by `debounce_delay` (default 200ms), and caps active fetches at
     /// `Semaphore(2)`.
     pub fn sync_window(
         &self,
@@ -647,7 +790,15 @@ impl PreloadManager {
         }
 
         let now = Instant::now();
-        let (cancelled_tokens, jobs, max_hot_entry_bytes, max_ttl) = {
+        let (
+            cancelled_tokens,
+            summary,
+            debounce_delay,
+            debounce_token,
+            immediate_jobs,
+            max_hot_entry_bytes,
+            max_ttl,
+        ) = {
             let mut state = self.state.lock();
             state.purge_expired(now);
             let same_window =
@@ -656,89 +807,97 @@ impl PreloadManager {
                 return;
             }
             let keep: HashSet<&str> = deduped.iter().map(|req| req.song_id.as_str()).collect();
-            let cancelled_tokens = state.take_dropped_in_flight(&keep, context);
+            let mut cancelled_tokens = state.take_dropped_in_flight(&keep, context);
+            let cancelled = cancelled_tokens.len();
             state.retain_window(&keep, context);
-            state.active_window = deduped.clone();
+            let old_window = std::mem::replace(&mut state.active_window, deduped.clone());
             state.active_context = Some(context.clone());
 
-            if state.backoff_until.is_some_and(|until| now < until) {
-                (
-                    cancelled_tokens,
-                    Vec::new(),
-                    state.max_hot_entry_bytes,
-                    state.max_ttl,
-                )
-            } else {
-                let state = &mut *state;
-                let mut jobs: Vec<PreloadJob> = Vec::new();
-                for req in &deduped {
-                    let key = CacheKey::new(req.song_id.clone(), context.clone());
-                    let mut byte_delta: Option<(usize, usize)> = None;
-                    let spawn_plan = match state.entries.get_mut(&key) {
-                        Some(existing) if existing.tier >= req.tier => {
-                            existing.last_used = now;
-                            // If a Hot entry moved back to Warm (e.g. Play Next), shed
-                            // its buffered segments so RAM stays focused on N+1.
-                            if existing.tier == PreloadTier::Hot && req.tier == PreloadTier::Warm {
-                                let old_bytes = existing.byte_size;
-                                existing.hot_segments.clear();
-                                existing.tier = PreloadTier::Warm;
-                                existing.recompute_bytes();
-                                byte_delta = Some((old_bytes, existing.byte_size));
-                            }
-                            None
-                        }
-                        Some(existing) => {
-                            existing.last_used = now;
-                            if state.in_flight_tasks.contains_key(&key) {
-                                None
-                            } else {
-                                // Promote Warm -> Hot reusing the resolved manifest & keys.
-                                Some((
-                                    Some(existing.plan.clone()),
-                                    existing.fetched_at,
-                                    existing.ttl,
-                                ))
-                            }
-                        }
-                        None => {
-                            if state.in_flight_tasks.contains_key(&key) {
-                                // Keep the surviving task running; its commit loop reads desired tier.
-                                None
-                            } else {
-                                Some((None, now, state.max_ttl))
-                            }
-                        }
-                    };
-                    if let Some((old_bytes, new_bytes)) = byte_delta {
-                        state.total_bytes = state
-                            .total_bytes
-                            .saturating_sub(old_bytes)
-                            .saturating_add(new_bytes);
-                    }
-                    if let Some((existing_plan, fetched_at, ttl)) = spawn_plan {
-                        let (task_id, token) = state.register_task(key.clone());
-                        jobs.push(PreloadJob {
-                            req: req.clone(),
-                            key,
-                            task_id,
-                            token,
-                            existing_plan,
-                            fetched_at,
-                            ttl,
-                        });
-                    }
+            let (needs_dispatch, summary) =
+                state.reconcile_diff(&deduped, &old_window, context, now, cancelled);
+            cancelled_tokens.push(state.reset_debounce());
+
+            let backed_off = state.backoff_until.is_some_and(|until| now < until);
+            let debounce_delay = state.debounce_delay;
+            let (debounce_token, immediate_jobs) = if needs_dispatch && !backed_off {
+                if debounce_delay.is_zero() {
+                    (None, state.build_pending_jobs(context, now))
+                } else {
+                    (Some(state.debounce_token.clone()), Vec::new())
                 }
-                (
-                    cancelled_tokens,
-                    jobs,
-                    state.max_hot_entry_bytes,
-                    state.max_ttl,
-                )
-            }
+            } else {
+                (None, Vec::new())
+            };
+            (
+                cancelled_tokens,
+                summary,
+                debounce_delay,
+                debounce_token,
+                immediate_jobs,
+                state.max_hot_entry_bytes,
+                state.max_ttl,
+            )
         };
 
         cancel_all(cancelled_tokens);
+
+        tracing::debug!(
+            hit = summary.hit,
+            miss = summary.miss,
+            kept = summary.kept,
+            promoted = summary.promoted,
+            cancelled = summary.cancelled,
+            debounced = debounce_token.is_some(),
+            "preload window reconciled"
+        );
+
+        for job in immediate_jobs {
+            self.spawn_job(
+                job,
+                context.clone(),
+                max_hot_entry_bytes,
+                max_ttl,
+                client.clone(),
+                keys.clone(),
+                ram_cache.clone(),
+            );
+        }
+
+        if let Some(token) = debounce_token {
+            let manager = self.clone();
+            let context = context.clone();
+            tokio::spawn(async move {
+                tokio::select! {
+                    biased;
+                    () = token.cancelled() => return,
+                    () = tokio::time::sleep(debounce_delay) => {}
+                }
+                manager.dispatch_pending(token, context, client, keys, ram_cache);
+            });
+        }
+    }
+
+    fn dispatch_pending(
+        &self,
+        debounce_token: CancellationToken,
+        context: PreloadContext,
+        client: Arc<AppleClient>,
+        keys: Arc<dyn KeySource>,
+        ram_cache: Option<Arc<RamCachePolicy>>,
+    ) {
+        let now = Instant::now();
+        let (jobs, max_hot_entry_bytes, max_ttl) = {
+            let mut state = self.state.lock();
+            state.purge_expired(now);
+            if debounce_token.is_cancelled()
+                || state.active_context.as_ref() != Some(&context)
+                || state.backoff_until.is_some_and(|until| now < until)
+            {
+                return;
+            }
+            let jobs = state.build_pending_jobs(&context, now);
+            (jobs, state.max_hot_entry_bytes, state.max_ttl)
+        };
 
         for job in jobs {
             self.spawn_job(
