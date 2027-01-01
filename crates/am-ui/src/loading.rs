@@ -245,8 +245,23 @@ impl App {
     pub(crate) fn leave_song(&mut self) {
         self.loading.begin();
         self.upcoming_song = None;
+        self.handoffs.leave();
         self.mixing = None;
         self.drop_old_events();
+    }
+
+    /// Drain abandoned events before sending a new load. Reuse the existing
+    /// history entry only for the direct retry of a manual Play Next.
+    pub(crate) fn opening_source(&mut self, label: &str) -> bool {
+        if self.handoffs.waiting() {
+            self.drop_old_events();
+        }
+        let retry = self.handoffs.source_opened();
+        if retry {
+            self.listening_time.reopen(label);
+        }
+        self.lastfm.expect_deck(label.to_owned());
+        retry
     }
 
     /// What the engine has already told of the song just left would be taken for
