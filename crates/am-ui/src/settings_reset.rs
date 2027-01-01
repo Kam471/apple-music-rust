@@ -160,6 +160,7 @@ impl App {
                     buttons: ui.immersive_buttons,
                 }),
             ]),
+            Page::MiniPlayer => self.update(Message::SetMiniPlayer(ui.mini_player)),
             Page::Library => {
                 if self.history_mode == crate::HistoryMode::Detailed {
                     drop(self.update(Message::SetHistoryMode(crate::HistoryMode::Plays)));

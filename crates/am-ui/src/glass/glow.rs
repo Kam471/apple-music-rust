@@ -36,7 +36,7 @@ impl GlassApp {
                     | Screen::DownloadedGroup(_)
             );
         #[cfg(windows)]
-        let on_page = on_page && !self.desktop_mini.active();
+        let on_page = on_page && !self.mini_player.open;
         let own = if on_page { app.page_artwork() } else { None };
         let waiting =
             on_page && own.is_none() && (app.detail_loading || app.artists.loading.is_some());
