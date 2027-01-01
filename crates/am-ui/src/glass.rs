@@ -105,6 +105,7 @@ mod clock;
 mod collaborators;
 mod collection_menu;
 mod collections;
+mod community;
 mod connect;
 mod discord;
 mod downloads;
@@ -1525,13 +1526,14 @@ impl GlassApp {
                 // One button under the other: side by side, "later" doesn't fit
                 // in every language.
                 let mut choice = None;
+                let mut join = false;
                 let id = Id::new(("update", release.version.as_str()));
                 let notes = &release.notes;
                 let screen = ctx.screen;
                 let width: f32 = if notes.is_empty() { 300.0 } else { 400.0 };
                 let width = width.min(screen.width() - 24.0);
                 // What is left of the window after the title and the buttons.
-                let room = (screen.height() - 300.0).clamp(80.0, 280.0);
+                let room = (screen.height() - 390.0).clamp(80.0, 280.0);
                 modal(ctx, id, &mut open, width, |ui| {
                     ui.align = Align::Center;
                     ui.subheading(tr("Update Available"));
@@ -1542,6 +1544,8 @@ impl GlassApp {
                         &[&release.version, &env!("CARGO_PKG_VERSION")],
                     );
                     ui.styled_text(&text, style, soft);
+                    ui.space(8.0);
+                    join = community::card(ui);
                     if !notes.is_empty() {
                         ui.space(8.0);
                         ScrollArea::new()
@@ -1559,6 +1563,9 @@ impl GlassApp {
                         choice = Some(UpdateMessage::Later);
                     }
                 });
+                if join {
+                    self.send(Message::OpenLink(community::SERVER.into()));
+                }
                 // Escape is "later" too.
                 if let Some(choice) = choice.or((!open).then_some(UpdateMessage::Later)) {
                     self.send(Message::Update(choice));
@@ -2255,6 +2262,7 @@ impl AppTrait for GlassApp {
         let confirming_track_delete = self.draw_track_deletion_confirmation(ctx);
         let showing_properties = self.draw_properties(ctx);
         let showing_update = self.draw_update(ctx, &shared.lock());
+        let showing_invite = self.draw_invite(ctx, &shared.lock());
         let asking_about_data = self.draw_data_move(ctx, &shared.lock());
         let asking_about_folder = self.draw_folder_question(ctx, &shared.lock());
         let pairing_connect = self.draw_connect_pairing(ctx, &shared.lock());
@@ -2265,6 +2273,7 @@ impl AppTrait for GlassApp {
             && !confirming_track_delete
             && !showing_properties
             && !showing_update
+            && !showing_invite
             && !asking_about_data
             && !asking_about_folder
             && !pairing_connect
@@ -2302,6 +2311,7 @@ use rust_glass::App as AppTrait;
 pub fn run(services: Arc<Services>, link: Option<String>) -> Result<(), String> {
     let (mut app, initial_task) = App::new(services);
     app.data_move = crate::data_move::question(&app.services.paths);
+    app.updater.invite = crate::update::invite_due(&app.services.paths.data_dir);
     let saved_window_size = app.window_size;
     let window_size = saved_window_size.unwrap_or((1440.0, 900.0));
     // A saved size is a preference, not a reason to open off-screen or with

@@ -246,7 +246,7 @@ fn find(query: &str) -> Vec<Hit> {
                 "Back",
             ],
             Advanced => &["Audio Diagnostics", "Log File"],
-            About => &["Version", "GitHub"],
+            About => &["Version", "Discord Server", "GitHub"],
         };
         for &key in fields {
             let synonyms = match key {

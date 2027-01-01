@@ -18,6 +18,8 @@ of the song, a studio equalizer, DJ-style transitions and sped up / slowed + rev
 ![11 languages](https://img.shields.io/badge/Languages-11-8A2BE2)
 ![Status: alpha](https://img.shields.io/badge/Status-alpha-orange)
 
+### [<img src="https://img.shields.io/badge/Join%20our%20Discord-5865F2?style=for-the-badge&logo=discord&logoColor=white" alt="Join our Discord server" height="38"/>](https://discord.gg/cckAG9cT9R)
+
 [Lossless](#lossless-on-windows-and-linux) · [Bit-perfect](#bit-perfect-output) · [See it](#see-it) · [Always in sync](#always-in-sync-with-apples-apps) · [Why](#why-this-exists) · [Is it safe?](#is-it-safe) · [Install it](#install-it)
 
 <img src="docs/media/19-colors.webp" alt="The whole window changes colour with each song" width="100%"/>
@@ -407,6 +409,11 @@ You can also use **Ctrl + Space** to play or pause, **Ctrl + ←/→** to change
 On macOS use Command and Option in place of Ctrl and Alt. **Control + Command + F** or the green button
 fills the screen, and the green button with Option only makes the window larger. **Shift + Command + M**
 opens and closes the mini player, which stays above the other apps; a double click on it changes its size.
+
+## Community
+
+Questions, ideas, or something that doesn't work? **[Join the Discord server](https://discord.gg/cckAG9cT9R)**.
+For bugs, an [issue](https://github.com/cheditx/apple-music-rust/issues) is still the best place: it doesn't get lost.
 
 ## License
 

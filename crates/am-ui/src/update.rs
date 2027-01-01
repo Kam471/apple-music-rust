@@ -34,6 +34,8 @@ const LATER: Duration = Duration::from_secs(24 * 60 * 60);
 const EVERY: Duration = Duration::from_secs(5 * 60);
 /// What "later" wrote, in the data folder.
 const FILE: &str = "update.json";
+/// There once the Discord server has been announced, in the data folder.
+const INVITED: &str = "discord-announced";
 /// More lines of changes than these are not read.
 const LINES: usize = 200;
 /// No program of this app is this large.
@@ -93,6 +95,8 @@ pub enum UpdateMessage {
         result: Result<(Option<Release>, Option<HeaderValue>), String>,
     },
     Later,
+    /// The announcement of the Discord server was read.
+    InviteAnswered,
     Install,
     Cancel,
     Progress(u8),
@@ -117,6 +121,8 @@ pub(crate) struct Updater {
     pub status: Status,
     /// Whether the question is on screen.
     pub asking: bool,
+    /// Whether the Discord server is still to be announced.
+    pub invite: bool,
     checked: Option<Instant>,
     in_flight: bool,
     // Keep the parsed result with its validator, never the full HTTP body.
@@ -529,6 +535,11 @@ fn postpone(folder: &Path, version: &str, now: u64) -> std::io::Result<()> {
     std::fs::write(folder.join(FILE), body)
 }
 
+/// Whether nobody read yet that there is a Discord server.
+pub(crate) fn invite_due(folder: &Path) -> bool {
+    !folder.join(INVITED).exists()
+}
+
 /// Removes what the last update left beside the program.
 pub fn clean_up() {
     let Ok(program) = std::env::current_exe() else {
@@ -554,6 +565,22 @@ impl Updater {
                 self.status,
                 Status::Checking | Status::Downloading(..) | Status::Ready
             )
+    }
+}
+
+#[cfg(test)]
+impl Updater {
+    pub(crate) fn offer_for_preview(&mut self) {
+        self.asking = true;
+        self.status = Status::Available(Release {
+            version: "9.9.9".into(),
+            page: String::new(),
+            notes: vec![Note {
+                version: "9.9.9".into(),
+                lines: note_lines("## New\n- A first thing that changed in the app, told in a line that wraps\n- A second one\n- A third one\n## Fixed\n- Something that did not work\n- Something else"),
+            }],
+            asset: None,
+        });
     }
 }
 
@@ -641,6 +668,13 @@ impl App {
             UpdateMessage::Later => {
                 self.updater.asking = false;
                 self.put_off_update();
+            }
+            UpdateMessage::InviteAnswered => {
+                self.updater.invite = false;
+                let file = self.services.paths.data_dir.join(INVITED);
+                if let Err(error) = std::fs::write(file, "") {
+                    tracing::warn!(%error, "the announcement can't be marked as read");
+                }
             }
             UpdateMessage::Install => {
                 let Status::Available(release) = self.updater.status.clone() else {
