@@ -860,6 +860,11 @@ impl GlassApp {
             if let Some(picked) = choice(ui, tr("Song Row Button"), text, index, &labels) {
                 self.send(Message::SetSongButton(buttons[picked]));
             }
+            let text =
+                tr("Next time you shuffle, keep songs by the same artist apart when possible.");
+            if switch(ui, tr("Avoid Artist Repeats"), text, app.space_artists) {
+                self.send(Message::SetArtistSpacing(!app.space_artists));
+            }
             let text = tr("When the queue ends, it goes on with songs that resemble it.");
             if switch(ui, tr("Similar Songs"), text, config.audio.autoplay) {
                 self.send(Message::ToggleAutoplay);

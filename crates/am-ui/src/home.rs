@@ -1081,9 +1081,7 @@ impl App {
                     return Task::none();
                 }
                 if initial {
-                    // play_tracks is also used by ordinary playlists, so restore
-                    // the continuation immediately after it replaces the queue.
-                    let task = self.play_tracks(tracks, 0);
+                    let task = self.play_station_tracks(tracks, 0);
                     self.station = Some(station);
                     return task;
                 }
