@@ -4202,6 +4202,7 @@ pub(crate) mod preview_tests {
             ("ultrawide-words", 68_000, (5120, 1440), true, true),
             ("long", 5_000, (1440, 900), false, true),
             ("long-compact", 5_000, (430, 860), false, true),
+            ("vietnamese", 5_000, (1440, 900), false, true),
             ("flat", 68_000, (1440, 900), false, true),
             ("bare", 82_000, (1440, 900), false, false),
             ("options", 68_000, (1440, 900), false, true),
@@ -4249,6 +4250,14 @@ pub(crate) mod preview_tests {
                             ..Default::default()
                         })
                         .collect();
+                }
+                if name == "vietnamese" {
+                    // Most of these letters are not in Georgia.
+                    state.lyrics = vec![am_applemusic::lyrics::LyricLine {
+                        begin: 4.0,
+                        text: "Mưa vẫn rơi trên những mái phố cũ".into(),
+                        ..Default::default()
+                    }];
                 }
                 state.position_ms = position;
                 state.dark = dark;
