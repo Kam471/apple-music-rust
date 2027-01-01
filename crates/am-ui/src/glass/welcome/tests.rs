@@ -9,6 +9,17 @@ use super::*;
 
 const FRAME: f64 = 1.0 / 60.0;
 
+#[test]
+fn only_windows_describes_the_windows_appearance_setting() {
+    for texts in LANGUAGES {
+        assert_eq!(theme_description(texts, true), texts.theme_text);
+        let intro = theme_description(texts, false);
+        assert!(!intro.contains("Windows"), "{}", texts.tag);
+        assert!(texts.theme_text.starts_with(intro));
+        assert!(intro.ends_with(['.', '。']), "{}", texts.tag);
+    }
+}
+
 struct Stage {
     app: GlassApp,
     messages: UnboundedReceiver<Message>,
