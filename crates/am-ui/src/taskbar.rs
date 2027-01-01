@@ -138,6 +138,12 @@ mod native {
         // removed when it is destroyed.
         if unsafe { SetWindowSubclass(hwnd, Some(procedure), SUBCLASS_ID, 0) } == 0 {
             tracing::warn!("taskbar preview buttons not hooked");
+            if let Some(buttons) = BUTTONS.take() {
+                for icon in buttons.icons {
+                    // SAFETY: created by `icon` above and never handed to the taskbar.
+                    unsafe { DestroyIcon(icon.0) };
+                }
+            }
             return;
         }
         WINDOW.store(hwnd as isize, Ordering::Release);
@@ -362,6 +368,33 @@ mod native {
             }
         }
 
+        #[test]
+        fn thumbbar_places_favourite_left_and_transport_centered() {
+            let zero = HICON(std::ptr::null_mut());
+            let buttons = Buttons {
+                press: Box::new(|_| {}),
+                icons: [zero; 6],
+                taskbar: None,
+            };
+            let described = describe(&buttons);
+            assert_eq!(described.len(), 7);
+            assert_eq!(described[0].iId, Button::Favourite as u32);
+            assert_eq!(
+                described[1].dwFlags,
+                THBF_NOBACKGROUND | THBF_NONINTERACTIVE
+            );
+            assert_eq!(described[2].iId, Button::Previous as u32);
+            assert_eq!(described[3].iId, Button::TogglePlay as u32);
+            assert_eq!(described[4].iId, Button::Next as u32);
+            assert_eq!(
+                described[5].dwFlags,
+                THBF_NOBACKGROUND | THBF_NONINTERACTIVE
+            );
+            assert_eq!(
+                described[6].dwFlags,
+                THBF_NOBACKGROUND | THBF_NONINTERACTIVE
+            );
+        }
     }
 }
 
