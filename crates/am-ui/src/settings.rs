@@ -174,8 +174,8 @@ impl App {
         )
     }
 
-    /// Whether the device is used by this program alone, to receive the samples of the
-    /// songs as they are.
+    /// Whether the device is used by this program alone, at the rate of the songs. Their
+    /// samples arrive as they are only with Bit-perfect, not with Match Sample Rate.
     pub(crate) fn is_direct(&self) -> bool {
         self.services.config.lock().audio.output_mode.is_exclusive()
     }
@@ -189,7 +189,19 @@ impl App {
     }
 
     fn toggle_bit_perfect(&mut self) -> Task<Message> {
-        let direct = !self.is_direct();
+        let on = !self.services.config.lock().audio.is_bit_perfect();
+        self.set_direct(on, false)
+    }
+
+    fn toggle_match_rate(&mut self) -> Task<Message> {
+        let on = !self.services.config.lock().audio.matches_rate();
+        self.set_direct(on, on)
+    }
+
+    /// Takes the device for this program alone or gives it back, with the effects or
+    /// without: each of the two switches turns the other one off.
+    fn set_direct(&mut self, direct: bool, effects: bool) -> Task<Message> {
+        let before = self.open_mode();
         self.forget_transition();
         let device = {
             let mut config = self.services.config.lock();
@@ -198,11 +210,17 @@ impl App {
             } else {
                 am_config::OutputMode::Shared
             };
+            config.audio.exclusive_effects = effects;
             config.audio.device.clone()
         };
         self.preloader
             .invalidate_mismatched(&self.preload_context());
         let mode = self.open_mode();
+        if mode == before {
+            // Same devices, and the song is already in its own format.
+            self.services.engine.reconfigure(mode, effects, device);
+            return Task::none();
+        }
         // The two modes call the same device in two ways; the name is what they share.
         let name = device.as_deref().and_then(|key| {
             let known = am_output::chosen(&self.devices, key);
@@ -339,6 +357,7 @@ impl App {
                 return self.reopen_in(format);
             }
             Message::ToggleBitPerfect => return self.toggle_bit_perfect(),
+            Message::ToggleMatchRate => return self.toggle_match_rate(),
             Message::OutputsChanged {
                 mode,
                 key,

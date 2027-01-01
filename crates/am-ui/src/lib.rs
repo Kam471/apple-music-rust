@@ -761,6 +761,7 @@ pub enum Message {
     DevicesLoaded(Result<Vec<DeviceInfo>, String>),
     SelectDevice(Option<String>),
     ToggleBitPerfect,
+    ToggleMatchRate,
     /// The outputs of the mode just chosen, with the key and the name of the one in use.
     OutputsChanged {
         mode: am_output::OpenMode,
@@ -4295,6 +4296,7 @@ impl App {
             } => self.format_opened(&id, format, &source, error),
             message @ (Message::SetFormat(_)
             | Message::ToggleBitPerfect
+            | Message::ToggleMatchRate
             | Message::OutputsChanged { .. }
             | Message::SetTransition(_)
             | Message::ToggleGapless

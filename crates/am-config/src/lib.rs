@@ -129,6 +129,18 @@ pub struct AudioConfig {
     pub effects: Vec<SavedEffect>,
 }
 
+impl AudioConfig {
+    /// The device receives the samples of the songs as they are.
+    pub fn is_bit_perfect(&self) -> bool {
+        self.output_mode.is_exclusive() && !self.exclusive_effects
+    }
+
+    /// The device follows the rate of the songs, and the effects are heard.
+    pub fn matches_rate(&self) -> bool {
+        self.output_mode.is_exclusive() && self.exclusive_effects
+    }
+}
+
 fn is_zero(value: &f32) -> bool {
     *value == 0.0
 }

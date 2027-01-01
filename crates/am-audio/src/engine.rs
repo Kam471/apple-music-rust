@@ -2746,7 +2746,11 @@ fn ensure_sink(ctl: &mut Control, quality: &SourceQuality, events: &Sender<Event
                 tracing::warn!(%error, "exclusive access denied, using the system mixer");
                 // Told once, not at every song.
                 if ctl.refusal.replace(refusal) != Some(refusal) {
-                    let text = "Not bit-perfect for now: the reason is in Settings, Audio Output.";
+                    let text = if ctl.config.exclusive_effects {
+                        "Sample rate not matched for now: the reason is in Settings, Audio Output."
+                    } else {
+                        "Not bit-perfect for now: the reason is in Settings, Audio Output."
+                    };
                     let _ = events.send(Event::Warning(text.into()));
                 }
                 ctl.sink = Some(sink);
