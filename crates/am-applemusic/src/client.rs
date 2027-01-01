@@ -76,6 +76,7 @@ pub struct AppleClient {
     language: RwLock<String>,
     refresh_lock: tokio::sync::Mutex<()>,
     web_origin: String,
+    pub(crate) web_playback_url: String,
     /// See [`crate::library_pages`].
     pub(crate) library_places: tokio::sync::Semaphore,
 }
@@ -126,6 +127,7 @@ impl AppleClient {
             language: RwLock::new(config.language.clone()),
             refresh_lock: tokio::sync::Mutex::new(()),
             web_origin: auth::WEB_ORIGIN.to_string(),
+            web_playback_url: crate::webplay::WEB_PLAYBACK_URL.to_string(),
             library_places: tokio::sync::Semaphore::new(crate::library_pages::AT_ONCE),
             config,
         })
@@ -134,6 +136,12 @@ impl AppleClient {
     #[cfg(test)]
     fn with_web_origin(mut self, origin: impl Into<String>) -> Self {
         self.web_origin = origin.into();
+        self
+    }
+
+    #[cfg(test)]
+    pub(crate) fn with_web_playback_url(mut self, url: impl Into<String>) -> Self {
+        self.web_playback_url = url.into();
         self
     }
 
