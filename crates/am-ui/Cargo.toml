@@ -69,7 +69,7 @@ block2 = "0.6"
 objc2 = "0.6"
 objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "NSApplication", "NSImage", "NSResponder"] }
 objc2-foundation = { version = "0.3", default-features = false, features = ["std", "block2", "NSData", "NSDictionary", "NSNotification", "NSObject", "NSOperation", "NSString", "NSURL", "NSUserDefaults", "NSValue"] }
-objc2-media-player = { version = "0.3", default-features = false, features = ["std", "block2", "MPMediaItem", "MPNowPlayingInfoCenter", "MPRemoteCommand", "MPRemoteCommandCenter", "MPRemoteCommandEvent", "objc2-app-kit", "objc2-core-foundation"] }
+objc2-media-player = { version = "0.3", default-features = false, features = ["std", "block2", "MPMediaItem", "MPNowPlayingInfoCenter", "MPRemoteCommand", "MPRemoteCommandCenter", "MPRemoteCommandEvent", "MPRemoteControlTypes", "objc2-app-kit", "objc2-core-foundation"] }
 
 [target.'cfg(target_os = "linux")'.dependencies]
 # Share the native Wayland clipboard with rust-glass. X11 stays available as a fallback.
