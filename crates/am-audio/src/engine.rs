@@ -452,7 +452,10 @@ impl Drop for Engine {
 /// A decoder feeding one ring.
 pub struct Deck {
     pub ring: Arc<RingBuffer>,
+    /// The decoder has read the song to its end, or failed.
     finished: Arc<AtomicBool>,
+    /// The song is not needed any more, and its decoder stops.
+    left: Arc<AtomicBool>,
     /// Frames the packer has consumed.
     consumed: Arc<AtomicU64>,
     /// Frames taken from the ring, a little ahead of the ones heard when the
@@ -501,6 +504,7 @@ impl Deck {
         let label = source.describe();
         let ring = RingBuffer::with_capacity(capacity);
         let finished = Arc::new(AtomicBool::new(false));
+        let left = Arc::new(AtomicBool::new(false));
         let consumed = Arc::new(AtomicU64::new(0));
         let seek_request = Arc::new(Mutex::new(None));
 
@@ -508,6 +512,7 @@ impl Deck {
 
         let r = ring.clone();
         let f = finished.clone();
+        let l = left.clone();
         let broken = failure.clone();
         let s = seek_request.clone();
         let handle = std::thread::Builder::new()
@@ -516,7 +521,7 @@ impl Deck {
                 am_output::priority::first();
                 let mut buf = vec![0u8; 256 * 1024];
                 loop {
-                    if f.load(Ordering::Acquire) {
+                    if l.load(Ordering::Acquire) {
                         break;
                     }
                     if let Some(to) = s.lock().take() {
@@ -525,18 +530,25 @@ impl Deck {
                         }
                         r.clear();
                     }
+                    // Read to its end, the song can still be taken back.
+                    if f.load(Ordering::Acquire) {
+                        std::thread::sleep(Duration::from_millis(20));
+                        continue;
+                    }
                     if r.free() == 0 {
                         std::thread::park_timeout(FULL_RING_REST);
                         continue;
                     }
                     match source.read(&mut buf) {
                         Ok(0) => {
-                            f.store(true, Ordering::Release);
-                            break;
+                            let request = s.lock();
+                            if request.is_none() {
+                                f.store(true, Ordering::Release);
+                            }
                         }
                         Ok(n) => {
                             let mut rest = &buf[..n];
-                            while !rest.is_empty() && !f.load(Ordering::Acquire) {
+                            while !rest.is_empty() && !l.load(Ordering::Acquire) {
                                 // Held across the push: the control thread takes the same
                                 // lock while clearing the ring and posting a seek, so a
                                 // chunk decoded before the seek cannot land after the
@@ -567,6 +579,7 @@ impl Deck {
         Arc::new(Deck {
             ring,
             finished,
+            left,
             consumed,
             popped: AtomicU64::new(0),
             begun: AtomicBool::new(false),
@@ -635,6 +648,7 @@ impl Deck {
         self.popped.store(frames, Ordering::Relaxed);
         self.begun.store(false, Ordering::Relaxed);
         self.finished.store(false, Ordering::Relaxed);
+        self.reported.store(false, Ordering::Relaxed);
         *request = Some(to);
         drop(request);
         if let Some(decoder) = &*self.handle.lock() {
@@ -700,12 +714,13 @@ impl Deck {
     /// Lets the decoder end by itself. It may be waiting for the network, and
     /// nothing else has to wait with it.
     fn retire(&self) {
+        self.left.store(true, Ordering::Release);
         self.finished.store(true, Ordering::Release);
     }
 
     #[cfg(test)]
     fn join(&self) {
-        self.finished.store(true, Ordering::Release);
+        self.retire();
         if let Some(h) = self.handle.lock().take() {
             let _ = h.join();
         }
@@ -714,7 +729,7 @@ impl Deck {
 
 impl Drop for Deck {
     fn drop(&mut self) {
-        self.finished.store(true, Ordering::Release);
+        self.retire();
     }
 }
 
@@ -943,7 +958,7 @@ impl Mixer {
         let old = std::mem::replace(&mut self.a, self.b.take());
         if let Some(old) = old.filter(|_| !fade.same) {
             // Not joined: its decoder may be waiting for the network.
-            old.finished.store(true, Ordering::Release);
+            old.retire();
         }
     }
 
@@ -2029,7 +2044,7 @@ fn follow_mix(ctl: &mut Control, events: &Sender<Event>) {
     let heard = mixing.heard();
     if !mixing.handed && heard >= mixing.mix.swap {
         mixing.handed = true;
-        mixing.old.finished.store(true, Ordering::Release);
+        mixing.old.retire();
         let (id, quality) = (mixing.id.clone(), mixing.quality);
         announce(ctl, id, quality, true, events);
     }
@@ -2045,7 +2060,7 @@ fn follow_mix(ctl: &mut Control, events: &Sender<Event>) {
 fn end_mix(ctl: &mut Control, events: &Sender<Event>) {
     if let Some(mixing) = ctl.mixing.take() {
         if mixing.handed {
-            mixing.old.finished.store(true, Ordering::Release);
+            mixing.old.retire();
         }
         let _ = events.send(Event::Mixing(None));
     }
@@ -2061,7 +2076,7 @@ fn go_back(ctl: &mut Control) -> Option<Duration> {
     m.fade = None;
     m.b = None;
     m.a = Some(mixing.old.clone());
-    mixing.new.finished.store(true, Ordering::Release);
+    mixing.new.retire();
     Some(Duration::from_secs_f64(at.max(0.0)))
 }
 
@@ -2530,7 +2545,7 @@ fn load_deck(
     let deck = Deck::converted(source, quality, buffer_capacity(&ctl.config));
     ctl.next = None;
     if let Some(mixing) = ctl.mixing.as_ref() {
-        mixing.old.finished.store(true, Ordering::Release);
+        mixing.old.retire();
     }
     end_mix(ctl, events);
     let label = deck.label.clone();
@@ -2806,6 +2821,17 @@ mod tests {
             std::thread::sleep(Duration::from_millis(2));
         }
         assert!(deck.ring.len() >= bytes, "decoder did not fill the ring");
+    }
+
+    fn wait_for_end(deck: &Deck) {
+        let deadline = Instant::now() + Duration::from_secs(2);
+        while !deck.finished.load(Ordering::Acquire) && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(2));
+        }
+        assert!(
+            deck.finished.load(Ordering::Acquire),
+            "the song did not end"
+        );
     }
 
     /// An underrun can leave half a frame in the ring. Taking it would drop those
@@ -3459,6 +3485,42 @@ mod tests {
             panic!("{last:?}");
         };
         position_ms
+    }
+
+    #[test]
+    fn a_song_read_to_its_end_goes_back_and_ends_again() {
+        let (events, seen) = std::sync::mpsc::channel();
+        let deck = second(1_000);
+        let mut ctl = control(deck.clone(), deck.clone(), Duration::ZERO);
+        ctl.mixer.lock().b = None;
+        ctl.next = None;
+        for _ in 0..2 {
+            wait_for_end(&deck);
+            seek(&mut ctl, Duration::ZERO, &events);
+            wait_for_fill(&deck, 48_000 * 4);
+            wait_for_end(&deck);
+            assert_eq!(hear(&ctl, 48_000).last(), Some(&1_000));
+            report_position(&mut ctl, &events);
+            report_position(&mut ctl, &events);
+            let ends = seen.try_iter().filter(|event| *event == Event::TrackEnded);
+            assert_eq!(ends.count(), 1);
+        }
+    }
+
+    #[test]
+    fn the_decoder_of_a_song_read_to_its_end_stops_when_the_song_is_left() {
+        let leave: [fn(Arc<Deck>); 2] = [drop, |deck| deck.retire()];
+        for leave in leave {
+            let deck = second(1_000);
+            wait_for_end(&deck);
+            let decoder = deck.handle.lock().take().expect("a decoder");
+            leave(deck);
+            let deadline = Instant::now() + Duration::from_secs(2);
+            while !decoder.is_finished() && Instant::now() < deadline {
+                std::thread::sleep(Duration::from_millis(2));
+            }
+            assert!(decoder.is_finished());
+        }
     }
 
     #[test]
