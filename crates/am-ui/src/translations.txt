@@ -1867,6 +1867,19 @@ pt Ordem da playlist atualizada
 ko 플레이리스트 순서 업데이트됨
 tr Çalma listesi sırası güncellendi
 
+The playlist changed. The song wasn’t moved.
+it La playlist è cambiata. Il brano non è stato spostato.
+zh-Hans 歌单已更改。歌曲未移动。
+zh-Hant 播放列表已更改。歌曲未移動。
+ja プレイリストが変更されたため、曲は移動されませんでした。
+es La playlist ha cambiado. No se ha movido la canción.
+fr La playlist a changé. Le morceau n’a pas été déplacé.
+de Die Playlist wurde geändert. Der Titel wurde nicht verschoben.
+ru Плейлист изменился. Песня не была перемещена.
+pt A playlist mudou. A música não foi movida.
+ko 플레이리스트가 변경되어 노래가 이동되지 않았습니다.
+tr Çalma listesi değişti. Parça taşınmadı.
+
 Playlist not found on this PC
 it Playlist locale non trovata
 ru Плейлист не найден на этом ПК
@@ -3444,18 +3457,18 @@ pt Após salvar, ative o Rich Presence para compartilhar.
 ko 저장한 후 Rich Presence를 켜면 공유됩니다.
 tr Kaydettikten sonra paylaşmak için Rich Presence'ı açın.
 
-Time stays still when paused.
-it Il tempo si ferma durante la pausa.
-zh-Hans 暂停时，时间保持不变。
-zh-Hant 暫停時，時間保持不變。
-ja 一時停止中は時間表示が止まります。
-es El tiempo se detiene al pausar.
-fr Le temps se fige pendant la pause.
-de Bei einer Pause bleibt die Zeit stehen.
-ru На паузе время останавливается.
-pt O tempo para durante a pausa.
-ko 일시 정지하면 시간 표시도 멈춥니다.
-tr Duraklatıldığında süre sabit kalır.
+When paused, hover over the badge to see the time.
+it In pausa, passa il puntatore sul simbolo per vedere il tempo.
+zh-Hans 暂停时，将指针悬停在暂停标记上可查看播放时间。
+zh-Hant 暫停時，將指標移到暫停標記上可查看播放時間。
+ja 一時停止中はバッジにポインタを合わせると再生時間が表示されます。
+es En pausa, coloca el puntero sobre el icono para ver el tiempo.
+fr En pause, survolez l’icône pour voir le temps de lecture.
+de Bewege den Zeiger in der Pause über das Symbol, um die Wiedergabezeit zu sehen.
+ru Во время паузы наведите указатель на значок, чтобы увидеть время.
+pt Em pausa, passe o cursor sobre o ícone para ver o tempo de reprodução.
+ko 일시 정지 중에는 배지 위에 포인터를 올리면 재생 시간이 표시됩니다.
+tr Duraklatıldığında süreyi görmek için imleci rozetin üzerine getirin.
 
 Add a button for albums with a public Apple Music link.
 it Aggiungi un pulsante per gli album con un link pubblico ad Apple Music.
@@ -6477,6 +6490,45 @@ pt Remover regra
 ko 규칙 제거
 tr Kuralı Kaldır
 
+Add Group
+it Aggiungi gruppo
+zh-Hans 添加组
+zh-Hant 加入群組
+ja グループを追加
+es Añadir grupo
+fr Ajouter un groupe
+de Gruppe hinzufügen
+ru Добавить группу
+pt Adicionar grupo
+ko 그룹 추가
+tr Grup Ekle
+
+Add to Group
+it Aggiungi al gruppo
+zh-Hans 添加到组
+zh-Hant 加入群組中
+ja グループに追加
+es Añadir al grupo
+fr Ajouter au groupe
+de Zur Gruppe hinzufügen
+ru Добавить в группу
+pt Adicionar ao grupo
+ko 그룹에 추가
+tr Gruba Ekle
+
+Remove Group
+it Rimuovi gruppo
+zh-Hans 移除组
+zh-Hant 移除群組
+ja グループを削除
+es Eliminar grupo
+fr Supprimer le groupe
+de Gruppe entfernen
+ru Удалить группу
+pt Remover grupo
+ko 그룹 제거
+tr Grubu Kaldır
+
 Match All
 it Tutte le regole
 zh-Hans 符合所有规则
@@ -6488,7 +6540,7 @@ de Alle Regeln
 ru Все правила
 pt Todas as regras
 ko 모두 일치
-tr Tüm Kurallar Eşleşsin
+tr Tüm Kurallar
 
 Match Any
 it Una qualsiasi
@@ -6501,7 +6553,7 @@ de Beliebige Regel
 ru Любое правило
 pt Qualquer regra
 ko 하나 이상 일치
-tr Herhangi Bir Kural Eşleşsin
+tr Herhangi Bir Kural
 
 Contains
 it Contiene
@@ -13125,6 +13177,45 @@ pt Integrações
 ko 연동
 tr Entegrasyonlar
 
+Switch to Mini Player
+it Passa al mini player
+zh-Hans 切换到迷你播放器
+zh-Hant 切換至迷你播放器
+ja ミニプレーヤーに切り替え
+es Cambiar al minirreproductor
+fr Passer au mini-lecteur
+de Zum Miniplayer wechseln
+ru Переключиться на мини-плеер
+pt Mudar para o minirreprodutor
+ko 미니 플레이어로 전환
+tr Mini Oynatıcıya Geç
+
+Keep on Top
+it Mantieni in primo piano
+zh-Hans 置顶显示
+zh-Hant 置於最上層
+ja 常に手前に表示
+es Mantener en primer plano
+fr Toujours au premier plan
+de Immer im Vordergrund
+ru Поверх всех окон
+pt Manter à frente
+ko 항상 위에 표시
+tr Her Zaman Üstte Tut
+
+Full Player
+it Lettore completo
+zh-Hans 完整播放器
+zh-Hant 完整播放器
+ja フルプレーヤー
+es Reproductor completo
+fr Lecteur complet
+de Vollansicht
+ru Полный плеер
+pt Reprodutor completo
+ko 전체 플레이어
+tr Tam Oynatıcı
+
 Open the Immersive Player
 it Apri il player immersivo
 zh-Hans 打开沉浸式播放器
@@ -14063,6 +14154,448 @@ ru Совместные треки
 pt Colaborações
 ko 협업
 tr İş Birlikleri
+
+Remote device
+it Altro dispositivo
+zh-Hans 其他设备
+zh-Hant 其他裝置
+ja ほかのデバイス
+es Otro dispositivo
+fr Autre appareil
+de Anderes Gerät
+ru Другое устройство
+pt Outro dispositivo
+ko 다른 기기
+tr Diğer aygıt
+
+Control between devices did not start: {0}
+it Il controllo tra dispositivi non si è avviato: {0}
+zh-Hans 设备间控制未启动：{0}
+zh-Hant 裝置間控制未啟動：{0}
+ja デバイス間の操作を開始できませんでした: {0}
+es El control entre dispositivos no se inició: {0}
+fr Le contrôle entre appareils n’a pas démarré : {0}
+de Steuerung zwischen Geräten nicht gestartet: {0}
+ru Управление между устройствами не запущено: {0}
+pt O controle entre dispositivos não foi iniciado: {0}
+ko 기기 간 제어를 시작하지 못함: {0}
+tr Aygıtlar arası denetim başlamadı: {0}
+
+Paired devices not saved: {0}
+it Dispositivi abbinati non salvati: {0}
+zh-Hans 未存储已配对设备：{0}
+zh-Hant 未儲存已配對裝置：{0}
+ja ペアリング済みデバイスを保存できませんでした: {0}
+es Dispositivos enlazados no guardados: {0}
+fr Appareils jumelés non enregistrés : {0}
+de Gekoppelte Geräte nicht gesichert: {0}
+ru Список сопряжённых устройств не сохранён: {0}
+pt Dispositivos emparelhados não salvos: {0}
+ko 쌍으로 연결된 기기가 저장되지 않음: {0}
+tr Eşlenen aygıtlar kaydedilmedi: {0}
+
+Pairing is closed again
+it L’abbinamento è di nuovo chiuso
+zh-Hans 配对已重新关闭
+zh-Hant 配對已重新關閉
+ja ペアリングの受付を終了しました
+es El enlace vuelve a estar cerrado
+fr Le jumelage est de nouveau fermé
+de Koppeln ist wieder geschlossen
+ru Сопряжение снова закрыто
+pt O emparelhamento foi fechado novamente
+ko 쌍으로 연결하기가 다시 닫힘
+tr Eşleme yeniden kapandı
+
+Paired with “{0}”
+it Abbinato a “{0}”
+zh-Hans 已与“{0}”配对
+zh-Hant 已與「{0}」配對
+ja “{0}”とペアリングしました
+es Enlazado con “{0}”
+fr Jumelé avec « {0} »
+de Mit „{0}“ gekoppelt
+ru Сопряжено с «{0}»
+pt Emparelhado com “{0}”
+ko “{0}”와(과) 쌍으로 연결됨
+tr “{0}” ile eşlendi
+
+Playing on “{0}”
+it In riproduzione su “{0}”
+zh-Hans 正在“{0}”上播放
+zh-Hant 正在「{0}」上播放
+ja “{0}”で再生中
+es Reproduciendo en “{0}”
+fr Lecture sur « {0} »
+de Wiedergabe auf „{0}“
+ru Играет на «{0}»
+pt Reproduzindo em “{0}”
+ko “{0}”에서 재생 중
+tr “{0}” üzerinde çalınıyor
+
+“{0}” can’t play these songs
+it “{0}” non può riprodurre questi brani
+zh-Hans “{0}”无法播放这些歌曲
+zh-Hant 「{0}」無法播放這些歌曲
+ja “{0}”ではこれらの曲を再生できません
+es “{0}” no puede reproducir estas canciones
+fr « {0} » ne peut pas lire ces morceaux
+de „{0}“ kann diese Titel nicht wiedergeben
+ru «{0}» не может воспроизвести эти песни
+pt “{0}” não pode reproduzir estas músicas
+ko “{0}”에서 이 노래를 재생할 수 없음
+tr “{0}” bu şarkıları çalamıyor
+
+Wrong code. The other device now shows a new one.
+it Codice errato. L’altro dispositivo ora ne mostra uno nuovo.
+zh-Hans 代码错误。另一台设备现在显示新的代码。
+zh-Hant 代碼錯誤。另一部裝置現在顯示新的代碼。
+ja コードが違います。もう一方のデバイスに新しいコードが表示されています。
+es Código incorrecto. El otro dispositivo muestra ahora uno nuevo.
+fr Code incorrect. L’autre appareil en affiche un nouveau.
+de Falscher Code. Das andere Gerät zeigt jetzt einen neuen an.
+ru Неверный код. На другом устройстве показан новый.
+pt Código incorreto. O outro dispositivo mostra agora um novo.
+ko 잘못된 코드입니다. 다른 기기에 새 코드가 표시됩니다.
+tr Yanlış kod. Diğer aygıt şimdi yeni bir kod gösteriyor.
+
+Remote device disconnected
+it L’altro dispositivo si è disconnesso
+zh-Hans 其他设备已断开连接
+zh-Hant 其他裝置已中斷連線
+ja ほかのデバイスとの接続が切れました
+es El otro dispositivo se ha desconectado
+fr L’autre appareil s’est déconnecté
+de Anderes Gerät getrennt
+ru Другое устройство отключилось
+pt O outro dispositivo se desconectou
+ko 다른 기기의 연결이 끊어짐
+tr Diğer aygıtın bağlantısı kesildi
+
+System default
+it Predefinita di sistema
+zh-Hans 系统默认
+zh-Hant 系統預設
+ja システムのデフォルト
+es Predeterminada del sistema
+fr Par défaut du système
+de Systemstandard
+ru По умолчанию в системе
+pt Padrão do sistema
+ko 시스템 기본값
+tr Sistem saptanmışı
+
+Some local files of the other device aren’t on this one
+it Alcuni file locali dell’altro dispositivo non sono su questo
+zh-Hans 另一台设备的部分本地文件不在此设备上
+zh-Hant 另一部裝置的部分本機檔案不在此裝置上
+ja もう一方のデバイスのローカルファイルの一部がこのデバイスにありません
+es Algunos archivos locales del otro dispositivo no están en este
+fr Certains fichiers locaux de l’autre appareil ne sont pas sur celui-ci
+de Einige lokale Dateien des anderen Geräts sind auf diesem nicht vorhanden
+ru Некоторых локальных файлов другого устройства здесь нет
+pt Alguns arquivos locais do outro dispositivo não estão neste
+ko 다른 기기의 일부 로컬 파일이 이 기기에 없음
+tr Diğer aygıtın bazı yerel dosyaları bu aygıtta yok
+
+On “{0}”, open Settings > Integrations > Other Devices and choose Pair a Device. Then try again.
+it Su “{0}”, apri Impostazioni > Integrazioni > Altri dispositivi e scegli Abbina un dispositivo. Poi riprova.
+zh-Hans 在“{0}”上，打开“设置”>“集成”>“其他设备”，然后选取“配对设备”。之后再试一次。
+zh-Hant 在「{0}」上，打開「設定」>「整合」>「其他裝置」，然後選擇「配對裝置」。之後再試一次。
+ja “{0}”で「設定」>「連携」>「ほかのデバイス」を開き、「デバイスをペアリング」を選んでから、もう一度お試しください。
+es En “{0}”, abre Ajustes > Integraciones > Otros dispositivos y elige Enlazar un dispositivo. Luego inténtalo de nuevo.
+fr Sur « {0} », ouvrez Réglages > Intégrations > Autres appareils et choisissez Jumeler un appareil. Puis réessayez.
+de Öffne auf „{0}“ Einstellungen > Integrationen > Andere Geräte und wähle „Gerät koppeln“. Versuche es dann erneut.
+ru На «{0}» откройте Настройки > Интеграции > Другие устройства и выберите «Сопряжение устройства». Затем повторите попытку.
+pt Em “{0}”, abra Ajustes > Integrações > Outros dispositivos e escolha Emparelhar um dispositivo. Depois tente novamente.
+ko “{0}”에서 설정 > 연동 > 다른 기기를 열고 기기 쌍으로 연결을 선택하십시오. 그런 다음 다시 시도하십시오.
+tr “{0}” üzerinde Ayarlar > Entegrasyonlar > Diğer Aygıtlar’ı açıp Aygıt Eşle’yi seçin. Sonra yeniden deneyin.
+
+“{0}” is pairing with another device
+it “{0}” si sta abbinando a un altro dispositivo
+zh-Hans “{0}”正在与另一台设备配对
+zh-Hant 「{0}」正在與另一部裝置配對
+ja “{0}”は別のデバイスとペアリング中です
+es “{0}” se está enlazando con otro dispositivo
+fr « {0} » est en cours de jumelage avec un autre appareil
+de „{0}“ wird gerade mit einem anderen Gerät gekoppelt
+ru «{0}» выполняет сопряжение с другим устройством
+pt “{0}” está se emparelhando com outro dispositivo
+ko “{0}”이(가) 다른 기기와 쌍으로 연결 중임
+tr “{0}” başka bir aygıtla eşleniyor
+
+Pairing cancelled on “{0}”
+it Abbinamento annullato su “{0}”
+zh-Hans 已在“{0}”上取消配对
+zh-Hant 已在「{0}」上取消配對
+ja “{0}”でペアリングがキャンセルされました
+es Enlace cancelado en “{0}”
+fr Jumelage annulé sur « {0} »
+de Koppeln auf „{0}“ abgebrochen
+ru Сопряжение отменено на «{0}»
+pt Emparelhamento cancelado em “{0}”
+ko “{0}”에서 쌍으로 연결이 취소됨
+tr “{0}” üzerinde eşleme vazgeçildi
+
+“{0}” did not prove that it showed the code. It was not paired.
+it “{0}” non ha dimostrato di aver mostrato il codice. Non è stato abbinato.
+zh-Hans “{0}”未能证明代码由其显示。未进行配对。
+zh-Hant 「{0}」未能證明代碼由其顯示。未進行配對。
+ja “{0}”がコードを表示したデバイスだと確認できなかったため、ペアリングしませんでした。
+es “{0}” no ha demostrado que mostró el código. No se ha enlazado.
+fr « {0} » n’a pas prouvé avoir affiché le code. Il n’a pas été jumelé.
+de „{0}“ konnte nicht nachweisen, dass es den Code angezeigt hat. Es wurde nicht gekoppelt.
+ru «{0}» не подтвердило, что показало код. Сопряжение не выполнено.
+pt “{0}” não provou ter mostrado o código. Não foi emparelhado.
+ko “{0}”이(가) 코드를 표시했음을 증명하지 못해 쌍으로 연결하지 않았습니다.
+tr “{0}” kodu gösterdiğini kanıtlayamadı. Eşlenmedi.
+
+“{0}” can’t be reached
+it “{0}” non è raggiungibile
+zh-Hans 无法连接“{0}”
+zh-Hant 無法連接「{0}」
+ja “{0}”に接続できません
+es No se puede acceder a “{0}”
+fr « {0} » est injoignable
+de „{0}“ ist nicht erreichbar
+ru «{0}» недоступно
+pt Não é possível acessar “{0}”
+ko “{0}”에 연결할 수 없음
+tr “{0}” aygıtına ulaşılamıyor
+
+Not paired
+it Non abbinato
+zh-Hans 未配对
+zh-Hant 未配對
+ja 未ペアリング
+es No enlazado
+fr Non jumelé
+de Nicht gekoppelt
+ru Не сопряжено
+pt Não emparelhado
+ko 쌍으로 연결되지 않음
+tr Eşlenmedi
+
+Not connected
+it Non connesso
+zh-Hans 未连接
+zh-Hant 未連接
+ja 未接続
+es No conectado
+fr Non connecté
+de Nicht verbunden
+ru Не подключено
+pt Não conectado
+ko 연결 안 됨
+tr Bağlı değil
+
+Other Devices
+it Altri dispositivi
+zh-Hans 其他设备
+zh-Hant 其他裝置
+ja ほかのデバイス
+es Otros dispositivos
+fr Autres appareils
+de Andere Geräte
+ru Другие устройства
+pt Outros dispositivos
+ko 다른 기기
+tr Diğer Aygıtlar
+
+This device
+it Questo dispositivo
+zh-Hans 此设备
+zh-Hant 此裝置
+ja このデバイス
+es Este dispositivo
+fr Cet appareil
+de Dieses Gerät
+ru Это устройство
+pt Este dispositivo
+ko 이 기기
+tr Bu aygıt
+
+Play on This Device
+it Riproduci su questo dispositivo
+zh-Hans 在此设备上播放
+zh-Hant 在此裝置上播放
+ja このデバイスで再生
+es Reproducir en este dispositivo
+fr Lire sur cet appareil
+de Auf diesem Gerät wiedergeben
+ru Воспроизвести на этом устройстве
+pt Reproduzir neste dispositivo
+ko 이 기기에서 재생
+tr Bu Aygıtta Çal
+
+Stop Controlling
+it Smetti di controllare
+zh-Hans 停止控制
+zh-Hant 停止控制
+ja 操作を終了
+es Dejar de controlar
+fr Arrêter le contrôle
+de Steuerung beenden
+ru Прекратить управление
+pt Parar de controlar
+ko 제어 중단
+tr Denetlemeyi Durdur
+
+No other devices. Turn this on in Apple Music Rust on another device of the same network.
+it Nessun altro dispositivo. Attiva questa funzione in Apple Music Rust su un altro dispositivo della stessa rete.
+zh-Hans 没有其他设备。请在同一网络的另一台设备上的 Apple Music Rust 中打开此功能。
+zh-Hant 沒有其他裝置。請在同一網絡的另一部裝置上的 Apple Music Rust 中開啟此功能。
+ja ほかのデバイスはありません。同じネットワークの別のデバイスのApple Music Rustでこの機能をオンにしてください。
+es No hay otros dispositivos. Activa esta función en Apple Music Rust en otro dispositivo de la misma red.
+fr Aucun autre appareil. Activez cette fonction dans Apple Music Rust sur un autre appareil du même réseau.
+de Keine anderen Geräte. Aktiviere diese Funktion in Apple Music Rust auf einem anderen Gerät im selben Netzwerk.
+ru Других устройств нет. Включите эту функцию в Apple Music Rust на другом устройстве в той же сети.
+pt Nenhum outro dispositivo. Ative esta função no Apple Music Rust em outro dispositivo da mesma rede.
+ko 다른 기기가 없습니다. 같은 네트워크에 있는 다른 기기의 Apple Music Rust에서 이 기능을 켜십시오.
+tr Başka aygıt yok. Bu özelliği aynı ağdaki başka bir aygıtta Apple Music Rust içinde açın.
+
+Pair a Device
+it Abbina un dispositivo
+zh-Hans 配对设备
+zh-Hant 配對裝置
+ja デバイスをペアリング
+es Enlazar un dispositivo
+fr Jumeler un appareil
+de Gerät koppeln
+ru Сопряжение устройства
+pt Emparelhar um dispositivo
+ko 기기 쌍으로 연결
+tr Aygıt Eşle
+
+On the other device, open the list of devices in the player and choose this one.
+it Sull’altro dispositivo, apri l’elenco dei dispositivi nel player e scegli questo.
+zh-Hans 在另一台设备上，打开播放器中的设备列表并选取此设备。
+zh-Hant 在另一部裝置上，打開播放器中的裝置列表並選擇此裝置。
+ja もう一方のデバイスで、プレーヤーのデバイスリストを開いてこのデバイスを選んでください。
+es En el otro dispositivo, abre la lista de dispositivos del reproductor y elige este.
+fr Sur l’autre appareil, ouvrez la liste des appareils dans le lecteur et choisissez celui-ci.
+de Öffne auf dem anderen Gerät die Geräteliste im Player und wähle dieses aus.
+ru На другом устройстве откройте список устройств в плеере и выберите это.
+pt No outro dispositivo, abra a lista de dispositivos no player e escolha este.
+ko 다른 기기의 플레이어에서 기기 목록을 열고 이 기기를 선택하십시오.
+tr Diğer aygıtta oynatıcıdaki aygıt listesini açıp bunu seçin.
+
+Type this code on “{0}”. Whoever has it can control the playback here.
+it Scrivi questo codice su “{0}”. Chi lo ha può controllare la riproduzione qui.
+zh-Hans 在“{0}”上键入此代码。拥有此代码的人可以控制这里的播放。
+zh-Hant 在「{0}」上輸入此代碼。擁有此代碼的人可以控制這裏的播放。
+ja “{0}”でこのコードを入力してください。コードを知っている人は、ここでの再生を操作できます。
+es Escribe este código en “{0}”. Quien lo tenga puede controlar la reproducción aquí.
+fr Saisissez ce code sur « {0} ». Quiconque le possède peut contrôler la lecture ici.
+de Gib diesen Code auf „{0}“ ein. Wer ihn hat, kann die Wiedergabe hier steuern.
+ru Введите этот код на «{0}». Тот, у кого он есть, может управлять воспроизведением здесь.
+pt Digite este código em “{0}”. Quem o tiver pode controlar a reprodução aqui.
+ko “{0}”에서 이 코드를 입력하십시오. 코드를 아는 사람은 여기의 재생을 제어할 수 있습니다.
+tr Bu kodu “{0}” üzerinde yazın. Koda sahip olan buradaki çalmayı denetleyebilir.
+
+Type the code shown on “{0}”.
+it Scrivi il codice mostrato su “{0}”.
+zh-Hans 键入“{0}”上显示的代码。
+zh-Hant 輸入「{0}」上顯示的代碼。
+ja “{0}”に表示されたコードを入力してください。
+es Escribe el código que aparece en “{0}”.
+fr Saisissez le code affiché sur « {0} ».
+de Gib den auf „{0}“ angezeigten Code ein.
+ru Введите код, показанный на «{0}».
+pt Digite o código mostrado em “{0}”.
+ko “{0}”에 표시된 코드를 입력하십시오.
+tr “{0}” üzerinde gösterilen kodu yazın.
+
+6-digit code
+it Codice a 6 cifre
+zh-Hans 6 位数代码
+zh-Hant 6 位數代碼
+ja 6桁のコード
+es Código de 6 dígitos
+fr Code à 6 chiffres
+de 6-stelliger Code
+ru 6-значный код
+pt Código de 6 dígitos
+ko 6자리 코드
+tr 6 haneli kod
+
+Pair
+it Abbina
+zh-Hans 配对
+zh-Hant 配對
+ja ペアリング
+es Enlazar
+fr Jumeler
+de Koppeln
+ru Сопрячь
+pt Emparelhar
+ko 쌍으로 연결
+tr Eşle
+
+Control the playback of your other devices on the same network, and let them control this one. Off, this device is not visible to the others.
+it Controlla la riproduzione degli altri tuoi dispositivi sulla stessa rete e lascia che controllino questo. Se è spento, gli altri non vedono questo dispositivo.
+zh-Hans 控制同一网络上其他设备的播放，并允许它们控制此设备。关闭时，其他设备看不到此设备。
+zh-Hant 控制同一網絡上其他裝置的播放，並允許它們控制此裝置。關閉時，其他裝置看不到此裝置。
+ja 同じネットワークのほかのデバイスの再生を操作し、このデバイスも操作できるようにします。オフのときは、ほかのデバイスからこのデバイスは見えません。
+es Controla la reproducción de tus otros dispositivos en la misma red y deja que controlen este. Si está desactivado, los demás no ven este dispositivo.
+fr Contrôlez la lecture de vos autres appareils sur le même réseau et laissez-les contrôler celui-ci. Désactivé, cet appareil n’est pas visible par les autres.
+de Steuere die Wiedergabe deiner anderen Geräte im selben Netzwerk und lass sie dieses steuern. Ausgeschaltet ist dieses Gerät für die anderen nicht sichtbar.
+ru Управляйте воспроизведением на других своих устройствах в той же сети и разрешите им управлять этим. Если выключено, другие не видят это устройство.
+pt Controle a reprodução dos seus outros dispositivos na mesma rede e deixe que eles controlem este. Desativado, este dispositivo não é visível para os outros.
+ko 같은 네트워크에 있는 다른 기기의 재생을 제어하고 다른 기기가 이 기기를 제어하도록 허용합니다. 끄면 다른 기기에서 이 기기가 보이지 않습니다.
+tr Aynı ağdaki diğer aygıtlarınızın çalmasını denetleyin ve onların da bunu denetlemesine izin verin. Kapalıyken bu aygıt diğerlerine görünmez.
+
+Control Between Devices
+it Controllo tra dispositivi
+zh-Hans 设备间控制
+zh-Hant 裝置間控制
+ja デバイス間の操作
+es Control entre dispositivos
+fr Contrôle entre appareils
+de Steuerung zwischen Geräten
+ru Управление между устройствами
+pt Controle entre dispositivos
+ko 기기 간 제어
+tr Aygıtlar Arası Denetim
+
+Device Name
+it Nome del dispositivo
+zh-Hans 设备名称
+zh-Hant 裝置名稱
+ja デバイス名
+es Nombre del dispositivo
+fr Nom de l’appareil
+de Gerätename
+ru Имя устройства
+pt Nome do dispositivo
+ko 기기 이름
+tr Aygıt Adı
+
+Shown to the devices on the same network.
+it Visibile ai dispositivi sulla stessa rete.
+zh-Hans 向同一网络上的设备显示。
+zh-Hant 向同一網絡上的裝置顯示。
+ja 同じネットワークのデバイスに表示されます。
+es Visible para los dispositivos de la misma red.
+fr Visible par les appareils du même réseau.
+de Für Geräte im selben Netzwerk sichtbar.
+ru Видно устройствам в той же сети.
+pt Visível para os dispositivos na mesma rede.
+ko 같은 네트워크에 있는 기기에 표시됩니다.
+tr Aynı ağdaki aygıtlara gösterilir.
+
+Shows a code to type on the other device. Only for two minutes.
+it Mostra un codice da scrivere sull’altro dispositivo. Solo per due minuti.
+zh-Hans 显示要在另一台设备上键入的代码。仅限两分钟。
+zh-Hant 顯示要在另一部裝置上輸入的代碼。僅限兩分鐘。
+ja もう一方のデバイスで入力するコードを表示します。2分間だけ有効です。
+es Muestra un código para escribir en el otro dispositivo. Solo durante dos minutos.
+fr Affiche un code à saisir sur l’autre appareil. Pendant deux minutes seulement.
+de Zeigt einen Code an, der auf dem anderen Gerät eingegeben wird. Nur für zwei Minuten.
+ru Показывает код для ввода на другом устройстве. Только две минуты.
+pt Mostra um código para digitar no outro dispositivo. Somente por dois minutos.
+ko 다른 기기에 입력할 코드를 표시합니다. 2분 동안만 유효합니다.
+tr Diğer aygıtta yazılacak bir kod gösterir. Yalnızca iki dakika için.
 
 Sync
 it Sincronizzazione
