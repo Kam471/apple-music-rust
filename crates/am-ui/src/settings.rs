@@ -244,10 +244,14 @@ impl App {
         let find = |wanted: Option<&str>| am_output::chosen(&self.devices, wanted?);
         let same = find(name.as_deref()).or_else(|| find(key.as_deref()));
         let device = same.map(|device| device.key.clone());
-        self.services.config.lock().audio.device = device.clone();
+        let effects = {
+            let mut config = self.services.config.lock();
+            config.audio.device = device.clone();
+            config.audio.exclusive_effects
+        };
         self.preloader
             .invalidate_mismatched(&self.preload_context());
-        self.services.engine.reconfigure(mode, device);
+        self.services.engine.reconfigure(mode, effects, device);
         if !self.is_direct() {
             return Task::none();
         }

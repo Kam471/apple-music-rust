@@ -4117,14 +4117,16 @@ impl App {
                 Err(e) => self.error = Some(e),
             },
             Message::SelectDevice(key) => {
-                let device = {
+                let (device, effects) = {
                     let mut config = self.services.config.lock();
                     config.audio.device = key;
-                    config.audio.device.clone()
+                    let audio = &config.audio;
+                    (audio.device.clone(), audio.exclusive_effects)
                 };
                 self.preloader
                     .invalidate_mismatched(&self.preload_context());
-                self.services.engine.reconfigure(self.open_mode(), device);
+                let mode = self.open_mode();
+                self.services.engine.reconfigure(mode, effects, device);
             }
             Message::LoadLyrics(id) => {
                 if am_applemusic::radio::is_radio(&id) || am_connect::protocol::is_elsewhere(&id) {
@@ -4934,7 +4936,7 @@ impl App {
                 self.listening_time.position(
                     position_ms,
                     self.transport == Transport::Playing && self.video.open.is_none(),
-                    self.path.caps.is_some_and(|caps| caps.exclusive),
+                    self.path.skips_effects(),
                 );
                 self.lastfm_position(position_ms, duration_ms);
                 self.follow_position();

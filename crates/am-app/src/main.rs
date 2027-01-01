@@ -431,6 +431,7 @@ fn run() -> Result<()> {
 
     let engine_config = EngineConfig {
         mode: open_mode(&config),
+        exclusive_effects: config.audio.exclusive_effects,
         device: config.audio.device.clone(),
         buffer_frames: config.audio.buffer_frames,
         volume: config.audio.volume,
@@ -702,6 +703,7 @@ async fn play_headless(
         } else {
             open_mode(config)
         },
+        exclusive_effects: config.audio.exclusive_effects,
         device: config.audio.device.clone(),
         buffer_frames: config.audio.buffer_frames,
         volume: config.audio.volume,
@@ -945,6 +947,7 @@ async fn scan(config: &Config, store: &am_applemusic::SessionStore, term: &str) 
 async fn play_file(config: &Config, path: &str, seconds: f64) -> Result<()> {
     let engine_config = EngineConfig {
         mode: open_mode(config),
+        exclusive_effects: config.audio.exclusive_effects,
         device: config.audio.device.clone(),
         buffer_frames: config.audio.buffer_frames,
         volume: config.audio.volume,
@@ -966,7 +969,7 @@ async fn play_file(config: &Config, path: &str, seconds: f64) -> Result<()> {
         engine_for_volume.set_volume(0.1);
         println!("volume -> 0.10 a {:.1}s", flip_at);
         // Also exercise a live mode switch, which must not need a restart.
-        engine_for_volume.reconfigure(am_output::OpenMode::Shared, None);
+        engine_for_volume.reconfigure(am_output::OpenMode::Shared, false, None);
         println!("mode -> shared a {:.1}s", flip_at);
     });
     engine.set_debug(true);
