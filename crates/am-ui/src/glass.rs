@@ -5224,24 +5224,26 @@ pub(crate) mod preview_tests {
                 host.step(&mut app, 1.0 / 60.0, &[Event::SecondaryDown]);
                 host.settle(&mut app, 0.8);
                 // The page heading can have the same name as the menu.
-                let submenu = host
-                    .ctx
-                    .access_nodes()
-                    .iter()
-                    .find(|n| {
-                        n.role == rust_glass::accessibility::Role::MenuItem && n.label == "Last.fm"
-                    })
-                    .expect("Last.fm submenu")
-                    .rect
-                    .center();
-                for event in [
-                    Event::PointerMoved(submenu),
-                    Event::PointerDown,
-                    Event::PointerUp,
-                ] {
-                    host.step(&mut app, 1.0 / 60.0, &[event]);
+                for label in [tr("More Actions"), "Last.fm"] {
+                    let submenu = host
+                        .ctx
+                        .access_nodes()
+                        .iter()
+                        .find(|n| {
+                            n.role == rust_glass::accessibility::Role::MenuItem && n.label == label
+                        })
+                        .unwrap_or_else(|| panic!("no {label}"))
+                        .rect
+                        .center();
+                    for event in [
+                        Event::PointerMoved(submenu),
+                        Event::PointerDown,
+                        Event::PointerUp,
+                    ] {
+                        host.step(&mut app, 1.0 / 60.0, &[event]);
+                    }
+                    host.settle(&mut app, 0.5);
                 }
-                host.settle(&mut app, 0.5);
                 save_preview(&host, width, height, &format!("{name}-menu"));
                 find(&host, tr("Open on Last.fm"));
                 find(&host, tr("Skip This Scrobble"));
