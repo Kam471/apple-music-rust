@@ -369,6 +369,7 @@ pub enum Screen {
     RecentlyAdded,
     Favourites,
     History,
+    ListeningCalendar,
     Albums,
     Artists,
     Songs,
@@ -801,6 +802,11 @@ pub enum Message {
     SetHistoryLimit(HistoryLimit),
     ClearHistory,
     LoadListening,
+    OpenCalendar(chrono::NaiveDate),
+    CalendarLoaded {
+        request: u64,
+        result: Option<Arc<am_db::listening::calendar::Month>>,
+    },
     PlayHighlights(u64),
     ListeningLoaded {
         request: u64,
@@ -1569,6 +1575,7 @@ pub struct App {
     pub(crate) listening: Option<[Listening; 3]>,
     pub(crate) listening_week: Option<Box<am_db::listening::Week>>,
     listening_request: u64,
+    calendar: settings::calendar::Calendar,
     /// What `config.toml` last received, to write it only when a setting changes.
     saved_config: Config,
     discord_status: discord::Status,
@@ -1888,6 +1895,7 @@ impl App {
             listening: None,
             listening_week: None,
             listening_request: 0,
+            calendar: Default::default(),
             updater: Default::default(),
             connect: Default::default(),
             data_move: None,
@@ -2072,7 +2080,13 @@ impl App {
     }
 
     fn load_screen(&mut self, screen: &Screen) -> Task<Message> {
+        if *screen != Screen::ListeningCalendar
+            && (self.calendar.month.is_some() || self.calendar.loading() || self.calendar.failed)
+        {
+            self.calendar.clear();
+        }
         match screen {
+            Screen::ListeningCalendar => self.open_calendar(chrono::Local::now().date_naive()),
             Screen::Home => Task::batch([
                 Task::done(Message::LoadAvatar),
                 Task::done(Message::LoadPlaylists),
@@ -4017,9 +4031,12 @@ impl App {
                 self.repeat = repeat;
                 self.sync_preloader();
             }
+            Message::OpenCalendar(date) => return self.open_calendar(date),
+            Message::CalendarLoaded { request, result } => self.receive_calendar(request, result),
             Message::SetHistoryMode(mode) => {
                 if self.history_mode != mode {
                     self.listening_time.cancel();
+                    self.calendar.clear();
                     self.history_mode = mode;
                 }
             }

@@ -57,6 +57,7 @@ pub enum SidebarSection {
 fn saved_screen<S: serde::Serializer>(screen: &Screen, serializer: S) -> Result<S::Ok, S::Error> {
     match screen {
         Screen::SmartPlaylist(_) => Screen::Playlists.serialize(serializer),
+        Screen::ListeningCalendar => Screen::History.serialize(serializer),
         _ => screen.serialize(serializer),
     }
 }

@@ -43,6 +43,15 @@ impl GlassApp {
 
     pub(super) fn draw_history(&mut self, ui: &mut Ui, app: &App) {
         widgets::page_title(ui, tr("History"), None, app.dark);
+        if app.history_mode != crate::HistoryMode::Off {
+            if ui
+                .add(Button::new(tr("Listening Calendar")).icon(Icon::Calendar))
+                .clicked()
+            {
+                self.send(Message::Navigate(Screen::ListeningCalendar));
+            }
+            ui.space(spacing::MD);
+        }
         self.track_page(
             ui,
             app,

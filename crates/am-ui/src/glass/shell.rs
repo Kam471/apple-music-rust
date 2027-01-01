@@ -157,6 +157,7 @@ fn layout<'a>(entries: &'a [Entry<'a>]) -> impl Iterator<Item = (&'a Entry<'a>, 
 fn selected(app: &App, screen: &Screen) -> bool {
     match screen {
         Screen::Playlist(id) => app.showing_playlist(id),
+        Screen::History if app.screen == Screen::ListeningCalendar => true,
         _ => *screen == app.screen,
     }
 }
