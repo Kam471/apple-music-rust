@@ -191,21 +191,20 @@ impl GlassApp {
                 }
             }
             FolderQuestion::Delete { folder, name } => {
-                let choice = alert(
+                let choice = form::confirm(
                     ctx,
                     Id::new("delete-folder"),
-                    &mut open,
                     tr("Delete Folder?"),
                     &fill(
                         "“{0}” is deleted on all your devices. The playlists inside are kept, out of the folder.",
                         &[&name],
                     ),
-                    &[tr("Cancel"), tr("Delete")],
+                    tr("Delete"),
                 );
-                if choice.is_some() || !open {
+                if choice.is_some() {
                     self.folder_question = None;
                 }
-                if choice == Some(1) {
+                if choice == Some(true) {
                     self.change_folder(folder, Change::Delete);
                 }
             }

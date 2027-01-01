@@ -1483,23 +1483,15 @@ impl GlassApp {
                 Message::ClearHistory,
             ),
         };
-        let mut open = true;
         let id = Id::new(("confirmation", title));
-        // Enter on the selection or an unfocused alert must never opt into
-        // automatic removal. The toolkit makes the last button the default.
-        let (buttons, accept) = if matches!(&message, Message::SetHistoryLimit(_)) {
-            ([action, tr("Cancel")], 0)
-        } else {
-            ([tr("Cancel"), action], 1)
+        let Some(accepted) = form::confirm(ctx, id, title, text, action) else {
+            return true;
         };
-        let choice = alert(ctx, id, &mut open, title, text, &buttons);
-        if choice.is_some() || !open {
-            self.confirm = None;
-        }
-        if choice == Some(accept) {
+        self.confirm = None;
+        if accepted {
             self.send(message);
         }
-        choice.is_none() && open
+        false
     }
 
     /// Asks whether to install a new version now or later, and shows how far
@@ -1691,29 +1683,27 @@ impl GlassApp {
         let Some(confirmation) = self.track_deletion.clone() else {
             return false;
         };
-        let mut open = true;
-        let choice = alert(
+        let Some(accepted) = form::confirm(
             ctx,
             Id::new(("track-delete-confirmation", confirmation.track.id.0.clone())),
-            &mut open,
             tr("Delete Song?"),
             &fill(
                 "Delete “{0}” from the library? This cannot be undone. The audio file on \
                  this PC is not deleted.",
                 &[&confirmation.track.title],
             ),
-            &[tr("Cancel"), tr("Delete")],
-        );
-        if choice.is_some() || !open {
-            self.track_deletion = None;
-        }
-        if choice == Some(1) {
+            tr("Delete"),
+        ) else {
+            return true;
+        };
+        self.track_deletion = None;
+        if accepted {
             self.playlist_deletion = None;
             self.send(Message::RemoveTrackFromLibrary(Box::new(
                 confirmation.track,
             )));
         }
-        choice.is_none() && open
+        false
     }
 
     /// Ctrl+V where a cover can be chosen takes the picture that was copied.
