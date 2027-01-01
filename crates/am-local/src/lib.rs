@@ -54,6 +54,8 @@ pub struct ScanReport {
     pub visited: usize,
     pub imported: usize,
     pub skipped: usize,
+    /// Songs forgotten because their file is gone.
+    pub removed: usize,
     pub errors: Vec<String>,
 }
 
@@ -116,6 +118,11 @@ pub async fn scan_folder(
                 report.skipped += 1;
             }
         }
+    }
+    // A disconnected drive can leave an empty folder behind, so songs are only
+    // forgotten where the scan went well and still found music.
+    if report.visited > 0 && report.errors.is_empty() {
+        report.removed = prune_missing(db, folder).await?;
     }
     Ok(report)
 }
@@ -194,11 +201,13 @@ fn track_from_tags(path: &Path, tags: &am_meta::Tags, size_bytes: u64) -> LocalT
     }
 }
 
-/// Removes database rows whose file is gone.
-pub async fn prune_missing(db: &Db) -> Result<usize, DbError> {
+/// Removes the database rows under `folder` whose file is gone.
+pub async fn prune_missing(db: &Db, folder: &Path) -> Result<usize, DbError> {
     let mut removed = 0;
     for track in db.list_local_tracks().await? {
-        if !Path::new(&track.path).exists() {
+        let path = Path::new(&track.path);
+        // A file that cannot be checked is not known to be gone.
+        if path.starts_with(folder) && matches!(path.try_exists(), Ok(false)) {
             removed += db.delete_local_track(&track.path).await? as usize;
         }
     }
