@@ -880,7 +880,9 @@ impl App {
                 self.upcoming_song = None;
                 self.mixing = None;
                 self.services.engine.silence();
-                return self.apply_engine_event(am_audio::Event::TrackEnded);
+                let next = self.apply_engine_event(am_audio::Event::TrackEnded);
+                self.handoffs.reopening();
+                return next;
             }
             handoff::Arrival::Advance => self.upcoming_song = None,
         }
@@ -895,7 +897,7 @@ impl App {
         let shown = self.show_song(&track);
         self.lastfm.expect_deck(id.to_owned());
         self.follow_effect();
-        if self.transport != Transport::Paused {
+        if self.transport != Transport::Paused && !self.handoffs.pause_pending {
             self.transport = Transport::Playing;
         }
         self.status = None;
@@ -1000,12 +1002,16 @@ mod tests {
 
     #[tokio::test]
     async fn a_late_start_does_not_credit_a_replacement_or_resume_after_pause() {
-        for paused in [false, true] {
+        for (paused, pending) in [(false, false), (true, false), (false, true)] {
             let mut app = mixing().await;
             app.queue.push(song("c"));
+            app.queue.push(song("d"));
             let label = app.expect_mix(160.0);
             if paused {
                 app.transport = Transport::Paused;
+            }
+            if pending {
+                drop(app.dispatch(Message::Pause));
             }
             assert!(app.remove_upcoming("b"));
             assert!(app.upcoming_song.is_none());
@@ -1013,7 +1019,15 @@ mod tests {
             assert_eq!(app.now.as_ref().unwrap().id.as_str(), "c");
             assert_eq!(app.queue_index, 1);
             assert!(!app.handoffs.prepared(&label));
-            if paused {
+            let duration = app.duration_ms;
+            drop(app.apply_engine_event(am_audio::Event::Position {
+                position_ms: 900,
+                duration_ms: Some(1_000),
+            }));
+            drop(app.apply_engine_event(am_audio::Event::TrackEnded));
+            assert_eq!((app.position_ms, app.duration_ms), (0, duration));
+            assert_eq!(app.queue_index, 1);
+            if paused || pending {
                 assert_eq!(app.transport, Transport::Ended);
                 assert!(!app.loading.is_pending());
             }

@@ -8,8 +8,11 @@ const PREFIX: &str = "amr-handoff:";
 enum Current {
     #[default]
     Ordinary,
-    Requested,
-    Started,
+    Manual,
+    Automatic,
+    // Suppress unlabelled events already in the queue from a discarded deck.
+    Reopening,
+    Retrying,
 }
 
 #[derive(Default)]
@@ -19,6 +22,8 @@ pub(crate) struct Handoffs {
     // to the deck that was just accepted. No list of old labels is needed.
     through: u64,
     current: Current,
+    /// Set as soon as Pause is sent, before the engine acknowledges it.
+    pub(crate) pause_pending: bool,
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -41,34 +46,49 @@ impl Handoffs {
     pub(crate) fn leave(&mut self) {
         self.through = self.issued;
         self.current = Current::Ordinary;
+        self.pause_pending = false;
     }
 
     /// Play Next explicitly took the prepared deck instead of waiting for
     /// an automatic handoff. Only this request can get a missing reply.
     pub(crate) fn request(&mut self) -> String {
         self.through = self.issued;
-        self.current = Current::Requested;
+        self.current = Current::Manual;
         format!("{PREFIX}{}", self.issued)
     }
 
     pub(crate) fn missing(&mut self, label: &str) -> bool {
-        if self.current != Current::Requested || number(label) != Some(self.through) {
+        if self.current != Current::Manual || number(label) != Some(self.through) {
             return false;
         }
-        self.current = Current::Ordinary;
+        self.current = Current::Retrying;
         true
     }
 
-    pub(crate) fn prepared(&mut self, label: &str) -> bool {
+    pub(crate) fn reopening(&mut self) {
+        self.current = Current::Reopening;
+    }
+
+    pub(crate) fn waiting(&self) -> bool {
+        matches!(self.current, Current::Reopening | Current::Retrying)
+    }
+
+    /// A missing manual start already has its history entry. A replacement
+    /// after an abandoned automatic switch is a new play.
+    pub(crate) fn source_opened(&mut self) -> bool {
+        let retry = self.current == Current::Retrying;
+        self.current = Current::Ordinary;
+        retry
+    }
+
+    pub(crate) fn prepared(&self, label: &str) -> bool {
         let Some(n) = number(label) else {
             // A directly opened track keeps its source label.
             return true;
         };
-        if n != self.through || self.current == Current::Ordinary {
-            return false;
-        }
-        self.current = Current::Started;
-        true
+        // PlayNext first reports any gapless switch that just completed.
+        // Its Prepared can therefore precede NextMissing for the same label.
+        n == self.through && matches!(self.current, Current::Automatic | Current::Manual)
     }
 
     pub(crate) fn arrive(&mut self, label: &str, still_next: bool) -> Arrival {
@@ -80,7 +100,7 @@ impl Handoffs {
         }
         self.through = self.issued;
         if n == self.issued && still_next {
-            self.current = Current::Started;
+            self.current = Current::Automatic;
             Arrival::Advance
         } else {
             // The switch won the race with cancellation. The deck we heard
@@ -129,7 +149,7 @@ mod tests {
     }
 
     #[test]
-    fn only_a_current_unconfirmed_manual_start_can_be_missing() {
+    fn only_a_current_manual_start_can_be_missing() {
         let mut decks = Handoffs::default();
         let old = decks.issue();
         let current = decks.issue();
@@ -140,10 +160,17 @@ mod tests {
         assert!(decks.missing(&current));
         assert!(!decks.missing(&current));
         assert!(!decks.prepared(&current));
+        assert!(decks.source_opened());
+        assert!(!decks.source_opened());
         let next = decks.issue();
         decks.request();
+        assert_eq!(decks.arrive(&next, true), Arrival::Ignore);
         assert!(decks.prepared(&next));
+        assert!(decks.missing(&next));
+        assert!(decks.waiting());
         assert!(!decks.missing(&next));
+        assert!(decks.source_opened());
+        assert!(!decks.waiting());
         decks.leave();
         assert!(!decks.prepared(&next));
     }

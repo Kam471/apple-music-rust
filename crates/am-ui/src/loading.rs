@@ -250,6 +250,20 @@ impl App {
         self.drop_old_events();
     }
 
+    /// Drain abandoned events before sending a new load. Reuse the existing
+    /// history entry only for the direct retry of a manual Play Next.
+    pub(crate) fn opening_source(&mut self, label: &str) -> bool {
+        if self.handoffs.waiting() {
+            self.drop_old_events();
+        }
+        let retry = self.handoffs.source_opened();
+        if retry {
+            self.listening_time.reopen(label);
+        }
+        self.lastfm.expect_deck(label.to_owned());
+        retry
+    }
+
     /// What the engine has already told of the song just left would be taken for
     /// news of the next one: its end would skip a song.
     fn drop_old_events(&mut self) {
