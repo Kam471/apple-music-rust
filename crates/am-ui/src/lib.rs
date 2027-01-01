@@ -4081,6 +4081,8 @@ impl App {
                     config.audio.device = key;
                     config.audio.device.clone()
                 };
+                self.preloader
+                    .invalidate_mismatched(&self.preload_context());
                 self.services.engine.reconfigure(self.open_mode(), device);
             }
             Message::LoadLyrics(id) => {
