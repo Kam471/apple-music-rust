@@ -296,6 +296,72 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn edits_never_send_a_partial_playlist_back() {
+        let start = serde_json::json!({
+            "id": "p.1",
+            "relationships": {"tracks": {"data": [{"id": "i.a"}, {"id": "i.b"}]}}
+        });
+        let next = "/v1/me/library/playlists/p.1/tracks?offset=2";
+        let mut short = start.clone();
+        short["attributes"] = serde_json::json!({"trackCount": 1852});
+        let mut continued = start;
+        continued["relationships"]["tracks"]["next"] = next.into();
+        for (list, page) in [
+            (short, None),
+            (continued.clone(), Some(serde_json::json!({"data": []}))),
+            (
+                continued,
+                Some(serde_json::json!({"data": [{"id": "i.c"}], "next": next})),
+            ),
+        ] {
+            let mut replies = vec![("200 OK", serde_json::json!({"data":[list]}).to_string())];
+            if let Some(page) = page {
+                replies.push(("200 OK", page.to_string()));
+            }
+            for prepend in [false, true] {
+                let (client, handle) = server(replies.clone()).await;
+                let result = if prepend {
+                    client.prepend_playlist_track("p.1", "i.new").await
+                } else {
+                    client.reorder_playlist("p.1", 1, 0).await
+                };
+                assert!(matches!(result, Err(crate::AppleError::IncompleteList)));
+                let requests = handle.await.expect("server task");
+                assert!(requests.iter().all(|request| request.starts_with("GET ")));
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn the_count_includes_repeated_songs_on_later_pages() {
+        let list = serde_json::json!({"data": [{
+            "id": "p.1",
+            "attributes": {"trackCount": 3},
+            "relationships": {"tracks": {
+                "data": [{"id": "i.a"}, {"id": "i.b"}],
+                "next": "/v1/me/library/playlists/p.1/tracks?offset=2"
+            }}
+        }]});
+        let (client, handle) = server(vec![
+            ("200 OK", list.to_string()),
+            (
+                "200 OK",
+                serde_json::json!({"data": [{"id":"i.a"}]}).to_string(),
+            ),
+            ("204 No Content", String::new()),
+        ])
+        .await;
+        client.reorder_playlist("p.1", 2, 1).await.expect("reorder");
+        let requests = handle.await.expect("server task");
+        assert!(requests[2].starts_with("PUT "));
+        let body = requests[2].rsplit("\r\n\r\n").next().expect("body");
+        let sent: serde_json::Value = serde_json::from_str(body).expect("json body");
+        assert_eq!(sent["data"][0]["id"], "i.a");
+        assert_eq!(sent["data"][1]["id"], "i.a");
+        assert_eq!(sent["data"][2]["id"], "i.b");
+    }
+
+    #[tokio::test]
     async fn reordering_puts_the_whole_order_back() {
         let playlist = serde_json::json!({"data": [{
             "id": "p.1",
