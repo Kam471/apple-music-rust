@@ -691,6 +691,10 @@ impl App {
         let track = tracks.swap_remove(start);
         let id = track.id.0.clone();
         let play = self.play_tracks(vec![track], 0);
+        // The device under control looks for similar songs by itself.
+        if self.is_remote_controlling() {
+            return play;
+        }
         // Asked for at once, so the queue shows them and no silence follows.
         let similar = self.ask_similar(id, false);
         Task::batch([play, similar])
@@ -783,6 +787,18 @@ impl App {
         }
     }
 
+    /// A listener may have queued a song while the next page was in flight.
+    /// Advance from the playhead, not from the start of the arriving page.
+    fn play_after_refill(&mut self, generation: u64) -> Task<Message> {
+        let next = self.queue_index + 1;
+        let Some(track) = self.queue.get(next).cloned() else {
+            return Task::none();
+        };
+        self.queue_index = next;
+        self.listening_time.advanced(generation);
+        self.play(track)
+    }
+
     /// The songs like the one that was searched: they join the queue, and the
     /// station they come from has the next ones.
     fn similar_loaded(
@@ -792,6 +808,7 @@ impl App {
     ) -> Task<Message> {
         // The song may have ended while they were on their way.
         let waiting = std::mem::take(&mut station.play_when_loaded);
+        let generation = station.generation;
         station.loading = false;
         let found = result.and_then(|page| match page.next {
             Some(id) if !page.tracks.is_empty() => Ok((id, page.tracks)),
@@ -805,13 +822,15 @@ impl App {
                 station.source = ContinuationSource::Station;
                 let mut tracks = self.unheard(tracks);
                 self.without_blocked(&mut tracks);
-                // Added while none is marked yet, so they go last.
-                self.enqueue(tracks.clone());
-                station.similar = tracks.into_iter().map(|track| track.id.0).collect();
-                let emptied = station.similar.is_empty();
+                let before = self.queue.len();
+                self.append_tracks(tracks, true);
+                let emptied = self.queue.len() == before;
                 self.station = Some(station);
-                if emptied {
-                    // All of them are blocked: the station has others.
+                if waiting && !self.upcoming().is_empty() {
+                    return self.play_after_refill(generation);
+                }
+                if emptied || waiting {
+                    // There was no playable row. Ask for the next page.
                     if self.skip_blocked_page(true) {
                         return self.request_station_page(waiting);
                     }
@@ -820,17 +839,15 @@ impl App {
                         self.transport = am_audio::Transport::Ended;
                         self.status = Some(tr("No Similar Songs Found").to_string());
                     }
-                } else if waiting {
-                    self.queue_index += 1;
-                    if let Some(next) = self.queue.get(self.queue_index).cloned() {
-                        return self.play(next);
-                    }
                 }
             }
             Err(error) if waiting => {
-                // The music simply ends, as it does without them.
+                // A listener's choice can still play when suggestions fail.
                 tracing::warn!(%error, "no similar songs");
                 self.station = None;
+                if !self.upcoming().is_empty() {
+                    return self.play_after_refill(generation);
+                }
                 self.transport = am_audio::Transport::Ended;
                 self.status = Some(tr("No Similar Songs Found").to_string());
             }
@@ -1057,12 +1074,18 @@ impl App {
                         station.ready = !initial;
                         let play = station.play_when_loaded;
                         self.station = Some(station);
+                        if refill && !self.upcoming().is_empty() {
+                            return self.play_after_refill(generation);
+                        }
                         return self.request_station_page(play);
                     }
                 }
                 if tracks.is_empty() || repeated_page {
                     if initial || refill {
                         self.station = None;
+                        if refill && !self.upcoming().is_empty() {
+                            return self.play_after_refill(generation);
+                        }
                         self.transport = am_audio::Transport::Ended;
                         self.error = Some(
                             if refill {
@@ -1076,34 +1099,19 @@ impl App {
                     return Task::none();
                 }
                 if initial {
-                    // play_tracks is also used by ordinary playlists, so restore
-                    // the continuation immediately after it replaces the queue.
-                    let task = self.play_tracks(tracks, 0);
+                    let task = self.play_station_tracks(tracks, 0);
                     self.station = Some(station);
                     return task;
                 }
                 if refill {
-                    let start = self.queue.len();
                     let tracks = match station.seed {
                         Some(_) => self.unheard(tracks),
                         None => tracks,
                     };
-                    if !station.similar.is_empty() {
-                        // Only the ones still in the queue matter.
-                        let queue = &self.queue;
-                        station
-                            .similar
-                            .retain(|id| queue.iter().any(|t| t.id.0 == *id));
-                        station
-                            .similar
-                            .extend(tracks.iter().map(|track| track.id.0.clone()));
-                    }
-                    self.enqueue(tracks);
+                    self.append_tracks(tracks, station.seed.is_some());
                     station.play_when_loaded = false;
                     self.station = Some(station);
-                    self.queue_index = start;
-                    let next_track = self.queue[start].clone();
-                    return self.play(next_track);
+                    return self.play_after_refill(generation);
                 }
                 // There is no background prefetch: a late, unsolicited page
                 // must not modify the active queue.
@@ -1118,6 +1126,9 @@ impl App {
                     station.play_when_loaded = false;
                     self.station = Some(station);
                     if refill {
+                        if !self.upcoming().is_empty() {
+                            return self.play_after_refill(generation);
+                        }
                         self.transport = am_audio::Transport::Ended;
                     }
                 }

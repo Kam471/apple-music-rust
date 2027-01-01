@@ -63,19 +63,23 @@ impl App {
                     self.update(Message::SetAppearance(theme)),
                     self.update(Message::SetScale(ui.scale)),
                     self.update(Message::SetDesign(ui.design)),
+                    // The look first: the buttons belong to it.
+                    self.update(Message::SetInterface(ui.interface)),
                     self.update(Message::SetPlayerButtons {
                         immersive: false,
-                        buttons: ui.player_buttons,
+                        buttons: ui.bar_buttons(),
                     }),
                     self.update(Message::SetGlassClarity(ui.glass)),
                     self.update(Message::SetWindowButtons(ui.window_buttons)),
                     self.update(Message::SetCorners(ui.corners)),
                     self.update(Message::SetSquareCovers(ui.square_covers)),
+                    self.update(Message::SetQueueSidebar(ui.queue_sidebar)),
                     self.update(Message::SetFont(ui.font)),
                     self.update(Message::SetEmoji(ui.emoji)),
                 ])
             }
             Page::Playback => {
+                self.space_artists = false;
                 let mut tasks = vec![
                     self.update(Message::SetSongButton(ui.song_button)),
                     self.update(Message::SetTransition(audio.transition)),
@@ -210,6 +214,8 @@ mod tests {
         app.mark_similar(vec![song("second")]);
         let queue = app.queue.clone();
         let _ = app.update(Message::SetSongButton(am_config::SongButton::Last));
+        let _ = app.update(Message::SetArtistSpacing(true));
+        assert!(app.space_artists);
         let _ = app.update(Message::ToggleSlowNetwork);
         let _ = app.update(Message::ToggleGapless);
         let _ = app.update(Message::SetPreloadCount(5));
@@ -226,6 +232,7 @@ mod tests {
         assert!(!app.config().audio.gapless && app.config().apple_music.preload_count == 5);
         let _ = app.reset_settings(Page::Playback);
         assert_eq!(app.config().ui.song_button, am_config::SongButton::Play);
+        assert!(!app.space_artists);
         assert!(!app.sleeps() && !app.services.ram_cache.enabled());
         assert!(app.config().audio.gapless && app.config().apple_music.preload_count == 2);
         assert_eq!(app.queue, queue);

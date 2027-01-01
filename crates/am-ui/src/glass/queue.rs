@@ -5,10 +5,37 @@ use crate::lang::{fill, tr};
 use crate::song_sound::{Sleep, SoundMsg};
 use rust_glass::prelude::*;
 
-use super::{icons, GlassApp};
+use super::player::modes::{self, Mode};
+use super::GlassApp;
 use crate::theme::{colors, spacing, Metrics};
 use crate::track_drag::{insertion, line_y, TrackDrag, SLOP};
 use crate::{widgets, App, Message, Repeat, Screen};
+
+mod edit;
+mod sidebar;
+pub(super) use sidebar::Sidebar;
+
+/// The sidebar lays out only the visible rows. Include the rows above
+/// them, except the one already picked up.
+fn queue_insertion(
+    rows: &[(usize, Rect)],
+    from: usize,
+    pointer: Vec2,
+    count: usize,
+) -> Option<usize> {
+    let first = rows.first()?.0;
+    let offset = first - usize::from(from < first);
+    let local = insertion(rows, from, pointer, count)?;
+    Some((offset + local).min(count.saturating_sub(1)))
+}
+
+/// Space activates the focused control just once, without also toggling playback.
+fn queue_focus(ui: &mut Ui, id: Id) {
+    ui.focusable(id);
+    if ui.ctx.shows_focus(id) {
+        ui.ctx.input.take_key(rust_glass::input::Key::Space);
+    }
+}
 
 /// Width from which the cover stands beside the songs.
 const BESIDE: f32 = 700.0;
@@ -18,15 +45,23 @@ const PILL: f32 = 40.0;
 /// Height of the title and the artist under the cover.
 const NAMES: f32 = 76.0;
 
-/// The page a carried row belongs to. It changes with the song that plays, as
-/// the places of the rows do: a drag does not go on over another list.
-fn page_key(app: &App) -> String {
-    format!("queue:{}", app.queue_index)
+/// Focus and popups follow an occurrence when another row moves past it.
+pub(super) fn row_id(ui: &Ui, app: &App, list: &str, index: usize) -> Id {
+    match app.queue_key(index) {
+        Some(key) => ui.make_id((list, key)),
+        None => ui.make_id((list, "preview", index)),
+    }
+}
+
+/// A drag uses relative positions. Cancel it if its origin has changed.
+fn page_key(app: &App, from: usize) -> String {
+    let key = app.queue_key(app.queue_index + 1 + from);
+    format!("queue:{}:{key:?}", app.queue_index)
 }
 
 /// Whether `drag` was picked up from the queue as it is now.
 pub(super) fn carries(app: &App, drag: &TrackDrag) -> bool {
-    app.screen == Screen::Queue && drag.playlist == page_key(app)
+    app.screen == Screen::Queue && drag.playlist == page_key(app, drag.from)
 }
 
 impl GlassApp {
@@ -34,7 +69,7 @@ impl GlassApp {
     pub(super) fn toggle_queue(&mut self, app: &App) {
         if app.screen == Screen::Queue {
             self.leave_queue(app);
-        } else {
+        } else if !self.queue_sidebar.toggle() {
             self.send(Message::Navigate(Screen::Queue));
         }
     }
@@ -128,11 +163,10 @@ impl GlassApp {
     fn queue_list(&mut self, ui: &mut Ui, app: &App) {
         self.queue_modes(ui, app);
         ui.space(spacing::LG);
-        let key = page_key(app);
         if self
             .track_drag
             .as_ref()
-            .is_some_and(|drag| drag.playlist != key)
+            .is_some_and(|drag| drag.playlist != page_key(app, drag.from))
         {
             self.track_drag = None;
         }
@@ -141,14 +175,12 @@ impl GlassApp {
         let upcoming = app.upcoming();
         let chosen = app.chosen_upcoming();
         // Beside the first title, whichever it is.
-        if !upcoming.is_empty() {
-            let line = rect(ui.next_pos().x, ui.next_pos().y, ui.available_width(), 28.0);
-            self.clear_button(ui, app, line);
-        }
+        let line = rect(ui.next_pos().x, ui.next_pos().y, ui.available_width(), 28.0);
+        let buttons = self.queue_actions(ui, app, line);
         if chosen > 0 {
             let songs = &upcoming[..chosen];
             let from = source(app, songs).map(|name| fill("From {0}", &[&name]));
-            heading(ui, tr("Keep Listening"), from.as_deref(), app.dark);
+            heading(ui, tr("Keep Listening"), from.as_deref(), app.dark, buttons);
             self.queue_rows(ui, app, 0, songs);
             ui.space(spacing::LG);
         }
@@ -158,7 +190,13 @@ impl GlassApp {
             } else {
                 tr("They go on by themselves after this song")
             };
-            heading(ui, tr("Similar Songs"), Some(after), app.dark);
+            heading(
+                ui,
+                tr("Similar Songs"),
+                Some(after),
+                app.dark,
+                if chosen == 0 { buttons } else { 0.0 },
+            );
             self.queue_rows(ui, app, chosen, &upcoming[chosen..]);
         } else if upcoming.is_empty() {
             let (title, text) = if app.repeat != Repeat::Off {
@@ -182,21 +220,47 @@ impl GlassApp {
                     tr("Turn on ∞ to go on with similar songs"),
                 )
             };
-            heading(ui, title, Some(text), app.dark);
+            heading(ui, title, Some(text), app.dark, buttons);
         }
         self.drop_queued(ui, app);
     }
 
-    /// Empties the queue, at the right end of `line`.
-    fn clear_button(&mut self, ui: &mut Ui, app: &App, line: Rect) {
+    /// Returns the width to leave free at the end of the first heading.
+    fn queue_actions(&mut self, ui: &mut Ui, app: &App, line: Rect) -> f32 {
+        let mut reserved = 0.0;
+        if !app.queue_history.is_empty() {
+            for redo in [false, true] {
+                let x = line.max.x - if redo { 34.0 } else { 72.0 };
+                let button = rect(x, line.min.y - 2.0, 34.0, line.height());
+                self.queue_edit_button(
+                    ui,
+                    app.queue_history.command(redo),
+                    redo,
+                    button,
+                    None,
+                    1.0,
+                );
+            }
+            reserved = 78.0;
+        }
+        if app.upcoming().is_empty() {
+            return reserved;
+        }
         let style = TextStyle::new(13.5).weight(Weight::Semibold);
         let text = ui.layout_text(tr("Clear"), &style);
         let width = text.size.x + 24.0;
-        let pill = rect(line.max.x - width, line.min.y - 2.0, width, line.height());
+        let pill = rect(
+            line.max.x - reserved - width,
+            line.min.y - 2.0,
+            width,
+            line.height(),
+        );
         let id = ui.make_id("queue-clear");
         let response = ui.interact(id, pill, Sense::Click);
-        ui.ctx.focusable(id);
-        ui.ctx.access_label(id, tr("Clear Queue"));
+        queue_focus(ui, id);
+        if let Some(node) = ui.access(id, rust_glass::accessibility::Role::Button, pill) {
+            node.label(tr("Clear Queue"));
+        }
         if response.hovered {
             ui.ctx.cursor = rust_glass::context::Cursor::Pointer;
             tooltip(ui.ctx, id, pill, tr("Clear Queue"));
@@ -216,6 +280,7 @@ impl GlassApp {
             self.track_drag = None;
             self.send(Message::QueueClear);
         }
+        reserved + width + 8.0
     }
 
     /// The play modes, as wide as the list.
@@ -273,28 +338,47 @@ impl GlassApp {
             let pill = rect(x, area.min.y, wide, PILL);
             let id = ui.make_id(("queue-mode", index));
             let response = ui.interact(id, pill, Sense::Click);
-            ui.ctx.focusable(id);
-            ui.ctx.access_label(id, name);
+            queue_focus(ui, id);
+            if let Some(node) = ui.access(id, rust_glass::accessibility::Role::Button, pill) {
+                node.label(name);
+                if index < 3 {
+                    node.toggled(active);
+                }
+            }
             if response.hovered {
                 ui.ctx.cursor = rust_glass::context::Cursor::Pointer;
                 tooltip(ui.ctx, id, pill, name);
             }
-            let lit = ui.ctx.animate_bool(id.with("lit"), active, Tuning::SNAP);
-            let rest = if response.hovered { 0.16 } else { 0.1 };
-            let fill = ink.alpha(rest + (0.92 - rest) * lit.clamp(0.0, 1.0));
-            ui.painter().fill(pill, Corner::Capsule, fill);
-            let color = if active {
-                colors::canvas(app.dark)
-            } else {
-                ink
+            // The play modes reverse their glyph and background together.
+            let mode = match index {
+                0 => Some(Mode::Shuffle(app.shuffle)),
+                1 => Some(Mode::Repeat(app.repeat)),
+                _ => None,
             };
+            let rest = if response.hovered { 0.16 } else { 0.1 };
+            let (fill, color) = match (mode, active) {
+                (Some(_), true) => modes::selected(app.dark),
+                (Some(_), false) => (ink.alpha(rest), ink),
+                (None, _) => {
+                    let lit = ui.ctx.animate_bool(id.with("lit"), active, Tuning::SNAP);
+                    let fill = ink.alpha(rest + (0.92 - rest) * lit.clamp(0.0, 1.0));
+                    let color = if active {
+                        colors::canvas(app.dark)
+                    } else {
+                        ink
+                    };
+                    (fill, color)
+                }
+            };
+            ui.painter().fill(pill, Corner::Capsule, fill);
             let center = pill.center();
-            match index {
-                0 => icons::SHUFFLE.draw(ui, center, color),
-                1 if app.repeat == Repeat::One => icons::REPEAT_ONE.draw(ui, center, color),
-                1 => icons::REPEAT.draw(ui, center, color),
-                2 => ui.painter().icon(center, 24.0, Icon::Infinity, color),
-                3 => ui.painter().icon(center, 21.0, Icon::Clock, color),
+            match (mode, index) {
+                (Some(mode), _) => {
+                    let at = center - vec2(0.0, mode.lift(ui.ctx, id));
+                    mode.icon().draw_width(ui, at, color, 33.0);
+                }
+                (_, 2) => ui.painter().icon(center, 24.0, Icon::Infinity, color),
+                (_, 3) => ui.painter().icon(center, 21.0, Icon::Clock, color),
                 _ => {
                     // A list with a plus, distinct from adding a song to the library.
                     let mut painter = ui.painter();
@@ -342,19 +426,32 @@ impl GlassApp {
 
     /// `tracks` of the queue, the first of which is the upcoming one `first`.
     fn queue_rows(&mut self, ui: &mut Ui, app: &App, first: usize, tracks: &[am_core::Track]) {
-        for (index, track) in tracks.iter().enumerate() {
-            let place = first + index;
+        for (offset, track) in tracks.iter().enumerate() {
+            let place = first + offset;
             let area = ui.allocate(vec2(ui.available_width(), ROW));
             self.drag_rows.push((place, area));
-            let id = ui.make_id(("queue-row", place, track.id.0.as_str()));
+            let index = app.queue_index + 1 + place;
+            let id = row_id(ui, app, "queue-row", index);
             let menu = ui.ctx.popup_open(id.with("ctx"));
             if !area.expand(192.0).intersects(&ui.clip) && !ui.ctx.accessibility() && !menu {
                 continue;
             }
             let response = ui.interact(id, area, Sense::Click);
-            ui.ctx.focusable(id);
-            ui.ctx
-                .access_label(id, format!("{}, {}", track.title, track.artist));
+            let touch = ui.ctx.input.touch;
+            let grip_response = if touch {
+                Some(ui.interact(
+                    id.with("grip"),
+                    rect(area.max.x - 44.0, area.min.y, 44.0, area.height()),
+                    Sense::Drag,
+                ))
+            } else {
+                None
+            };
+            queue_focus(ui, id);
+            if let Some(node) = ui.access(id, rust_glass::accessibility::Role::Button, area) {
+                node.label(format!("{}, {}", track.title, track.artist));
+                node.disabled |= track.info.unavailable;
+            }
             let carried = self
                 .track_drag
                 .as_ref()
@@ -380,19 +477,24 @@ impl GlassApp {
                 let moved = response
                     .pointer
                     .is_some_and(|at| (at - ui.ctx.input.press_origin).length() > SLOP);
-                if response.held && ui.ctx.dragged_id().is_none() && moved {
+                let on_grip = grip_response.as_ref().is_some_and(|r| r.held);
+                if (response.held || on_grip)
+                    && (touch || ui.ctx.dragged_id().is_none())
+                    && moved
+                    && (!touch || on_grip)
+                {
                     self.track_drag = Some(TrackDrag {
-                        playlist: page_key(app),
+                        playlist: page_key(app, place),
                         from: place,
                         grab: ui.ctx.input.press_origin.y - area.min.y,
                         zone: 0.0,
                         target: place,
                     });
                 } else if super::song_click::play(ui, app, &response, track, false) {
-                    self.send(Message::PlayQueued(app.queue_index + 1 + place));
+                    self.send(app.play_queue_row(index));
                 }
             }
-            self.track_menu(ui, &response, track, app);
+            self.track_menu_at(ui, &response, track, app, Some(index));
         }
     }
 
@@ -441,18 +543,22 @@ impl GlassApp {
             self.track_drag = None;
             return;
         };
-        let land = insertion(&self.drag_rows, drag.from, pointer, self.drag_rows.len());
+        let land = queue_insertion(&self.drag_rows, drag.from, pointer, app.upcoming().len());
         if ui.ctx.input.released {
             self.track_drag = None;
             if let Some(to) = land.filter(|to| *to != drag.from) {
-                self.send(Message::MoveQueued {
-                    from: drag.from,
-                    to,
-                });
+                let first = app.queue_index + 1;
+                if let (Some(from), Some(to)) =
+                    (app.queue_row(first + drag.from), app.queue_row(first + to))
+                {
+                    self.send(Message::MoveQueueRow { from, to });
+                }
             }
             return;
         }
-        let Some((_, place)) = self.drag_rows.get(drag.from).copied() else {
+        // The carried row can have scrolled out of sight. Every queue row
+        // shares the same horizontal bounds.
+        let Some((_, place)) = self.drag_rows.first().copied() else {
             return;
         };
         // Above every row, on a plate of glass under the pointer.
@@ -472,7 +578,20 @@ impl GlassApp {
         lifted.painter().glass(&glass);
         self.queue_row(&mut lifted, app, at, track);
         let target = land.unwrap_or(drag.from);
-        if let Some(y) = line_y(&self.drag_rows, drag.from, target) {
+        let line = line_y(&self.drag_rows, drag.from, target).or_else(|| {
+            let (first, top) = self.drag_rows.first()?;
+            let (last, bottom) = self.drag_rows.last()?;
+            if target == drag.from {
+                None
+            } else if target < *first {
+                Some(top.min.y)
+            } else if target > *last {
+                Some(bottom.max.y)
+            } else {
+                None
+            }
+        });
+        if let Some(y) = line {
             let accent = crate::song_tone::accent(colors::SYSTEM_BLUE);
             let line = rect(place.min.x, y - 1.5, place.width(), 3.0);
             // Over the plate, which would hide it.
@@ -493,11 +612,15 @@ fn source(app: &App, songs: &[am_core::Track]) -> Option<String> {
     })
 }
 
-fn heading(ui: &mut Ui, title: &str, subtitle: Option<&str>, dark: bool) {
+fn heading(ui: &mut Ui, title: &str, subtitle: Option<&str>, dark: bool, reserved: f32) {
     let width = ui.available_width();
     let area = ui.allocate(vec2(width, if subtitle.is_some() { 56.0 } else { 36.0 }));
     let ink = colors::label(dark);
-    widgets::text(ui, area.min, title, 18.0, Weight::Bold, ink);
+    let style = TextStyle::new(18.0)
+        .weight(Weight::Bold)
+        .truncate((width - reserved).max(0.0));
+    let title = ui.layout_text(title, &style);
+    ui.painter().text(area.min, &title, ink);
     if let Some(subtitle) = subtitle {
         let subtitle = widgets::fitted(subtitle, width, 14.0);
         let at = area.min + vec2(0.0, 25.0);

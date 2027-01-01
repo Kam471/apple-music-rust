@@ -459,6 +459,16 @@ pub enum GlassClarity {
     Tinted,
 }
 
+/// Which sidebar and player bar are drawn in wide windows.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum InterfaceStyle {
+    #[default]
+    Classic,
+    /// Closer to Music on macOS 27.
+    Golden,
+}
+
 /// The buttons that close, minimise and maximise the window.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
@@ -540,6 +550,7 @@ pub struct PlayerButtons {
     pub effects: bool,
     pub queue: bool,
     pub lyrics: bool,
+    pub connect: bool,
 }
 
 impl Default for PlayerButtons {
@@ -555,7 +566,30 @@ impl Default for PlayerButtons {
             effects: true,
             queue: true,
             lyrics: true,
+            connect: true,
         }
+    }
+}
+
+impl PlayerButtons {
+    /// What the bar of the macOS 27 look shows until something else is chosen.
+    /// The menu of the song has the others.
+    pub const FEW: Self = Self {
+        previous: true,
+        next: true,
+        shuffle: true,
+        repeat: true,
+        favourite: false,
+        quality: false,
+        volume: true,
+        effects: false,
+        queue: true,
+        lyrics: true,
+        connect: true,
+    };
+
+    fn is_few(&self) -> bool {
+        *self == Self::FEW
     }
 }
 
@@ -697,6 +731,11 @@ pub struct UiConfig {
     pub song_button: SongButton,
     #[serde(skip_serializing_if = "is_default")]
     pub player_buttons: PlayerButtons,
+    /// The buttons of the other bar, so that each look keeps its own.
+    #[serde(skip_serializing_if = "PlayerButtons::is_few")]
+    pub golden_buttons: PlayerButtons,
+    #[serde(skip_serializing_if = "is_default")]
+    pub interface: InterfaceStyle,
     #[serde(skip_serializing_if = "is_default")]
     pub immersive_buttons: PlayerButtons,
     #[serde(skip_serializing_if = "ImmersiveConfig::is_default")]
@@ -714,6 +753,9 @@ pub struct UiConfig {
     /// Show artwork beside album and playlist titles in wide windows.
     #[serde(skip_serializing_if = "is_default")]
     pub square_covers: bool,
+    /// Open Up Next beside the current page when the window has room.
+    #[serde(skip_serializing_if = "is_default")]
+    pub queue_sidebar: bool,
     #[serde(skip_serializing_if = "is_default")]
     pub mouse_buttons: MouseButtons,
     #[serde(skip_serializing_if = "is_default")]
@@ -738,6 +780,23 @@ pub struct UiConfig {
     pub emoji: Option<String>,
 }
 
+impl UiConfig {
+    /// The buttons of the player bar of the look in use.
+    pub fn bar_buttons(&self) -> PlayerButtons {
+        match self.interface {
+            InterfaceStyle::Classic => self.player_buttons,
+            InterfaceStyle::Golden => self.golden_buttons,
+        }
+    }
+
+    pub fn set_bar_buttons(&mut self, buttons: PlayerButtons) {
+        match self.interface {
+            InterfaceStyle::Classic => self.player_buttons = buttons,
+            InterfaceStyle::Golden => self.golden_buttons = buttons,
+        }
+    }
+}
+
 impl Default for UiConfig {
     fn default() -> Self {
         Self {
@@ -756,6 +815,8 @@ impl Default for UiConfig {
             show_remaining_time: false,
             song_button: SongButton::default(),
             player_buttons: PlayerButtons::default(),
+            golden_buttons: PlayerButtons::FEW,
+            interface: InterfaceStyle::default(),
             immersive_buttons: PlayerButtons::default(),
             immersive: ImmersiveConfig::default(),
             design: DesignStyle::default(),
@@ -763,6 +824,7 @@ impl Default for UiConfig {
             window_buttons: WindowButtons::default(),
             corners: Corners::default(),
             square_covers: false,
+            queue_sidebar: false,
             mouse_buttons: MouseButtons::default(),
             wheel_speed: WheelSpeed::default(),
             double_click_songs: false,
@@ -850,6 +912,24 @@ impl Default for DiscordConfig {
     }
 }
 
+fn is_zero_u16(value: &u16) -> bool {
+    *value == 0
+}
+
+/// Control of the playback between devices of the same network.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct ConnectConfig {
+    /// Off, nothing listens and nothing is announced.
+    pub enabled: bool,
+    /// The name of the computer when missing.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub device_name: Option<String>,
+    /// 0 for any free one.
+    #[serde(skip_serializing_if = "is_zero_u16")]
+    pub port: u16,
+}
+
 /// Whole configuration document.
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
@@ -861,6 +941,8 @@ pub struct Config {
     pub ui: UiConfig,
     #[serde(skip_serializing_if = "is_default")]
     pub discord: DiscordConfig,
+    #[serde(skip_serializing_if = "is_default")]
+    pub connect: ConnectConfig,
     /// Pause optional sharing without changing either service's settings.
     #[serde(skip_serializing_if = "is_off")]
     pub paused_sharing: bool,
@@ -1110,6 +1192,21 @@ pub fn validate_storefront(value: &str) -> Result<(), CoreError> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn each_look_keeps_its_own_player_buttons() {
+        let mut config = Config::default();
+        let text = toml::to_string(&config).unwrap();
+        assert!(!text.contains("interface") && !text.contains("golden_buttons"));
+        config.ui.interface = InterfaceStyle::Golden;
+        assert_eq!(config.ui.bar_buttons(), PlayerButtons::FEW);
+        config.ui.set_bar_buttons(PlayerButtons::default());
+        let text = toml::to_string(&config).unwrap();
+        assert!(text.contains("interface = \"golden\""));
+        assert_eq!(toml::from_str::<Config>(&text).unwrap(), config);
+        config.ui.interface = InterfaceStyle::Classic;
+        assert_eq!(config.ui.bar_buttons(), PlayerButtons::default());
+    }
 
     #[test]
     fn defaults_are_sane() {

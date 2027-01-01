@@ -500,7 +500,9 @@ impl Widget for TextEdit<'_> {
                 ui.ctx.request_repaint_after(std::time::Duration::from_secs_f64(next.max(0.001)));
             }
             let c = origin + vec2(cx, cy);
-            if !self.password {
+            // Phones/tablets rely on the system IME (`set_ime_allowed(true)`) to show the
+            // soft keyboard at all, so keep `ime_area` populated for password fields there.
+            if !self.password || ui.ctx.screen_keyboard {
                 ui.ctx.ime_area = Some(Rect { min: c, max: c + vec2(1.0, ch) });
             }
         }
@@ -675,5 +677,31 @@ mod tests {
         assert!(h.step(true, &mut s, &mut e));
         assert!(h.step(true, &mut s, &mut e));
         assert_eq!(s, "abc");
+    }
+
+    #[test]
+    fn password_field_requests_ime_only_with_screen_keyboard() {
+        use crate::{Context, Id, Order};
+
+        for screen_keyboard in [false, true] {
+            let mut ctx = Context::new();
+            ctx.screen_keyboard = screen_keyboard;
+            let mut text = String::new();
+            let area = Rect::from_min_size(vec2(0.0, 0.0), vec2(400.0, 200.0));
+
+            ctx.begin_frame(area.size(), 1.0, 0.016, &[]);
+            let layer = ctx.layer(Id::new("test"), Order::Content);
+            let mut ui = Ui::new(&mut ctx, layer, Id::new("root"), area);
+            let r = ui.add(TextEdit::new(&mut text).password().width(200.0));
+            ctx.set_focus(Some(r.id));
+            ctx.end_frame();
+
+            ctx.begin_frame(area.size(), 1.0, 0.032, &[]);
+            let layer = ctx.layer(Id::new("test"), Order::Content);
+            let mut ui = Ui::new(&mut ctx, layer, Id::new("root"), area);
+            ui.add(TextEdit::new(&mut text).password().width(200.0));
+            assert_eq!(ui.ctx.ime_area.is_some(), screen_keyboard);
+            ctx.end_frame();
+        }
     }
 }

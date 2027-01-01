@@ -541,11 +541,20 @@ impl Catalog {
 
     /// Filesystem path of a local row, resolved by its `local:<id>` track id.
     pub async fn local_path(&self, row: i64) -> Result<std::path::PathBuf, CatalogError> {
-        let rows = self.db.list_local_tracks().await?;
-        rows.into_iter()
-            .find(|r| r.id == row)
+        self.db
+            .local_track(row)
+            .await?
             .map(|r| std::path::PathBuf::from(r.path))
             .ok_or_else(|| CatalogError::NotFound(format!("local:{row}")))
+    }
+
+    /// Resolve the edited song with the same cover and date as the library.
+    pub async fn local_track_by_path(&self, path: &str) -> Result<Option<Track>, CatalogError> {
+        let Some((row, added)) = self.db.local_track_by_path(path).await? else {
+            return Ok(None);
+        };
+        let cover = self.db.custom_info(path).await?.and_then(|info| info.cover);
+        Ok(Some(local_to_track(&row, cover.as_ref(), added)))
     }
 
     /// All local tracks, as domain tracks.
@@ -554,11 +563,7 @@ impl Catalog {
         let covers = self.db.custom_covers().await?;
         Ok(rows
             .iter()
-            .map(|(row, added)| {
-                let mut track = local_to_track(row, covers.get(&row.path));
-                track.info.added_at = added.and_then(std::num::NonZeroI64::new);
-                track
-            })
+            .map(|(row, added)| local_to_track(row, covers.get(&row.path), *added))
             .collect())
     }
 
@@ -598,7 +603,7 @@ impl Catalog {
         Ok(rows
             .iter()
             .filter(|r| r.album == album)
-            .map(|row| local_to_track(row, covers.get(&row.path)))
+            .map(|row| local_to_track(row, covers.get(&row.path), None))
             .collect())
     }
 
@@ -956,10 +961,8 @@ impl Catalog {
             .ok_or_else(|| CatalogError::NotFound("the song is not a local one".into()))?;
         let row = self
             .db
-            .list_local_tracks()
+            .local_track(row_id)
             .await?
-            .into_iter()
-            .find(|r| r.id == row_id)
             .ok_or_else(|| CatalogError::NotFound(format!("local:{row_id}")))?;
         // Already in the library from earlier uploads: don't upload again, add the twin
         // directly, as for a normal song.
@@ -1740,7 +1743,15 @@ impl Catalog {
     /// is also the id accepted by the ratings endpoint.
     pub async fn apple_library_songs(&self) -> Result<Vec<Track>, CatalogError> {
         let resources = self.apple_library_song_resources().await?;
-        Ok(resources.iter().map(|song| song.to_track()).collect())
+        Ok(resources
+            .iter()
+            .enumerate()
+            .map(|(index, song)| {
+                let mut track = song.to_track();
+                track.info.library_added_order = u32::try_from(index).ok();
+                track
+            })
+            .collect())
     }
 
     /// The account's favourite songs: those of Apple's "Favourite Songs"
@@ -2133,7 +2144,7 @@ fn file_artwork(path: &String) -> am_core::Artwork {
     }
 }
 
-fn local_to_track(row: &LocalTrack, cover: Option<&String>) -> Track {
+fn local_to_track(row: &LocalTrack, cover: Option<&String>, added: Option<i64>) -> Track {
     Track {
         id: Id::new(format!("local:{}", row.id)),
         title: row.title.clone(),
@@ -2157,7 +2168,10 @@ fn local_to_track(row: &LocalTrack, cover: Option<&String>) -> Track {
         )],
         has_lyrics: false,
         is_favourite: false,
-        info: Default::default(),
+        info: am_core::TrackInfo {
+            added_at: added.and_then(std::num::NonZeroI64::new),
+            ..Default::default()
+        },
     }
 }
 
@@ -2344,6 +2358,31 @@ mod tests {
         let songs = seeded().await.local_tracks().await.unwrap();
         assert_eq!(songs.len(), 3);
         assert!(songs.iter().all(|s| s.info.added_at.is_some()));
+    }
+
+    #[tokio::test]
+    async fn the_edited_local_song_matches_its_library_row() {
+        let catalog = seeded().await;
+        let path = "/m/Beta.flac";
+        let custom = am_db::CustomInfo {
+            cover: Some("custom.jpg".into()),
+            ..Default::default()
+        };
+        catalog.db().set_custom_info(path, &custom).await.unwrap();
+        let single = catalog.local_track_by_path(path).await.unwrap().unwrap();
+        assert!(single.artwork.is_some() && single.info.added_at.is_some());
+        assert!(catalog.local_tracks().await.unwrap().contains(&single));
+        let id = local_row(single.id.as_str()).unwrap();
+        assert_eq!(
+            catalog.local_path(id).await.unwrap(),
+            std::path::Path::new(path)
+        );
+        catalog.db().delete_local_track(path).await.unwrap();
+        assert_eq!(catalog.local_track_by_path(path).await.unwrap(), None);
+        assert!(matches!(
+            catalog.local_path(id).await,
+            Err(CatalogError::NotFound(_))
+        ));
     }
 
     #[test]

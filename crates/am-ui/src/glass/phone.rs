@@ -77,11 +77,24 @@ fn needs_back(app: &App) -> bool {
 /// Where the arrow back goes in the strip of the title, clear of the window
 /// buttons.
 fn back_area(buttons: WindowButtons) -> Rect {
-    let left = match buttons {
-        WindowButtons::Mac => 88.0,
-        WindowButtons::Windows | WindowButtons::System => 12.0,
+    let left = if cfg!(target_os = "android") {
+        12.0
+    } else {
+        match buttons {
+            WindowButtons::Mac => 88.0,
+            WindowButtons::Windows | WindowButtons::System => 12.0,
+        }
     };
-    rect(left, (TITLE_BAR - BACK) * 0.5, BACK, BACK)
+    rect(
+        left,
+        if cfg!(target_os = "android") {
+            28.0
+        } else {
+            (TITLE_BAR - BACK) * 0.5
+        },
+        BACK,
+        BACK,
+    )
 }
 
 /// The end of the strip taken by the arrow back, where the window isn't dragged.
@@ -152,8 +165,26 @@ impl GlassApp {
             return;
         }
         let at = ui.next_pos();
-        let left = at.x + ui.available_width() - AVATAR;
+        let left = at.x + ui.available_width()
+            - AVATAR
+            - if cfg!(target_os = "android") {
+                48.0
+            } else {
+                0.0
+            };
         let area = rect(left, at.y + 3.0, AVATAR, AVATAR);
+        #[cfg(target_os = "android")]
+        {
+            let settings = area.translate(vec2(44.0, 0.0));
+            let id = ui.make_id("compact-settings");
+            let response = ui.interact(id, settings, Sense::Click);
+            ui.ctx.access_label(id, tr("Settings"));
+            ui.painter()
+                .icon(settings.center(), 19.0, Icon::Gear, colors::label(app.dark));
+            if response.clicked {
+                self.send(Message::Navigate(Screen::Settings));
+            }
+        }
         let id = ui.make_id("compact-account");
         let response = ui.interact(id, area, Sense::Click);
         ui.ctx.focusable(id);

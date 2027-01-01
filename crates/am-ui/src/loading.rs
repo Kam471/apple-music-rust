@@ -245,8 +245,23 @@ impl App {
     pub(crate) fn leave_song(&mut self) {
         self.loading.begin();
         self.upcoming_song = None;
+        self.handoffs.leave();
         self.mixing = None;
         self.drop_old_events();
+    }
+
+    /// Drain abandoned events before sending a new load. Reuse the existing
+    /// history entry only for the direct retry of a manual Play Next.
+    pub(crate) fn opening_source(&mut self, label: &str) -> bool {
+        if self.handoffs.waiting() {
+            self.drop_old_events();
+        }
+        let retry = self.handoffs.source_opened();
+        if retry {
+            self.listening_time.reopen(label);
+        }
+        self.lastfm.expect_deck(label.to_owned());
+        retry
     }
 
     /// What the engine has already told of the song just left would be taken for
@@ -284,11 +299,12 @@ impl App {
         let wait = wait.max(self.loading.pause(Instant::now()));
         let keys = self.services.key_source.clone();
         let ram_cache = self.services.ram_cache.clone();
-        let format = self.config().apple_music.format;
+        let preload_context = self.preload_context();
+        let format = preload_context.format();
         let slot = SourceSlot::new();
         let source = slot.clone();
         let id = track.id.0.clone();
-        let preloaded = self.preloader.take_for_playback(&id, format);
+        let preloaded = self.preloader.take_for_playback(&id, &preload_context);
         let opened = async move {
             if !wait.is_zero() {
                 tokio::time::sleep(wait).await;

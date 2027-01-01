@@ -64,16 +64,30 @@ pub struct Gpu {
     lost: Arc<AtomicBool>,
 }
 
+/// What the graphics card is chosen from.
+pub struct Cards {
+    pub instance: wgpu::Instance,
+    /// Asking for them takes 0.15 seconds each time.
+    #[cfg(target_os = "windows")]
+    directx: Vec<wgpu::Adapter>,
+}
+
 impl Gpu {
-    pub fn instance() -> wgpu::Instance {
+    pub fn cards() -> Cards {
         let mut desc = wgpu::InstanceDescriptor::new_without_display_handle();
         desc.backends = wgpu::Backends::PRIMARY;
         // Older TV boxes have no usable Vulkan, only OpenGL ES. The two can't
         // share an instance there: both would claim the window.
         #[cfg(target_os = "android")]
         {
-            let probe = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());
-            if pollster::block_on(probe.enumerate_adapters(wgpu::Backends::VULKAN)).is_empty() {
+            let probe = wgpu::Instance::new(wgpu::InstanceDescriptor {
+                backends: wgpu::Backends::VULKAN,
+                flags: wgpu::InstanceFlags::DISCARD_HAL_LABELS,
+                ..wgpu::InstanceDescriptor::new_without_display_handle()
+            });
+            let vk_adapters = pollster::block_on(probe.enumerate_adapters(wgpu::Backends::VULKAN));
+            log::info!("Android Vulkan adapters found: {}", vk_adapters.len());
+            if vk_adapters.is_empty() {
                 desc.backends = wgpu::Backends::GL;
             }
         }
@@ -89,16 +103,45 @@ impl Gpu {
         // are not offered by wgpu on DirectX 12 and often have no Vulkan
         // driver: without OpenGL everything would be drawn by the processor.
         #[cfg(target_os = "windows")]
-        if wgpu::Backends::from_env().is_none() && only_opengl_has_a_card(has_card) {
+        if wgpu::Backends::from_env().is_none() {
+            let flags = desc.flags;
+            let instance = wgpu::Instance::new(desc.with_env());
+            let directx = pollster::block_on(instance.enumerate_adapters(wgpu::Backends::DX12));
+            if !only_opengl_has_a_card(|backends| match backends {
+                wgpu::Backends::DX12 => directx.iter().any(is_card),
+                _ => has_card(backends),
+            }) {
+                return Cards { instance, directx };
+            }
             log::info!("no graphics card for DirectX 12 or Vulkan: using OpenGL");
+            desc = wgpu::InstanceDescriptor::new_without_display_handle();
+            desc.flags = flags;
             desc.backends = wgpu::Backends::GL;
         }
-        wgpu::Instance::new(desc.with_env())
+        #[cfg(target_os = "linux")]
+        {
+            let flags = desc.flags;
+            let instance = with_a_driver(flags, |flags| {
+                let mut desc = wgpu::InstanceDescriptor::new_without_display_handle();
+                desc.backends = wgpu::Backends::PRIMARY;
+                desc.flags = flags;
+                let instance = wgpu::Instance::new(desc.with_env());
+                let found = pollster::block_on(instance.enumerate_adapters(wgpu::Backends::all()));
+                (instance, !found.is_empty())
+            });
+            Cards { instance }
+        }
+        #[cfg(not(target_os = "linux"))]
+        Cards {
+            instance: wgpu::Instance::new(desc.with_env()),
+            #[cfg(target_os = "windows")]
+            directx: Vec::new(),
+        }
     }
 
     #[cfg(not(target_os = "windows"))]
     pub fn new(
-        instance: wgpu::Instance,
+        Cards { instance }: Cards,
         surface: Option<&wgpu::Surface<'_>>,
         low_power: bool,
     ) -> Result<Self, String> {
@@ -113,6 +156,14 @@ impl Gpu {
             ..Default::default()
         }))
         .map_err(|e| format!("no graphics adapter: {e}"))?;
+        let info = adapter.get_info();
+        log::info!(
+            "Selected graphics adapter: {} ({:?}), driver: {} {}",
+            info.name,
+            info.backend,
+            info.driver,
+            info.driver_info
+        );
         let (device, queue) =
             Self::create_device(&adapter).map_err(|e| format!("no graphics device: {e}"))?;
         Ok(Self::with_device(instance, adapter, device, queue))
@@ -120,26 +171,21 @@ impl Gpu {
 
     #[cfg(target_os = "windows")]
     pub fn new(
-        instance: wgpu::Instance,
+        Cards { instance, directx }: Cards,
         surface: Option<&wgpu::Surface<'_>>,
         low_power: bool,
     ) -> Result<Self, String> {
         // Only the PCs whose Intel driver is known to crash leave the usual
         // choice: a crash inside the driver cannot be caught.
-        let mut candidates = Vec::new();
-        if wgpu::Backends::from_env().is_none() {
-            candidates = usable_adapters(
-                pollster::block_on(instance.enumerate_adapters(wgpu::Backends::DX12)),
-                surface,
-            );
-            if candidates.iter().any(|adapter| {
-                let info = adapter.get_info();
-                crashes_on_vulkan(info.vendor, &info.driver)
-            }) {
-                log::warn!("the Intel driver is too old for Vulkan: using DirectX 12");
-            } else {
-                candidates.clear();
-            }
+        let mut candidates = usable_adapters(directx, surface);
+        if candidates.iter().any(|adapter| {
+            let info = adapter.get_info();
+            crashes_on_vulkan(info.vendor, &info.driver)
+        }) {
+            log::warn!("the Intel driver is too old for Vulkan: using DirectX 12");
+        } else {
+            let vulkan = pollster::block_on(instance.enumerate_adapters(wgpu::Backends::VULKAN));
+            candidates.splice(0..0, usable_adapters(vulkan, surface));
         }
         let want_low = match wgpu::PowerPreference::from_env() {
             Some(wgpu::PowerPreference::HighPerformance) => false,
@@ -290,6 +336,27 @@ impl Gpu {
     }
 }
 
+/// Opens the graphics with `flags`, and when no driver is found also with the
+/// ones that don't declare to follow Vulkan in full, like Mesa's for the
+/// newest Apple chips. `open` tells whether it found one.
+#[cfg(any(target_os = "linux", test))]
+fn with_a_driver<T>(
+    flags: wgpu::InstanceFlags,
+    mut open: impl FnMut(wgpu::InstanceFlags) -> (T, bool),
+) -> T {
+    let (usual, found) = open(flags);
+    if found {
+        return usual;
+    }
+    let (wider, found) =
+        open(flags | wgpu::InstanceFlags::ALLOW_UNDERLYING_NONCOMPLIANT_ADAPTER);
+    if found {
+        log::warn!("only an uncertified graphics driver was found: using it");
+        return wider;
+    }
+    usual
+}
+
 /// Whether OpenGL reaches a graphics card and neither DirectX 12 nor Vulkan
 /// does. The next one is only asked when those before have no card.
 #[cfg(any(target_os = "windows", test))]
@@ -308,7 +375,12 @@ fn has_card(backends: wgpu::Backends) -> bool {
     let probe = wgpu::Instance::new(desc);
     pollster::block_on(probe.enumerate_adapters(backends))
         .iter()
-        .any(|adapter| adapter.get_info().device_type != wgpu::DeviceType::Cpu)
+        .any(is_card)
+}
+
+#[cfg(target_os = "windows")]
+fn is_card(adapter: &wgpu::Adapter) -> bool {
+    adapter.get_info().device_type != wgpu::DeviceType::Cpu
 }
 
 /// Whether the Vulkan part of a graphics driver is known to crash while the
@@ -1144,7 +1216,7 @@ impl Growable {
         device.create_buffer(&wgpu::BufferDescriptor {
             label: Some(label),
             size,
-            usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
+            usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::VERTEX,
             mapped_at_creation: false,
         })
     }
@@ -1282,16 +1354,16 @@ impl Renderer {
         };
         let shape_layout = layout(
             "shape",
-            &[uniform(0, vf, false), storage(1, vf, true), sampler_entry(2, fr), storage(3, vf, true)],
+            &[uniform(0, vf, false), storage(1, fr, true), sampler_entry(2, fr), storage(3, fr, true)],
         );
         let glass_layout = layout(
             "glass",
             &[
                 uniform(0, vf, false),
-                storage(1, vf, true),
+                storage(1, fr, true),
                 sampler_entry(2, fr),
-                storage(3, vf, true),
-                storage(4, vf, true),
+                storage(3, fr, true),
+                storage(4, fr, true),
             ],
         );
         let atlas_layout = layout("atlas", &[texture(0, fr), texture(1, fr)]);
@@ -1317,14 +1389,15 @@ impl Renderer {
             })
         };
         let premultiplied = wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING;
-        let pipe = |label: &str,
-                    layout: &wgpu::PipelineLayout,
-                    m: &wgpu::ShaderModule,
-                    (vs, fs): (&str, &str),
-                    topo,
-                    format,
-                    blend,
-                    constants: &[(&str, f64)]| {
+        let pipe_with_buffers = |label: &str,
+                                 layout: &wgpu::PipelineLayout,
+                                 m: &wgpu::ShaderModule,
+                                 (vs, fs): (&str, &str),
+                                 topo,
+                                 format,
+                                 blend,
+                                 constants: &[(&str, f64)],
+                                 buffers: &[Option<wgpu::VertexBufferLayout<'_>>]| {
             device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
                 label: Some(label),
                 layout: Some(layout),
@@ -1332,7 +1405,7 @@ impl Renderer {
                     module: m,
                     entry_point: Some(vs),
                     compilation_options: Default::default(),
-                    buffers: &[],
+                    buffers,
                 },
                 primitive: wgpu::PrimitiveState { topology: topo, ..Default::default() },
                 depth_stencil: None,
@@ -1356,8 +1429,55 @@ impl Renderer {
                 cache: None,
             })
         };
+        let pipe = |label: &str,
+                    layout: &wgpu::PipelineLayout,
+                    m: &wgpu::ShaderModule,
+                    entry: (&str, &str),
+                    topo,
+                    format,
+                    blend,
+                    constants: &[(&str, f64)]| {
+            pipe_with_buffers(label, layout, m, entry, topo, format, blend, constants, &[])
+        };
         use wgpu::PrimitiveTopology::{TriangleList, TriangleStrip};
-        let shape_pipe = pipe(
+        const SHAPE_ATTRS: [wgpu::VertexAttribute; 6] = [
+            wgpu::VertexAttribute {
+                format: wgpu::VertexFormat::Float32x4,
+                offset: std::mem::offset_of!(ShapeInst, rect) as u64,
+                shader_location: 0,
+            },
+            wgpu::VertexAttribute {
+                format: wgpu::VertexFormat::Float32x4,
+                offset: std::mem::offset_of!(ShapeInst, uv) as u64,
+                shader_location: 1,
+            },
+            wgpu::VertexAttribute {
+                format: wgpu::VertexFormat::Float32,
+                offset: std::mem::offset_of!(ShapeInst, stroke) as u64,
+                shader_location: 2,
+            },
+            wgpu::VertexAttribute {
+                format: wgpu::VertexFormat::Float32,
+                offset: std::mem::offset_of!(ShapeInst, soft) as u64,
+                shader_location: 3,
+            },
+            wgpu::VertexAttribute {
+                format: wgpu::VertexFormat::Uint32,
+                offset: std::mem::offset_of!(ShapeInst, kind) as u64,
+                shader_location: 4,
+            },
+            wgpu::VertexAttribute {
+                format: wgpu::VertexFormat::Float32x4,
+                offset: std::mem::offset_of!(ShapeInst, tilt) as u64,
+                shader_location: 5,
+            },
+        ];
+        let shape_buffers = [Some(wgpu::VertexBufferLayout {
+            array_stride: std::mem::size_of::<ShapeInst>() as u64,
+            step_mode: wgpu::VertexStepMode::Instance,
+            attributes: &SHAPE_ATTRS,
+        })];
+        let shape_pipe = pipe_with_buffers(
             "shape",
             &pipe_layout(&[Some(&shape_layout), Some(&atlas_layout), Some(&image_layout)]),
             &shape_mod,
@@ -1366,9 +1486,32 @@ impl Renderer {
             SCENE_FORMAT,
             Some(premultiplied),
             &[],
+            &shape_buffers,
         );
+        const GLASS_ATTRS: [wgpu::VertexAttribute; 3] = [
+            wgpu::VertexAttribute {
+                format: wgpu::VertexFormat::Float32x4,
+                offset: std::mem::offset_of!(GlassInst, bounds) as u64,
+                shader_location: 0,
+            },
+            wgpu::VertexAttribute {
+                format: wgpu::VertexFormat::Float32x4,
+                offset: std::mem::offset_of!(GlassInst, clip) as u64,
+                shader_location: 1,
+            },
+            wgpu::VertexAttribute {
+                format: wgpu::VertexFormat::Float32x4,
+                offset: std::mem::offset_of!(GlassInst, interior) as u64,
+                shader_location: 2,
+            },
+        ];
+        let glass_buffers = [Some(wgpu::VertexBufferLayout {
+            array_stride: std::mem::size_of::<GlassInst>() as u64,
+            step_mode: wgpu::VertexStepMode::Instance,
+            attributes: &GLASS_ATTRS,
+        })];
         let glass_pl = pipe_layout(&[Some(&glass_layout), Some(&backdrop_layout)]);
-        let glass_pipe = pipe(
+        let glass_pipe = pipe_with_buffers(
             "glass",
             &glass_pl,
             &glass_mod,
@@ -1377,8 +1520,9 @@ impl Renderer {
             SCENE_FORMAT,
             Some(premultiplied),
             &[],
+            &glass_buffers,
         );
-        let half_pipe = pipe(
+        let half_pipe = pipe_with_buffers(
             "glass half",
             &glass_pl,
             &glass_mod,
@@ -1387,6 +1531,7 @@ impl Renderer {
             HALF_FORMAT,
             None,
             &[],
+            &glass_buffers,
         );
         let blur_pl = pipe_layout(&[Some(&blur_layout)]);
         let blur_pipe =
@@ -1509,7 +1654,10 @@ impl Renderer {
             scratch: Scratch::default(),
             stats_out: Vec::new(),
             quality: Quality::Auto,
-            auto: AutoQuality::default(),
+            auto: AutoQuality {
+                step: u32::from(gpu.adapter.get_info().backend == wgpu::Backend::Gl),
+                ..AutoQuality::default()
+            },
             frame_stats: FrameStats::default(),
         };
         r.add_image(ImageId(0), 1, 1, &[255; 4]);
@@ -2389,6 +2537,7 @@ impl Renderer {
                         ..Default::default()
                     });
                     rp.set_pipeline(&self.half_pipe);
+                    rp.set_vertex_buffer(0, self.glasses.buffer.slice(..));
                     rp.set_bind_group(0, &self.glass_group, &[]);
                     if let Some(lv) = level {
                         rp.set_bind_group(1, &lv.glass_group, &[]);
@@ -2443,6 +2592,7 @@ impl Renderer {
                 {
                     mode = 1;
                     rp.set_pipeline(&self.shape_pipe);
+                    rp.set_vertex_buffer(0, self.shapes.buffer.slice(..));
                     rp.set_bind_group(0, &self.shape_group, &[]);
                     rp.set_bind_group(1, &self.atlas_group, &[]);
                     rp.set_bind_group(2, g, &[]);
@@ -2454,6 +2604,7 @@ impl Renderer {
                             if mode != 1 {
                                 mode = 1;
                                 rp.set_pipeline(&self.shape_pipe);
+                                rp.set_vertex_buffer(0, self.shapes.buffer.slice(..));
                                 rp.set_bind_group(0, &self.shape_group, &[]);
                                 rp.set_bind_group(1, &self.atlas_group, &[]);
                             }
@@ -2474,6 +2625,7 @@ impl Renderer {
                             if half != u32::MAX {
                                 if mode != 1 {
                                     rp.set_pipeline(&self.shape_pipe);
+                                    rp.set_vertex_buffer(0, self.shapes.buffer.slice(..));
                                     rp.set_bind_group(0, &self.shape_group, &[]);
                                     rp.set_bind_group(1, &self.atlas_group, &[]);
                                 }
@@ -2484,6 +2636,7 @@ impl Renderer {
                             if mode != 2 {
                                 mode = 2;
                                 rp.set_pipeline(&self.glass_pipe);
+                                rp.set_vertex_buffer(0, self.glasses.buffer.slice(..));
                                 rp.set_bind_group(0, &self.glass_group, &[]);
                                 rp.set_bind_group(1, &lv.glass_group, &[]);
                             }
@@ -2591,6 +2744,29 @@ mod tests {
     }
 
     #[test]
+    fn an_uncertified_driver_is_used_only_when_there_is_no_other() {
+        let uncertified = wgpu::InstanceFlags::ALLOW_UNDERLYING_NONCOMPLIANT_ADAPTER;
+        let chosen = |finds: fn(wgpu::InstanceFlags) -> bool| {
+            let mut asked = Vec::new();
+            let used = with_a_driver(wgpu::InstanceFlags::VALIDATION, |flags| {
+                asked.push(flags);
+                (flags, finds(flags))
+            });
+            (used, asked.len())
+        };
+        let usual = wgpu::InstanceFlags::VALIDATION;
+        assert_eq!(chosen(|_| true), (usual, 1));
+        assert_eq!(
+            chosen(|flags| flags.contains(
+                wgpu::InstanceFlags::ALLOW_UNDERLYING_NONCOMPLIANT_ADAPTER
+            )),
+            (usual | uncertified, 2)
+        );
+        // Nothing at all: the error is the one of the usual choice.
+        assert_eq!(chosen(|_| false), (usual, 2));
+    }
+
+    #[test]
     fn opengl_is_used_only_when_nothing_else_has_a_card() {
         let chosen = |cards: wgpu::Backends| {
             let mut asked = wgpu::Backends::empty();
@@ -2610,7 +2786,7 @@ mod tests {
 
     #[test]
     fn a_gone_device_is_noticed() {
-        let Ok(gpu) = Gpu::new(Gpu::instance(), None, false) else { return };
+        let Ok(gpu) = Gpu::new(Gpu::cards(), None, false) else { return };
         assert!(!gpu.lost());
         gpu.device.destroy();
         let _ = gpu.device.poll(wgpu::PollType::Poll);
@@ -2619,7 +2795,7 @@ mod tests {
 
     #[test]
     fn frames_that_are_not_drawn_hold_no_memory() {
-        let Ok(gpu) = Gpu::new(Gpu::instance(), None, false) else { return };
+        let Ok(gpu) = Gpu::new(Gpu::cards(), None, false) else { return };
         // Only Vulkan and DirectX 12 say what they hold.
         let held = || gpu.device.generate_allocator_report().map(|r| r.total_allocated_bytes);
         let Some(before) = held() else { return };

@@ -38,6 +38,8 @@ use crate::tone::{Ruled, Rules, Tone, Voice};
 
 /// How often the control loop emits a position event.
 const TICK: Duration = Duration::from_millis(100);
+/// How long a decoder rests once its ring, which holds a second or more, is full.
+const FULL_RING_REST: Duration = Duration::from_millis(20);
 
 /// Short fade used on both sides of a seek so the hard splice is not audible.
 const SEEK_FADE_MS: u64 = 8;
@@ -443,6 +445,8 @@ pub struct Deck {
     /// Frames taken from the ring, a little ahead of the ones heard when the
     /// output has another rate.
     popped: AtomicU64,
+    /// Something was heard of it since it was made or since the last jump.
+    begun: AtomicBool,
     /// Where the song is at each moment, when it began inside a mix.
     path: Mutex<Option<Path>>,
     seek_request: Arc<Mutex<Option<Duration>>>,
@@ -451,8 +455,7 @@ pub struct Deck {
     /// The song as it was before any conversion.
     origin: SourceQuality,
     duration: Option<Duration>,
-    /// Only the tests wait for a decoder.
-    #[cfg_attr(not(test), expect(dead_code))]
+    /// Only the tests wait for its end.
     handle: Mutex<Option<JoinHandle<()>>>,
     label: String,
     /// Set once the deck end has been reported upward.
@@ -510,7 +513,7 @@ impl Deck {
                         r.clear();
                     }
                     if r.free() == 0 {
-                        std::thread::sleep(Duration::from_millis(2));
+                        std::thread::park_timeout(FULL_RING_REST);
                         continue;
                     }
                     match source.read(&mut buf) {
@@ -532,7 +535,7 @@ impl Deck {
                                 let written = r.push(rest);
                                 drop(request);
                                 if written == 0 {
-                                    std::thread::sleep(Duration::from_millis(1));
+                                    std::thread::park_timeout(FULL_RING_REST);
                                     continue;
                                 }
                                 rest = &rest[written..];
@@ -553,6 +556,7 @@ impl Deck {
             finished,
             consumed,
             popped: AtomicU64::new(0),
+            begun: AtomicBool::new(false),
             path: Mutex::new(None),
             seek_request,
             quality,
@@ -616,8 +620,13 @@ impl Deck {
         *self.path.lock() = None;
         self.consumed.store(frames, Ordering::Relaxed);
         self.popped.store(frames, Ordering::Relaxed);
+        self.begun.store(false, Ordering::Relaxed);
         self.finished.store(false, Ordering::Relaxed);
         *request = Some(to);
+        drop(request);
+        if let Some(decoder) = &*self.handle.lock() {
+            decoder.thread().unpark();
+        }
     }
 
     /// Goes to the point the song asks to begin from.
@@ -633,11 +642,25 @@ impl Deck {
         MIXED.bytes() * usize::from(self.quality.channels.count()).max(1)
     }
 
+    /// Whether the first `bytes` are all there. The output may ask for them while they
+    /// are decoded: with a part of them the song would begin, stop and go on.
+    fn can_begin(&self, bytes: usize) -> bool {
+        if !self.begun.load(Ordering::Relaxed) {
+            let whole = self.ring.len() >= bytes.min(self.ring.capacity());
+            let begins = whole || self.finished.load(Ordering::Acquire);
+            self.begun.store(begins, Ordering::Relaxed);
+        }
+        self.begun.load(Ordering::Relaxed)
+    }
+
     /// Takes whole frames from the ring with their tone, as [`MIXED`] samples;
     /// returns the bytes written.
     fn take(&self, out: &mut [u8], tone: &Tone) -> usize {
         let width = self.frame_bytes().max(1);
         let taken = self.taken_bytes();
+        if !self.can_begin(out.len() / taken * width) {
+            return 0;
+        }
         let mut voice = self.voice.lock();
         let mut sound = voice.room(out.len() / taken * width);
         let got = self.ring.pop_frames(&mut sound, width);
@@ -652,6 +675,9 @@ impl Deck {
     /// Takes whole frames from the ring as the decoder left them.
     fn take_untouched(&self, out: &mut [u8]) -> usize {
         let width = self.frame_bytes().max(1);
+        if !self.can_begin(out.len() / width * width) {
+            return 0;
+        }
         let frames = self.ring.pop_frames(out, width) / width;
         self.consumed.fetch_add(frames as u64, Ordering::Relaxed);
         self.popped.fetch_add(frames as u64, Ordering::Relaxed);
@@ -1336,22 +1362,27 @@ pub(crate) fn map_channels(
             return;
         }
     }
-    for frame in 0..frames {
-        for channel in 0..to {
-            // Mono duplicates, anything else copies or repeats the last.
-            let source = if from == 1 {
-                0
-            } else if channel < from {
-                channel
-            } else {
-                from - 1
-            };
-            let src_at = (frame * from + source) * width;
-            let dst_at = (frame * to + channel) * width;
-            if dst_at + width <= out.len() && src_at + width <= input.len() {
-                out[dst_at..dst_at + width].copy_from_slice(&input[src_at..src_at + width]);
-            }
-        }
+    if from == 0 || to == 0 {
+        return;
+    }
+    // Keep stereo in the front pair. Copying the last channel into every
+    // spare speaker also sends it to the centre, subwoofer and surrounds.
+    let silence = if kind == SampleKind::U8 { 128 } else { 0 };
+    let common = from.min(to) * width;
+    for (src, dst) in input
+        .chunks_exact(from * width)
+        .zip(out.chunks_exact_mut(to * width))
+        .take(frames)
+    {
+        dst[..common].copy_from_slice(&src[..common]);
+        let extra = if from == 1 {
+            // Mono also feeds front right. Equal counts returned above.
+            dst[width..2 * width].copy_from_slice(src);
+            &mut dst[2 * width..]
+        } else {
+            &mut dst[common..]
+        };
+        extra.fill(silence);
     }
 }
 
@@ -2510,6 +2541,7 @@ fn ensure_sink(ctl: &mut Control, quality: &SourceQuality, events: &Sender<Event
         OutputError::DeviceBusy => Limitation::DeviceBusy,
         OutputError::FormatRejected(_) => Limitation::FormatUnsupported,
         OutputError::ExclusiveForbidden => Limitation::ExclusiveForbidden,
+        OutputError::Bluetooth => Limitation::Bluetooth,
         OutputError::NoExclusiveBackend => Limitation::NoExclusiveBackend,
         _ => Limitation::NotExclusive,
     };
@@ -2673,6 +2705,24 @@ mod tests {
         deck.ring.push(&data[8..]);
         assert_eq!(mixer.pull(&mut out, 2), 1);
         assert_eq!(whole(&out), data[6..]);
+    }
+
+    #[test]
+    fn a_song_begins_with_a_whole_buffer() {
+        let deck = Deck::start(Box::new(PatternSource::new(Vec::new())), 8192);
+        deck.join();
+        deck.finished.store(false, Ordering::Release); // as while it decodes
+        let mut mixer = Mixer::new(1.0);
+        mixer.a = Some(deck.clone());
+
+        let mut out = vec![0u8; 16];
+        deck.ring.push(&[1; 4]);
+        assert_eq!(mixer.pull(&mut out, 2), 0);
+        deck.ring.push(&[1; 4]);
+        assert_eq!(mixer.pull(&mut out, 2), 2);
+        // Once begun, late sound is heard as soon as it comes.
+        deck.ring.push(&[1; 4]);
+        assert_eq!(mixer.pull(&mut out, 2), 1);
     }
 
     #[test]
@@ -3446,6 +3496,52 @@ mod tests {
     }
 
     #[test]
+    fn stereo_uses_only_the_front_channels_on_wider_outputs() {
+        for kind in [
+            SampleKind::U8,
+            SampleKind::S16,
+            SampleKind::S24,
+            SampleKind::S32,
+            SampleKind::F32,
+            SampleKind::F64,
+        ] {
+            let width = kind.bytes();
+            let mut input = Vec::new();
+            for level in [0.5, 0.0, 0.0, -0.5] {
+                let (bytes, _) = am_output::fmt::encode_f32(level, kind);
+                input.extend_from_slice(&bytes[..width]);
+            }
+            for channels in 3..=8 {
+                // A reused buffer can contain audio from the previous callback.
+                let stride = channels * width;
+                let mut out = vec![0x55; 3 * stride];
+                map_channels(&input, 2, kind, 2, channels, &mut out);
+                for (pair, frame) in input.chunks_exact(2 * width).zip(out.chunks_exact(stride)) {
+                    assert_eq!(&frame[..2 * width], pair);
+                    for sample in frame[2 * width..].chunks_exact(width) {
+                        assert_eq!(
+                            am_output::fmt::to_f32(sample, kind),
+                            0.0,
+                            "{kind:?} {channels}ch"
+                        );
+                    }
+                }
+                assert!(out[2 * stride..].iter().all(|b| *b == 0x55));
+            }
+        }
+    }
+
+    #[test]
+    fn mono_feeds_both_front_channels_only() {
+        for channels in [2, 6, 8] {
+            let mut out = [0x55; 8];
+            map_channels(&[200], 1, SampleKind::U8, 1, channels, &mut out);
+            assert_eq!(&out[..2], &[200, 200]);
+            assert!(out[2..channels].iter().all(|b| *b == 128));
+        }
+    }
+
+    #[test]
     fn surround_folds_down_to_stereo_with_its_centre_and_surrounds() {
         use am_core::SampleKind;
         for kind in [SampleKind::F32, SampleKind::S16, SampleKind::S24] {
@@ -3480,6 +3576,29 @@ mod tests {
                 }
                 let (left, right) = play(Some(channels - 1));
                 assert!(right > 0.15 && (channels == 3 || left.abs() < 0.001));
+            }
+        }
+    }
+
+    #[test]
+    fn stereo_bridge_keeps_surround_channels_silent_at_the_device_rate() {
+        for rate in [44_100, 48_000] {
+            // Right only, with or without a sample rate change on the way to the sink.
+            let data = [0, 0, 0, 32].repeat(2048);
+            let source = PatternSource::new(data).with_rate(rate);
+            let deck = Deck::start(Box::new(source), 32_768);
+            wait_for_fill(&deck, 2048 * 4);
+            let mut mixer = Mixer::new(1.0);
+            mixer.a = Some(deck);
+            let sink = DeviceFormat::new(SampleKind::S16, 48_000, 8);
+            let (mut packer, _) = MixerPacker::new(Arc::new(Mutex::new(mixer)), sink);
+            let mut out = vec![0x55; 512 * 8 * MIXED.bytes()];
+            let produced = packer.fill(&mut out, 512);
+            let samples = shorts(&out[..produced * 8 * MIXED.bytes()]);
+            assert!(samples.chunks_exact(8).any(|frame| frame[1] > 8000));
+            for frame in samples.chunks_exact(8) {
+                assert_eq!(frame[0], 0);
+                assert_eq!(&frame[2..], &[0; 6]);
             }
         }
     }

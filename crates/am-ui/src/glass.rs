@@ -105,11 +105,15 @@ mod clock;
 mod collaborators;
 mod collection_menu;
 mod collections;
+mod connect;
+#[cfg(windows)]
+mod desktop_mini;
 mod discord;
 mod downloads;
 mod effects;
 mod equalizer;
 mod form;
+mod full_screen;
 mod glow;
 mod home;
 mod icons;
@@ -121,6 +125,7 @@ mod locate;
 mod logo;
 mod lyrics;
 mod marquee;
+mod mini;
 mod motion;
 mod new_playlist;
 mod phone;
@@ -137,6 +142,7 @@ mod search;
 mod settings;
 mod shell;
 mod side_buttons;
+mod sidebar_icons;
 mod smart_playlists;
 mod song_click;
 mod song_order;
@@ -280,6 +286,7 @@ fn dispatch_message(
             app.notification_count(),
             app.dark,
             app.now.as_ref().map(|track| track.id.clone()),
+            app.connect.fingerprint(),
         );
         let write = if is_tick {
             app.session_write_if_changed()
@@ -302,6 +309,7 @@ fn dispatch_message(
                 app.notification_count(),
                 app.dark,
                 app.now.as_ref().map(|track| track.id.clone()),
+                app.connect.fingerprint(),
             )
             || (is_account_sync && app.account_sync_changed);
         (task, changed, write)
@@ -327,6 +335,12 @@ async fn dispatch_loop(
     initial_task: Task<Message>,
     mut shutdown: oneshot::Receiver<()>,
 ) {
+    {
+        let tick_tx = input.clone();
+        app.lock().connect.waker = Some(Arc::new(move || {
+            let _ = tick_tx.send(Message::Tick);
+        }));
+    }
     initial_task.spawn(input.clone());
     let mut presence = crate::discord::Presence::default();
     let mut ticks = tokio::time::interval_at(
@@ -384,6 +398,9 @@ async fn dispatch_loop(
         presence.sync(&app, &input);
     }
     presence.shutdown().await;
+    if let Some(handle) = app.lock().connect.handle.take() {
+        handle.shutdown();
+    }
     // A change made right before closing has not seen a tick yet.
     let mut writes = {
         let mut app = app.lock();
@@ -418,6 +435,7 @@ enum Confirm {
     LastFm(crate::lastfm::Action),
     ResetSettings(crate::preferences::Page),
     ClearHistory,
+    KeepHistory(crate::HistoryLimit),
     /// An album of the account's library, with the songs shown on its page.
     RemoveAlbum {
         id: String,
@@ -445,6 +463,8 @@ struct GlassApp {
     /// Thumbnails already asked for, so a frame does not ask twice.
     artwork_requested: RefCell<requests::Requests>,
     window: Option<WindowHandle>,
+    #[cfg(windows)]
+    desktop_mini: desktop_mini::Mini,
     window_maximized: bool,
     /// The window buttons on screen.
     window_buttons: am_config::WindowButtons,
@@ -460,6 +480,8 @@ struct GlassApp {
     library_tab: usize,
     text_editing: bool,
     lastfm_form: Option<crate::lastfm::Keys>,
+    /// The name of this device while it is being changed.
+    connect_name: Option<String>,
     /// Recent requests for song artist and album IDs.
     links_requested: requests::Requests,
     playlist_view: crate::playlist_view::PlaylistView,
@@ -468,6 +490,8 @@ struct GlassApp {
     /// The playlist folders open in the sidebar.
     open_folders: HashSet<String>,
     big_player: big_player::BigPlayer,
+    full_screen: full_screen::FullScreen,
+    mini: mini::Mini,
     card_motion: card_motion::CardMotion,
     /// Playlist page whose rows can be dragged into a new order, if any.
     /// Set while the page is drawn and cleared at the start of every frame.
@@ -476,6 +500,7 @@ struct GlassApp {
     track_drag: Option<crate::track_drag::TrackDrag>,
     /// The rows of the reorderable list laid out this frame, for the drag.
     drag_rows: Vec<(usize, Rect)>,
+    queue_sidebar: queue::Sidebar,
     /// The page on screen, and how many are behind it.
     on_screen: Option<(Screen, usize)>,
     /// Where the pages left were scrolled to, for who goes back to them.
@@ -506,6 +531,10 @@ impl GlassApp {
     /// unit used to create the window, so DPI changes do not create a second
     /// source of truth for the saved size.
     fn capture_window_size(&mut self, window: &rust_glass::winit::window::Window) {
+        #[cfg(windows)]
+        if self.desktop_mini.active() {
+            return;
+        }
         let logical = window.inner_size().to_logical::<f32>(window.scale_factor());
         let size = (logical.width, logical.height);
         if size.0.is_finite()
@@ -514,7 +543,8 @@ impl GlassApp {
             && size.1 > 0.0
             && self.last_window_size != Some(size)
             // The size to come back to is the one before filling the monitor.
-            && !self.big_player.fullscreen
+            && !self.fills_screen()
+            && !self.is_mini()
         {
             self.last_window_size = Some(size);
             self.send(Message::WindowResized(size.0, size.1));
@@ -1409,6 +1439,19 @@ impl GlassApp {
                 },
                 Message::LastFm(action),
             ),
+            Confirm::KeepHistory(limit) => {
+                let Some(days) = limit.days() else {
+                    self.confirm = None;
+                    return false;
+                };
+                name = fill("Keep only the last {0} days?", &[&days.to_string()]);
+                (
+                    name.as_str(),
+                    tr("Older plays and their statistics will be permanently deleted from this PC as you use the app. Your history on Apple Music and Last.fm won’t change."),
+                    tr("Delete"),
+                    Message::SetHistoryLimit(limit),
+                )
+            }
             Confirm::ClearHistory => (
                 tr("Clear History?"),
                 tr("The plays counted on this PC disappear. This cannot be undone."),
@@ -1418,11 +1461,18 @@ impl GlassApp {
         };
         let mut open = true;
         let id = Id::new(("confirmation", title));
-        let choice = alert(ctx, id, &mut open, title, text, &[tr("Cancel"), action]);
+        // Enter on the selection or an unfocused alert must never opt into
+        // automatic removal. The toolkit makes the last button the default.
+        let (buttons, accept) = if matches!(&message, Message::SetHistoryLimit(_)) {
+            ([action, tr("Cancel")], 0)
+        } else {
+            ([tr("Cancel"), action], 1)
+        };
+        let choice = alert(ctx, id, &mut open, title, text, &buttons);
         if choice.is_some() || !open {
             self.confirm = None;
         }
-        if choice == Some(1) {
+        if choice == Some(accept) {
             self.send(message);
         }
         choice.is_none() && open
@@ -1664,6 +1714,7 @@ impl GlassApp {
 
     fn handle_keyboard(&self, ctx: &mut Context) {
         self.reveal_playing(ctx);
+        self.queue_edit_shortcut(ctx);
         use rust_glass::input::Key;
         if take_command(&mut ctx.input, Key::Char(',')) {
             self.send(Message::Navigate(Screen::Settings));
@@ -1757,6 +1808,11 @@ fn app_dark(ui: &Ui) -> bool {
 }
 
 impl AppTrait for GlassApp {
+    #[cfg(windows)]
+    fn window_attached(&mut self, window: std::sync::Weak<rust_glass::winit::window::Window>) {
+        self.desktop_mini.window = window;
+    }
+
     fn window_created(&mut self, window: &rust_glass::winit::window::Window) {
         tracing::info!("native window created");
         self.window = WindowHandle::of(window);
@@ -1832,6 +1888,8 @@ impl AppTrait for GlassApp {
         let size = self
             .last_window_size
             .unwrap_or((self.window_points.x, self.window_points.y));
+        #[cfg(windows)]
+        let size = self.desktop_mini.normal_size().unwrap_or(size);
         if size.0.is_finite() && size.1.is_finite() && size.0 > 0.0 && size.1 > 0.0 {
             app.window_size = Some(size);
         }
@@ -1876,13 +1934,17 @@ impl AppTrait for GlassApp {
     }
 
     fn update(&mut self, ctx: &mut Context, _: &FrameInfo) {
+        self.follow_hiding(ctx);
+        self.full_screen_key(ctx);
+        self.follow_mini(ctx);
         self.receive_fonts(ctx);
         let notifications = {
             let mut app = self.app.lock();
             app.announce_status();
             app.take_notifications()
         };
-        for (icon, text) in notifications {
+        // They would cover the mini player.
+        for (icon, text) in notifications.into_iter().filter(|_| !self.is_mini()) {
             ctx.toast(icon, text);
         }
         self.upload_artwork(ctx);
@@ -1890,14 +1952,31 @@ impl AppTrait for GlassApp {
         // Only the page being drawn can have its rows reordered.
         self.drag_reorder = None;
         self.window_points = ctx.screen.size() * ctx.zoom;
-        let (scale, design, glass, buttons, corners) = {
+        let (scale, design, interface, glass, buttons, corners, dock_queue) = {
             let app = self.app.lock();
             let config = app.services.config.lock();
             let ui = &config.ui;
             ctx.wheel_multiplier = ui.wheel_speed.multiplier();
-            (ui.scale, ui.design, ui.glass, ui.window_buttons, ui.corners)
+            (
+                ui.scale,
+                ui.design,
+                ui.interface,
+                ui.glass,
+                ui.window_buttons,
+                ui.corners,
+                ui.queue_sidebar,
+            )
         };
-        self.chosen_zoom = zoom_in(self.window_points, scale);
+        #[cfg(windows)]
+        if self.desktop_mini.active() {
+            self.show_desktop_mini(ctx);
+            return;
+        }
+        self.chosen_zoom = if self.is_mini() {
+            1.0
+        } else {
+            zoom_in(self.window_points, scale)
+        };
         if !self.big_player.fullscreen {
             let zoom = self.chosen_zoom;
             if (ctx.zoom - zoom).abs() > 0.01 {
@@ -1906,6 +1985,7 @@ impl AppTrait for GlassApp {
             }
         }
         theme::set_style(design);
+        theme::set_interface(interface);
         ctx.theme.glass_tint = theme::glass_tint(glass);
         // Opaque surfaces don't change their words with what is behind them.
         ctx.theme.adaptive = !theme::solid();
@@ -1943,13 +2023,21 @@ impl AppTrait for GlassApp {
         let height = ctx.screen.height();
         let window_size = (self.window_points.x, self.window_points.y);
         if self.last_window_size != Some(window_size)
-            && !self.big_player.fullscreen
+            && !self.fills_screen()
+            && !self.is_mini()
             && !self.video.full
         {
             self.last_window_size = Some(window_size);
             self.send(Message::WindowResized(window_size.0, window_size.1));
         }
-        let metrics = Metrics::new(width, height);
+        let dock = self.queue_sidebar.layout(
+            ctx,
+            dock_queue,
+            app.screen == Screen::Queue,
+            self.big_player.covers || self.welcome.shown,
+        );
+        let mut metrics = Metrics::new(width - dock.reserved, height);
+        metrics.grid_width = (metrics.content_width + dock.reserved - dock.grid).max(0.0);
         ctx.theme.dark = app.dark;
         self.draw_glow(ctx, &app);
         ctx.theme.accent = crate::song_tone::fill(colors::SYSTEM_BLUE);
@@ -1968,7 +2056,15 @@ impl AppTrait for GlassApp {
         });
         ctx.clear_color = colors::canvas(app.dark);
 
+        if self.draw_mini(ctx, &app) {
+            self.follow_fullscreen(ctx, None);
+            chrome::set_title_bar_insets(0.0, 0.0);
+            self.handle_keyboard(ctx);
+            return;
+        }
         if self.draw_welcome(ctx, &app) {
+            self.follow_fullscreen(ctx, None);
+            self.queue_sidebar = Default::default();
             #[cfg(any(target_os = "linux", target_os = "macos"))]
             self.handle_window_input(ctx, phone::back_inset(&app, metrics, self.window_buttons));
             self.draw_window_buttons(ctx, app.dark);
@@ -1987,12 +2083,18 @@ impl AppTrait for GlassApp {
                 ctx,
                 "page-content",
                 rect(
-                    metrics.content_x,
+                    metrics.content_x + dock.page_offset,
                     TITLE_BAR,
                     metrics.content_width,
                     height - TITLE_BAR,
                 ),
                 |ui| {
+                    ui.opacity *= dock.opacity;
+                    if dock.reserved > 0.0 || dock.page_offset != 0.0 {
+                        ui.clip = ui
+                            .clip
+                            .intersect(rect(0.0, 0.0, width - dock.reserved, height));
+                    }
                     // While a row is carried to an edge, the page scrolls by
                     // itself: it moves the page this frame is drawn with.
                     self.scroll_for_drag(ui, &app, height, metrics);
@@ -2035,6 +2137,9 @@ impl AppTrait for GlassApp {
             self.draw_compact_back(ctx, &app);
         }
         if !covered {
+            if dock.reserved > 0.0 {
+                self.draw_queue_sidebar(ctx, &app, &dock);
+            }
             self.draw_player(ctx, &app, metrics);
         }
         self.draw_big_player(ctx, &app);
@@ -2043,12 +2148,21 @@ impl AppTrait for GlassApp {
         #[cfg(any(target_os = "linux", target_os = "macos"))]
         self.handle_window_input(ctx, phone::back_inset(&app, metrics, self.window_buttons));
         let lyrics = matches!(app.screen, Screen::Lyrics);
+        #[cfg(target_os = "android")]
+        {
+            let awake = lyrics || self.big_player.open;
+            let key = Id::new("android-screen-awake");
+            if ctx.get::<Option<bool>>(key) != Some(awake) {
+                am_platform::keep_screen_awake(awake);
+                ctx.set(key, Some(awake));
+            }
+        }
         self.draw_window_buttons(ctx, app.dark || lyrics);
         let (left, right) = shell::title_insets(self.window_buttons);
         let left = left.max(phone::back_inset(&app, metrics, self.window_buttons));
         chrome::set_title_bar_insets(left, right);
         // A carried row keeps the hand closed wherever the pointer goes.
-        if self.track_drag.is_some() {
+        if self.track_drag.is_some() || self.queue_sidebar.carrying() {
             ctx.cursor = rust_glass::context::Cursor::Grab;
         }
         drop(app);
@@ -2060,6 +2174,7 @@ impl AppTrait for GlassApp {
         let showing_update = self.draw_update(ctx, &shared.lock());
         let asking_about_data = self.draw_data_move(ctx, &shared.lock());
         let asking_about_folder = self.draw_folder_question(ctx, &shared.lock());
+        let pairing_connect = self.draw_connect_pairing(ctx, &shared.lock());
         if pasted && !confirming_playlist_delete && !confirming_track_delete {
             self.paste_cover(&shared.lock(), words);
         }
@@ -2069,6 +2184,7 @@ impl AppTrait for GlassApp {
             && !showing_update
             && !asking_about_data
             && !asking_about_folder
+            && !pairing_connect
         {
             let scene = if self.big_player.open {
                 side_buttons::Scene::Player
@@ -2076,6 +2192,10 @@ impl AppTrait for GlassApp {
                 side_buttons::Scene::Page
             };
             self.follow_side_buttons(ctx, scene);
+            #[cfg(windows)]
+            if self.enter_desktop_mini(ctx) {
+                return;
+            }
             self.handle_keyboard(ctx);
         }
     }
@@ -2174,6 +2294,8 @@ pub fn run(services: Arc<Services>, link: Option<String>) -> Result<(), String> 
     let result = rust_glass::run(
         options,
         GlassApp {
+            #[cfg(windows)]
+            desktop_mini: desktop_mini::Mini::new(min_size),
             app: shared_app,
             input,
             waker,
@@ -2194,16 +2316,20 @@ pub fn run(services: Arc<Services>, link: Option<String>) -> Result<(), String> 
             library_tab: 0,
             text_editing: false,
             lastfm_form: None,
+            connect_name: None,
             links_requested: Default::default(),
             playlist_view: Default::default(),
             library_tools: Default::default(),
             smart_page: None,
             open_folders: Default::default(),
             big_player: Default::default(),
+            full_screen: Default::default(),
+            mini: Default::default(),
             card_motion: Default::default(),
             drag_reorder: None,
             track_drag: None,
             drag_rows: Vec::new(),
+            queue_sidebar: Default::default(),
             on_screen: None,
             left_at: Vec::new(),
             playlist_deletion: None,
@@ -2233,10 +2359,197 @@ pub fn run(services: Arc<Services>, link: Option<String>) -> Result<(), String> 
     result
 }
 
+/// Long-lived Android UI + playback dispatcher session that survives
+/// `MainActivity` destruction and recreation.
+#[cfg(target_os = "android")]
+pub struct AndroidSession {
+    app: SharedApp,
+    input: UnboundedSender<Message>,
+    waker: SharedWaker,
+    pending_artwork: PendingArtwork,
+    shutdown: Mutex<Option<oneshot::Sender<()>>>,
+    dispatcher: Mutex<Option<std::thread::JoinHandle<()>>>,
+}
+
+#[cfg(target_os = "android")]
+impl AndroidSession {
+    pub fn send(&self, message: Message) {
+        let _ = self.input.send(message);
+    }
+
+    pub fn set_ducked(&self, ducked: bool) {
+        let app = self.app.lock();
+        let volume = app.config().audio.volume;
+        let effective = if ducked { volume * 0.25 } else { volume };
+        app.services.engine.set_volume(effective);
+    }
+
+    pub fn shutdown(&self) {
+        if let Some(tx) = self.shutdown.lock().take() {
+            let _ = tx.send(());
+        }
+        if let Some(handle) = self.dispatcher.lock().take() {
+            let _ = handle.join();
+        }
+        let mut app = self.app.lock();
+        app.save_config_if_changed();
+        app.save_session_state();
+        app.services.engine.shutdown();
+    }
+}
+
+/// Starts the background `App` + `dispatch_loop` once per Android process.
+#[cfg(target_os = "android")]
+pub fn start_android_session(
+    services: Arc<Services>,
+    link: Option<String>,
+) -> Result<AndroidSession, String> {
+    let (mut app, initial_task) = App::new(services);
+    app.data_move = crate::data_move::question(&app.services.paths);
+    let shared_app = Arc::new(Mutex::new(app));
+    let (input, receiver) = tokio::sync::mpsc::unbounded_channel();
+    let waker = Arc::new(Mutex::new(None));
+    let pending_artwork = PendingArtwork::default();
+    let initial_task = Task::batch([
+        initial_task,
+        Task::done(Message::LoadPlaylists),
+        Task::done(Message::LoadCollections),
+        Task::done(Message::Update(crate::UpdateMessage::Check {
+            asked: false,
+        })),
+        link.map_or_else(Task::none, |link| Task::done(Message::OutsideLink(link))),
+    ]);
+    crate::links::listen(input.clone());
+    crate::media_session::android::install_sender(input.clone());
+
+    let dispatcher_app = shared_app.clone();
+    let dispatcher_input = input.clone();
+    let dispatcher_waker = waker.clone();
+    let dispatcher_artwork = pending_artwork.clone();
+    let (shutdown, shutdown_receiver) = oneshot::channel();
+    let runtime = tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(2)
+        .enable_all()
+        .build()
+        .map_err(|error| error.to_string())?;
+
+    let dispatcher = std::thread::Builder::new()
+        .name("apple-music-async-ui".into())
+        .spawn(move || {
+            runtime.block_on(dispatch_loop(
+                dispatcher_app,
+                dispatcher_input,
+                receiver,
+                dispatcher_waker,
+                dispatcher_artwork,
+                initial_task,
+                shutdown_receiver,
+            ));
+        })
+        .map_err(|error| error.to_string())?;
+
+    Ok(AndroidSession {
+        app: shared_app,
+        input,
+        waker,
+        pending_artwork,
+        shutdown: Mutex::new(Some(shutdown)),
+        dispatcher: Mutex::new(Some(dispatcher)),
+    })
+}
+
+/// Attaches a `rust-glass` window to an already-running [`AndroidSession`].
+/// Returns when the Android `Activity` is destroyed, leaving the audio engine
+/// and dispatcher running.
+#[cfg(target_os = "android")]
+pub fn run_android_ui(session: &AndroidSession, link: Option<String>) -> Result<(), String> {
+    if let Some(link) = link {
+        let _ = session.input.send(Message::OutsideLink(link));
+    }
+    let chosen = session.app.lock().config().ui.window_buttons;
+    let window_buttons = shell::window_style(chosen);
+    let options = Options {
+        title: "Apple Music".into(),
+        size: (1440.0, 900.0),
+        decorations: true,
+        content_under_title_bar: false,
+        title_bar_follows_theme: true,
+        shrink_to_fit: true,
+        min_size: Some((390.0, 600.0)),
+        icon: crate::app_icon::load(),
+        low_power: true,
+        ..Options::default()
+    };
+    tracing::info!("starting Android UI event loop");
+    let result = rust_glass::run(
+        options,
+        GlassApp {
+            app: session.app.clone(),
+            input: session.input.clone(),
+            waker: session.waker.clone(),
+            pending_artwork: session.pending_artwork.clone(),
+            connect_name: None,
+            lyrics_view: Default::default(),
+            glow: Default::default(),
+            covers: Default::default(),
+            artwork_requested: Default::default(),
+            window: None,
+            window_maximized: false,
+            window_buttons,
+            last_window_size: None,
+            window_points: vec2(1440.0, 900.0),
+            fonts: crate::fonts::Fonts::default(),
+            chosen_zoom: 1.0,
+            seeking: false,
+            nav_index: 0,
+            library_tab: 0,
+            text_editing: false,
+            lastfm_form: None,
+            links_requested: Default::default(),
+            playlist_view: Default::default(),
+            library_tools: Default::default(),
+            smart_page: None,
+            open_folders: Default::default(),
+            big_player: Default::default(),
+            full_screen: Default::default(),
+            mini: Default::default(),
+            card_motion: Default::default(),
+            drag_reorder: None,
+            track_drag: None,
+            drag_rows: Vec::new(),
+            queue_sidebar: Default::default(),
+            on_screen: None,
+            left_at: Vec::new(),
+            playlist_deletion: None,
+            folder_question: None,
+            folder_fresh: false,
+            confirm: None,
+            track_deletion: None,
+            properties: None,
+            welcome: Default::default(),
+            web_signin: None,
+            video: Default::default(),
+            sound: Default::default(),
+            turn: Default::default(),
+        },
+    );
+    *session.waker.lock() = None;
+    {
+        let mut app = session.app.lock();
+        app.save_config_if_changed();
+        app.save_session_state();
+    }
+    tracing::info!(?result, "Android UI event loop returned");
+    result
+}
+
 #[cfg(test)]
 pub(crate) mod preview_tests {
     mod artists;
     mod artwork_contrast;
+    mod full_screen;
+    mod golden_look;
+    mod mini;
     mod narrow_player;
     mod preferences;
     mod selected_label;
@@ -2272,6 +2585,7 @@ pub(crate) mod preview_tests {
             is_favourite: false,
             info: am_core::TrackInfo {
                 added_at: None,
+                library_added_order: None,
                 unavailable: false,
                 explicit: index % 3 == 1,
                 genre: Some("Electronic".into()),
@@ -2536,6 +2850,8 @@ pub(crate) mod preview_tests {
         app.transport = am_audio::Transport::Paused;
         let (input, _receiver) = tokio::sync::mpsc::unbounded_channel();
         GlassApp {
+            #[cfg(windows)]
+            desktop_mini: Default::default(),
             app: Arc::new(Mutex::new(app)),
             input,
             waker: Arc::new(Mutex::new(None)),
@@ -2559,16 +2875,20 @@ pub(crate) mod preview_tests {
             library_tab: 0,
             text_editing: false,
             lastfm_form: None,
+            connect_name: None,
             links_requested: Default::default(),
             playlist_view: Default::default(),
             library_tools: Default::default(),
             smart_page: None,
             open_folders: Default::default(),
             big_player: Default::default(),
+            full_screen: Default::default(),
+            mini: Default::default(),
             card_motion: Default::default(),
             drag_reorder: None,
             track_drag: None,
             drag_rows: Vec::new(),
+            queue_sidebar: Default::default(),
             on_screen: None,
             left_at: Vec::new(),
             playlist_deletion: None,
@@ -4190,6 +4510,8 @@ pub(crate) mod preview_tests {
             editable: true,
         });
         let mut app = GlassApp {
+            #[cfg(windows)]
+            desktop_mini: Default::default(),
             app: Arc::new(Mutex::new(state)),
             input,
             waker: Arc::new(Mutex::new(None)),
@@ -4213,16 +4535,20 @@ pub(crate) mod preview_tests {
             library_tab: 0,
             text_editing: false,
             lastfm_form: None,
+            connect_name: None,
             links_requested: Default::default(),
             playlist_view: Default::default(),
             library_tools: Default::default(),
             smart_page: None,
             open_folders: Default::default(),
             big_player: Default::default(),
+            full_screen: Default::default(),
+            mini: Default::default(),
             card_motion: Default::default(),
             drag_reorder: None,
             track_drag: None,
             drag_rows: Vec::new(),
+            queue_sidebar: Default::default(),
             on_screen: None,
             left_at: Vec::new(),
             playlist_deletion: None,
@@ -4894,6 +5220,7 @@ pub(crate) mod preview_tests {
                 songs: 173,
                 listened_ms: 0,
                 finished: 0,
+                skipped: 0,
                 most_played: (0..5).map(|n| (track(n), 42 - n as i64 * 7)).collect(),
             }));
         }

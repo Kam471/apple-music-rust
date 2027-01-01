@@ -79,9 +79,16 @@ fn results(ui: &mut Ui, query: &str, app: &App) -> Vec<Hit> {
 
 impl Hit {
     fn available(self, app: &App, config: &am_config::Config) -> bool {
+        if cfg!(target_os = "android")
+            && (self.page == Page::Shortcuts
+                || matches!(self.key, Some("Volume Step" | "Open in Full Screen")))
+        {
+            return false;
+        }
         let Some(key) = self.key else { return true };
         match key {
             "Open links in this app" => cfg!(windows),
+            "Window Buttons" => !cfg!(any(target_os = "android", target_os = "tvos")),
             "Window Corners" => {
                 cfg!(windows) && config.ui.window_buttons != am_config::WindowButtons::System
             }
@@ -126,22 +133,25 @@ fn find(query: &str) -> Vec<Hit> {
             Appearance => &[
                 "Theme",
                 "App Size",
+                "Layout",
                 "Player Controls",
                 "Design",
                 "Transparency",
                 "Window Buttons",
                 "Window Corners",
                 "Square Covers",
+                "Queue in Sidebar",
                 "Sidebar",
                 "Font",
                 "Emoji",
             ],
             Playback => &[
-                "Transition Between Songs",
+                "Song Transitions",
                 "Gapless Playback",
                 "Fade Length",
                 "Mix Length",
                 "Song Row Button",
+                "Avoid Artist Repeats",
                 "Similar Songs",
                 "Restart with Previous",
                 "Slow Connection",
@@ -185,9 +195,10 @@ fn find(query: &str) -> Vec<Hit> {
                 "Saved Covers",
                 "Downloaded Songs",
                 "Listening History",
+                "Keep History",
                 "History",
             ],
-            Integrations => &["Pause Sharing", "Last.fm", "Discord"],
+            Integrations => &["Pause Sharing", "Other Devices", "Last.fm", "Discord"],
             Shortcuts => &[
                 "Mouse Side Buttons",
                 "Mouse Wheel Speed",
@@ -198,8 +209,12 @@ fn find(query: &str) -> Vec<Hit> {
                 "Seek 5 Seconds",
                 "Volume",
                 "Mute",
+                #[cfg(windows)]
+                "Switch to Mini Player",
                 "Shuffle",
                 "Repeat",
+                "Undo Queue Edit",
+                "Redo Queue Edit",
                 "Show Current Song",
                 "Search",
                 "Open Settings",
@@ -213,7 +228,9 @@ fn find(query: &str) -> Vec<Hit> {
                 "Song Format" => "lossless hi-res alac aac dolby atmos format",
                 "Audio Output" => "speakers devices dac headphones",
                 "Bit-perfect" => "exclusive wasapi",
-                "Transition Between Songs" => "automix crossfade fade",
+                "Song Transitions" => "automix crossfade fade transition between songs",
+                "Fade Length" => "crossfade duration",
+                "Mix Length" => "automix duration medium automatic",
                 "Gapless Playback" => "gapless seamless transition silence",
                 "Preload Next Songs" => "preload prefetch buffer cache next memory",
                 "Equalizer" => "eq bass equaliser filters late night dynamic range compression drc",
@@ -224,13 +241,18 @@ fn find(query: &str) -> Vec<Hit> {
                 "Update Automatically" => "sync interval refresh minutes favorites favourites albums",
                 "Saved Covers" => "storage cache artwork",
                 "Listening History" => "privacy plays time count detailed statistics pause local history",
+                "Keep History" => "privacy retention delete older plays 30 90 365 days forever",
                 "Song Row Button" => "queue play next last track add",
+                "Avoid Artist Repeats" => "smart shuffle artist spacing separate albums",
                 "Similar Songs" => "autoplay recommendations",
+                "Other Devices" => "connect remote control handoff pair phone",
                 "Pause Sharing" => "private privacy stop sharing",
                 "Open Settings" => "keyboard shortcuts ctrl command",
                 "App Size" => "scale zoom dpi",
+                "Layout" => "sidebar player bar macos golden interface look",
                 "Design" => "glass frosted solid",
                 "Square Covers" => "album playlist artwork cover art wide header",
+                "Queue in Sidebar" => "up next playing next history side panel dock right",
                 "Player Controls" => "player bar buttons icons show hide heart favorite favourite volume effects audio quality next previous shuffle repeat lyrics queue",
                 "Sleep Timer" => "sleep stop bedtime",
                 "Speed and pitch" => "slowed sped up",
@@ -238,6 +260,9 @@ fn find(query: &str) -> Vec<Hit> {
                 "Sidebar" => "hide pages tabs menu",
                 "Blocked from Stations" => "block hide artist song radio autoplay",
                 "Mouse Side Buttons" => "back forward thumb navigation",
+                "Undo Queue Edit" => "playing next restore removal move ctrl z cmd z",
+                "Redo Queue Edit" => "playing next reapply ctrl shift z cmd shift z",
+                "Switch to Mini Player" => "miniplayer small window ctrl shift m",
                 "Mouse Wheel Speed" => "scroll scrolling speed sensitivity wheel",
                 "Double-Click to Play Songs" => "mouse single double click song track row select playback",
                 "Open in Full Screen" => "fullscreen window monitor",
@@ -245,7 +270,12 @@ fn find(query: &str) -> Vec<Hit> {
                 "Hide When Minimised" => "system tray minimize background",
                 _ => "",
             };
-            let words = search_fold(&format!("{title} {key} {} {synonyms}", tr(key)));
+            let option = match key {
+                "Song Transitions" => tr("Crossfade"),
+                "Mix Length" => tr("Automatic"),
+                _ => "",
+            };
+            let words = search_fold(&format!("{title} {key} {} {synonyms} {option}", tr(key)));
             if text.split_whitespace().all(|word| words.contains(word)) {
                 out.push(Hit {
                     page,
@@ -533,6 +563,11 @@ impl GlassApp {
                                         ui.spacing = 0.;
                                         group(ui, "", |ui| {
                                             for &entry in section {
+                                                if cfg!(target_os = "android")
+                                                    && entry == Page::Shortcuts
+                                                {
+                                                    continue;
+                                                }
                                                 let hit = Hit {
                                                     page: entry,
                                                     key: None,
@@ -649,7 +684,7 @@ mod tests {
             .any(|hit| hit.key == Some("Song Format")));
         assert!(find("automix")
             .iter()
-            .any(|hit| hit.key == Some("Transition Between Songs")));
+            .any(|hit| hit.key == Some("Song Transitions")));
         assert!(find("gapless")
             .iter()
             .any(|hit| hit.page == Page::Playback && hit.key == Some("Gapless Playback")));
@@ -665,6 +700,8 @@ mod tests {
         for (term, page, key) in [
             ("tasti laterali", Page::Shortcuts, "Mouse Side Buttons"),
             ("mouse back", Page::Shortcuts, "Mouse Side Buttons"),
+            ("undo queue", Page::Shortcuts, "Undo Queue Edit"),
+            ("redo queue", Page::Shortcuts, "Redo Queue Edit"),
             ("scroll speed", Page::Shortcuts, "Mouse Wheel Speed"),
             (
                 "double click",
@@ -673,11 +710,23 @@ mod tests {
             ),
             ("ricorda libreria", Page::Library, "Remember Library"),
             ("playlist cache", Page::Library, "Remember Library"),
+            ("retention", Page::Library, "Keep History"),
+            ("smart shuffle", Page::Playback, "Avoid Artist Repeats"),
+            (
+                "transition between songs",
+                Page::Playback,
+                "Song Transitions",
+            ),
+            ("dissolvenza", Page::Playback, "Song Transitions"),
+            ("automix length", Page::Playback, "Mix Length"),
+            ("automatica", Page::Playback, "Mix Length"),
+            ("crossfade duration", Page::Playback, "Fade Length"),
             ("sync", Page::Library, "Update Automatically"),
             ("scorciatoie", Page::Shortcuts, "Keyboard Shortcuts"),
             ("schermo intero", Page::Immersive, "Open in Full Screen"),
             ("fullscreen", Page::Immersive, "Open in Full Screen"),
             ("album artwork", Page::Appearance, "Square Covers"),
+            ("side panel", Page::Appearance, "Queue in Sidebar"),
             ("barra laterale", Page::Appearance, "Sidebar"),
             ("hide pages", Page::Appearance, "Sidebar"),
             ("tray", Page::General, "Keep Running When Closed"),

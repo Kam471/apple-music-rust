@@ -78,6 +78,34 @@ impl HistoryMode {
     }
 }
 
+/// The number of local calendar days to keep, including today. A missing
+/// or unknown preference never opts anyone into removing history.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum HistoryLimit {
+    Days30,
+    Days90,
+    Days365,
+    #[default]
+    #[serde(other)]
+    Forever,
+}
+
+impl HistoryLimit {
+    pub(crate) fn days(self) -> Option<u16> {
+        match self {
+            Self::Days30 => Some(30),
+            Self::Days90 => Some(90),
+            Self::Days365 => Some(365),
+            Self::Forever => None,
+        }
+    }
+
+    fn forever(&self) -> bool {
+        *self == Self::Forever
+    }
+}
+
 /// What the interface restores on the next start.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -88,6 +116,13 @@ pub struct SessionState {
     #[serde(serialize_with = "saved_screen")]
     pub screen: Screen,
     pub queue: Vec<Track>,
+    #[serde(
+        default,
+        skip_serializing_if = "crate::queue::Entries::empty",
+        serialize_with = "crate::queue::Entries::write",
+        deserialize_with = "crate::queue::Entries::read"
+    )]
+    pub(crate) queue_entries: crate::queue::Entries,
     pub queue_index: usize,
     pub current_track: Option<Track>,
     pub position_ms: u64,
@@ -95,6 +130,9 @@ pub struct SessionState {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub progress_id: Option<u64>,
     pub shuffle: bool,
+    /// A preference for future shuffles, even when the queue does not resume.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub space_artists: bool,
     pub unshuffled: Option<Vec<Track>>,
     pub repeat: Repeat,
     pub transport: SessionTransport,
@@ -106,6 +144,8 @@ pub struct SessionState {
     pub add_only_here: bool,
     #[serde(skip_serializing_if = "HistoryMode::counts_only")]
     pub history_mode: HistoryMode,
+    #[serde(skip_serializing_if = "HistoryLimit::forever")]
+    pub history_limit: HistoryLimit,
     pub collapsed_sections: std::collections::BTreeSet<SidebarSection>,
 }
 
@@ -115,11 +155,13 @@ impl Default for SessionState {
             window_size: None,
             screen: Screen::Home,
             queue: Vec::new(),
+            queue_entries: Default::default(),
             queue_index: 0,
             current_track: None,
             position_ms: 0,
             progress_id: None,
             shuffle: false,
+            space_artists: false,
             unshuffled: None,
             repeat: Repeat::Off,
             transport: SessionTransport::Idle,
@@ -127,6 +169,7 @@ impl Default for SessionState {
             queue_source: None,
             add_only_here: false,
             history_mode: HistoryMode::default(),
+            history_limit: HistoryLimit::default(),
             collapsed_sections: Default::default(),
         }
     }
@@ -319,11 +362,35 @@ mod tests {
     use super::*;
 
     #[test]
+    fn retention_is_opt_in_and_unknown_choices_do_not_delete_anything() {
+        for raw in ["{}", r#"{"history_limit":"not_supported"}"#] {
+            let saved: SessionState = serde_json::from_str(raw).unwrap();
+            assert_eq!(saved.history_limit, HistoryLimit::Forever);
+            assert!(!serde_json::to_string(&saved)
+                .unwrap()
+                .contains("history_limit"));
+        }
+        for history_limit in [
+            HistoryLimit::Days30,
+            HistoryLimit::Days90,
+            HistoryLimit::Days365,
+        ] {
+            let saved = SessionState {
+                history_limit,
+                ..Default::default()
+            };
+            let raw = serde_json::to_string(&saved).unwrap();
+            assert_eq!(serde_json::from_str::<SessionState>(&raw).unwrap(), saved);
+        }
+    }
+
+    #[test]
     fn state_round_trips_and_repairs_the_queue_index() {
         let state = SessionState {
             window_size: Some((1200.0, 800.0)),
             screen: Screen::Playlist("p.1".into()),
             queue_index: 99,
+            space_artists: true,
             collapsed_sections: [SidebarSection::Downloads, SidebarSection::Playlists].into(),
             position_ms: 42_000,
             transport: SessionTransport::Paused,
@@ -335,9 +402,23 @@ mod tests {
         assert_eq!(decoded.window_size, state.window_size);
         assert_eq!(decoded.screen, state.screen);
         assert_eq!(decoded.collapsed_sections, state.collapsed_sections);
+        assert!(decoded.space_artists);
+        let old: SessionState = serde_json::from_str("{}").unwrap();
+        assert!(!old.space_artists);
+        assert!(!serde_json::to_string(&old)
+            .unwrap()
+            .contains("space_artists"));
         assert_eq!(decoded.queue_index, 0);
         assert_eq!(decoded.position_ms, 42_000);
         assert_eq!(decoded.transport, SessionTransport::Paused);
+    }
+
+    #[test]
+    fn malformed_queue_entries_do_not_discard_the_session() {
+        let raw = r#"{"queue_entries":{"current":"bad"},"position_ms":12345}"#;
+        let saved: SessionState = serde_json::from_str(raw).unwrap();
+        assert_eq!(saved.position_ms, 12345);
+        assert!(saved.queue_entries.empty());
     }
 
     #[test]

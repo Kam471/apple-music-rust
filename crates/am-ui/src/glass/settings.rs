@@ -9,8 +9,8 @@ use crate::preferences::Page;
 use crate::update::{Status, UpdateMessage};
 use am_audio::{Limitation, PathReport, Transport};
 use am_config::{
-    Backdrop, Corners, DesignStyle, GlassClarity, ImmersiveConfig, MixLength, Transition,
-    WindowButtons,
+    Backdrop, Corners, DesignStyle, GlassClarity, ImmersiveConfig, InterfaceStyle, MixLength,
+    Transition, WindowButtons,
 };
 use am_core::AudioFormat;
 use rust_glass::prelude::*;
@@ -174,6 +174,28 @@ pub(super) fn choice(
     })
 }
 
+/// Let longer labels borrow space from shorter ones in compact layouts.
+fn transition_choice<T: Copy + PartialEq>(
+    ui: &mut Ui,
+    title: &str,
+    text: &str,
+    current: T,
+    options: [(T, &str); 3],
+) -> Option<T> {
+    let index = options.iter().position(|(v, _)| *v == current)?;
+    let labels = options.map(|(_, label)| label);
+    row(ui, title, text, 300.0, |ui, width| {
+        let mut selected = index;
+        let control = Segmented::new(&mut selected, &labels).width(width);
+        ui.add(if width < 300.0 {
+            control.fit()
+        } else {
+            control
+        });
+        (selected != index).then_some(options[selected].0)
+    })
+}
+
 pub(super) fn switch(ui: &mut Ui, title: &str, text: &str, on: bool) -> bool {
     switch_enabled(ui, title, text, on, true)
 }
@@ -201,6 +223,29 @@ pub(super) fn button(ui: &mut Ui, title: &str, text: &str, label: &str) -> bool 
     row(ui, title, text, 130.0, |ui, width| {
         ui.add(Button::new(label).width(width)).clicked()
     })
+}
+
+fn keep_history(ui: &mut Ui, current: crate::HistoryLimit) -> Option<crate::HistoryLimit> {
+    use crate::HistoryLimit::{Days30, Days365, Days90, Forever};
+    let limits = [Forever, Days365, Days90, Days30];
+    let names = [tr("Forever"), tr("365 Days"), tr("90 Days"), tr("30 Days")];
+    let mut selected = limits
+        .iter()
+        .position(|&limit| limit == current)
+        .unwrap_or(0);
+    let text = tr("How long to keep plays and listening statistics on this PC.");
+    let title = tr("Keep History");
+    let changed = row(ui, title, text, 150.0, |ui, width| {
+        let first = ui.ctx.access_nodes().len();
+        let value = names[selected];
+        let changed = ComboBox::new(&mut selected, &names).width(width).show(ui);
+        if let Some(id) = ui.ctx.access_nodes().get(first).map(|n| n.id) {
+            ui.ctx.access_label(id, format!("{title}, {value}"));
+        }
+        changed
+    });
+    let limit = limits[selected];
+    (changed && current != limit).then_some(limit)
 }
 
 /// Keep key combinations together and let translated actions wrap on the left.
@@ -264,13 +309,21 @@ fn keyboard_shortcuts(ui: &mut Ui) {
         shortcut(ui, tr("Seek 5 Seconds"), "← / →");
         shortcut(ui, tr("Volume"), "+ / −");
         shortcut(ui, tr("Mute"), "M");
+        #[cfg(windows)]
+        shortcut(ui, tr("Switch to Mini Player"), "Ctrl + Shift + M");
         shortcut(ui, tr("Shuffle"), "S");
         shortcut(ui, tr("Repeat"), "R");
+        shortcut(ui, tr("Undo Queue Edit"), &format!("{command} + Z"));
+        shortcut(ui, tr("Redo Queue Edit"), &format!("{command} + Shift + Z"));
     });
     group(ui, tr("General"), |ui| {
         shortcut(ui, tr("Show Current Song"), &format!("{command} + L"));
         shortcut(ui, tr("Search"), &format!("{command} + F"));
         shortcut(ui, tr("Open Settings"), &format!("{command} + ,"));
+        if cfg!(target_os = "macos") {
+            shortcut(ui, tr("Full Screen"), "⌃ + ⌘ + F");
+            shortcut(ui, tr("Mini Player"), "⇧ + ⌘ + M");
+        }
         shortcut(ui, tr("Back"), "Esc");
     });
 }
@@ -301,7 +354,12 @@ fn verdict(path: &PathReport, transport: Transport) -> (&'static str, String) {
         return (tr("Intact"), text);
     }
     let has = |limitation| path.limitations.contains(&limitation);
-    let text = if has(Limitation::DeviceBusy) {
+    let text = if has(Limitation::Bluetooth) {
+        tr(
+            "Bluetooth compresses the sound, so it can't arrive intact. Other apps can use \
+             the device too.",
+        )
+    } else if has(Limitation::DeviceBusy) {
         tr("Another app is using the device: close it, then pause and play again.")
     } else if has(Limitation::ExclusiveForbidden) {
         tr(
@@ -415,7 +473,12 @@ impl GlassApp {
             Page::Immersive => {
                 let config = app.config();
                 group(ui, "", |ui| {
-                    self.choose_buttons(ui, true, config.ui.immersive_buttons);
+                    self.choose_buttons(
+                        ui,
+                        true,
+                        config.ui.immersive_buttons,
+                        config.connect.enabled,
+                    );
                     self.immersive_settings(ui, config.ui.immersive);
                 });
             }
@@ -436,6 +499,7 @@ impl GlassApp {
                         self.send(Message::PauseSharing(!config.paused_sharing));
                     }
                 });
+                self.connect_settings(ui, app);
                 self.lastfm_settings(ui, app);
                 self.discord_settings(ui, app, &config, app.discord_status);
             }
@@ -519,22 +583,37 @@ impl GlassApp {
         group(ui, "", |ui| {
             let mut looks = vec![Appearance::Light, Appearance::Dark];
             let mut labels = vec![tr("Light"), tr("Dark")];
-            // Only Windows tells which one it uses.
-            if cfg!(windows) {
+            // Not every system tells which one it uses.
+            if crate::system_theme::KNOWN {
                 looks.push(Appearance::System);
                 labels.push(tr("Auto"));
             }
             let on = looks.iter().position(|look| *look == app.appearance());
-            let text = tr("Auto follows Windows.");
+            let text = if cfg!(windows) {
+                tr("Auto follows Windows.")
+            } else if crate::system_theme::KNOWN {
+                tr("Auto follows your Mac.")
+            } else {
+                ""
+            };
             if let Some(index) = choice(ui, tr("Theme"), text, on.unwrap_or(0), &labels) {
                 self.send(Message::SetAppearance(looks[index]));
             }
             self.size_setting(ui, config);
-            self.choose_buttons(ui, false, config.ui.player_buttons);
+            self.interface_settings(ui, config);
+            self.choose_buttons(ui, false, config.ui.bar_buttons(), config.connect.enabled);
             self.style_settings(ui, config);
             let text = tr("Show artwork beside the album or playlist title in wide windows.");
             if switch(ui, tr("Square Covers"), text, config.ui.square_covers) {
                 self.send(Message::SetSquareCovers(!config.ui.square_covers));
+            }
+            if switch(
+                ui,
+                tr("Queue in Sidebar"),
+                tr("Open the queue beside the current page in wide windows."),
+                config.ui.queue_sidebar,
+            ) {
+                self.send(Message::SetQueueSidebar(!config.ui.queue_sidebar));
             }
             self.font_settings(ui, config);
         });
@@ -574,6 +653,19 @@ impl GlassApp {
         });
     }
 
+    /// The sidebar and the player bar: as they are, or as on macOS 27.
+    fn interface_settings(&mut self, ui: &mut Ui, config: &am_config::Config) {
+        let styles = [InterfaceStyle::Classic, InterfaceStyle::Golden];
+        let on = styles
+            .iter()
+            .position(|style| *style == config.ui.interface);
+        let text = tr("Of the sidebar and the player bar, in wide windows.");
+        let labels = [tr("Classic|layout"), "macOS 27"];
+        if let Some(index) = choice(ui, tr("Layout"), text, on.unwrap_or(0), &labels) {
+            self.send(Message::SetInterface(styles[index]));
+        }
+    }
+
     /// The material of the bars and menus, and the frame of the window.
     fn style_settings(&mut self, ui: &mut Ui, config: &am_config::Config) {
         let designs = [
@@ -602,27 +694,30 @@ impl GlassApp {
                 self.send(Message::SetGlassClarity(clarities[index]));
             }
         }
-        let mut styles = vec![WindowButtons::Mac, WindowButtons::Windows];
-        let mut labels = vec!["macOS", "Windows"];
-        // The Mac keeps its own frame under the content.
-        if !cfg!(target_os = "macos") {
-            styles.push(WindowButtons::System);
-            labels.push(tr("System"));
-        }
-        let chosen = config.ui.window_buttons;
-        let on = styles.iter().position(|style| *style == chosen);
-        let text = tr("System uses the title bar and buttons of your computer.");
-        let text = if cfg!(target_os = "macos") { "" } else { text };
-        if let Some(index) = choice(ui, tr("Window Buttons"), text, on.unwrap_or(0), &labels) {
-            self.send(Message::SetWindowButtons(styles[index]));
-        }
-        // Elsewhere, and with its own frame, the system shapes the window.
-        if cfg!(windows) && chosen != WindowButtons::System {
-            let all = [Corners::Round, Corners::Soft, Corners::Square];
-            let on = all.iter().position(|corners| *corners == config.ui.corners);
-            let labels = [tr("Round"), tr("Soft"), tr("Square")];
-            if let Some(index) = choice(ui, tr("Window Corners"), "", on.unwrap_or(0), &labels) {
-                self.send(Message::SetCorners(all[index]));
+        if !cfg!(any(target_os = "android", target_os = "tvos")) {
+            let mut styles = vec![WindowButtons::Mac, WindowButtons::Windows];
+            let mut labels = vec!["macOS", "Windows"];
+            // The Mac keeps its own frame under the content.
+            if !cfg!(target_os = "macos") {
+                styles.push(WindowButtons::System);
+                labels.push(tr("System"));
+            }
+            let chosen = config.ui.window_buttons;
+            let on = styles.iter().position(|style| *style == chosen);
+            let text = tr("System uses the title bar and buttons of your computer.");
+            let text = if cfg!(target_os = "macos") { "" } else { text };
+            if let Some(index) = choice(ui, tr("Window Buttons"), text, on.unwrap_or(0), &labels) {
+                self.send(Message::SetWindowButtons(styles[index]));
+            }
+            // Elsewhere, and with its own frame, the system shapes the window.
+            if cfg!(windows) && chosen != WindowButtons::System {
+                let all = [Corners::Round, Corners::Soft, Corners::Square];
+                let on = all.iter().position(|corners| *corners == config.ui.corners);
+                let labels = [tr("Round"), tr("Soft"), tr("Square")];
+                if let Some(index) = choice(ui, tr("Window Corners"), "", on.unwrap_or(0), &labels)
+                {
+                    self.send(Message::SetCorners(all[index]));
+                }
             }
         }
     }
@@ -647,6 +742,9 @@ impl GlassApp {
             (tr("Covers in the Middle"), &mut new.covers),
             (tr("Lyrics in the Middle"), &mut new.lyrics),
         ] {
+            if cfg!(target_os = "android") && name == tr("Open in Full Screen") {
+                continue;
+            }
             if switch(ui, name, "", *on) {
                 *on = !*on;
             }
@@ -763,33 +861,34 @@ impl GlassApp {
 
     fn playback_settings(&mut self, ui: &mut Ui, app: &App, config: &am_config::Config) {
         group(ui, "", |ui| {
-            let transitions = [Transition::None, Transition::Fade, Transition::AutoMix];
             let chosen = config.audio.transition;
-            let on = transitions.iter().position(|entry| *entry == chosen);
-            let on = on.unwrap_or(0);
+            let direct = config.audio.output_mode.is_exclusive();
             let text = match chosen {
                 Transition::None => tr("Songs follow one another with no transition."),
-                Transition::Fade => {
-                    tr("With the fade, a song fades out while the next one starts.")
+                _ if direct => {
+                    tr("Bit-perfect playback bypasses transitions. Your choice is saved.")
                 }
-                Transition::AutoMix => tr(
-                    "AutoMix finds the right spots in both songs and blends them like a \
-                     DJ, with bass swaps, filters, loops and reverb, matching tempo and \
-                     key. Albums played in order stay as they are.",
-                ),
+                Transition::Fade => tr("Fades out one song as the next begins."),
+                Transition::AutoMix => {
+                    tr("Blends to the beat when possible, except on albums played in order.")
+                }
             };
-            let labels = [tr("None|transition"), tr("Fade"), "AutoMix"];
-            if let Some(index) = choice(ui, tr("Transition Between Songs"), text, on, &labels) {
-                self.send(Message::SetTransition(transitions[index]));
+            let options = [
+                (Transition::None, tr("Off")),
+                (Transition::Fade, tr("Crossfade")),
+                (Transition::AutoMix, "AutoMix"),
+            ];
+            if let Some(mode) = transition_choice(ui, tr("Song Transitions"), text, chosen, options)
+            {
+                self.send(Message::SetTransition(mode));
             }
             match chosen {
                 Transition::None => {}
                 Transition::Fade => self.fade_length(ui, config.audio.fade_secs),
                 Transition::AutoMix => self.mix_length(ui, config.audio.mix_length),
             }
-            let gapless_enabled =
-                config.audio.output_mode.is_exclusive() || chosen == Transition::None;
-            let text = tr("Plays consecutive songs without silence when Transition is None.");
+            let gapless_enabled = direct || chosen == Transition::None;
+            let text = tr("No extra pause when transitions are off.");
             if switch_enabled(
                 ui,
                 tr("Gapless Playback"),
@@ -814,6 +913,11 @@ impl GlassApp {
             let labels = [tr("Play"), tr("Play Next"), tr("Play Last")];
             if let Some(picked) = choice(ui, tr("Song Row Button"), text, index, &labels) {
                 self.send(Message::SetSongButton(buttons[picked]));
+            }
+            let text =
+                tr("Next time you shuffle, keep songs by the same artist apart when possible.");
+            if switch(ui, tr("Avoid Artist Repeats"), text, app.space_artists) {
+                self.send(Message::SetArtistSpacing(!app.space_artists));
             }
             let text = tr("When the queue ends, it goes on with songs that resemble it.");
             if switch(ui, tr("Similar Songs"), text, config.audio.autoplay) {
@@ -900,17 +1004,19 @@ impl GlassApp {
 
     /// How long the passages of AutoMix are.
     fn mix_length(&mut self, ui: &mut Ui, chosen: MixLength) {
-        let lengths = [MixLength::Short, MixLength::Medium, MixLength::Long];
-        let on = lengths.iter().position(|length| *length == chosen);
         let text = match chosen {
-            MixLength::Short => tr("About 10 seconds: a quick change to the next song."),
-            MixLength::Medium => tr("About 20 seconds: time to hear both songs well."),
-            MixLength::Long => tr("About 30 seconds: the two songs stay together longer."),
+            MixLength::Short => tr("Keeps the overlap brief."),
+            MixLength::Medium => tr("Adjusts the length to suit both songs."),
+            MixLength::Long => tr("Lets both songs play together longer."),
         };
-        let labels = [tr("Short"), tr("Medium"), tr("Long")];
-        let on = on.unwrap_or_default();
-        if let Some(index) = choice(ui, tr("Mix Length"), text, on, &labels) {
-            self.send(Message::SetMixLength(lengths[index]));
+        // Medium is the saved default. The planner picks the duration for each pair.
+        let options = [
+            (MixLength::Short, tr("Short")),
+            (MixLength::Medium, tr("Automatic")),
+            (MixLength::Long, tr("Long")),
+        ];
+        if let Some(length) = transition_choice(ui, tr("Mix Length"), text, chosen, options) {
+            self.send(Message::SetMixLength(length));
         }
     }
 
@@ -929,16 +1035,19 @@ impl GlassApp {
             let (title, text) = verdict(app.path(), app.transport);
             row(ui, title, &text, 0.0, |_, _| ());
         }
-        let step = config.audio.volume_step;
-        let on = (0..STEPS.len())
-            .min_by(|a, b| {
-                let far = |index: &usize| (STEPS[*index] - step).abs();
-                far(a).total_cmp(&far(b))
-            })
-            .unwrap_or(0);
-        let text = tr("How much it changes with the wheel and with the + and − keys.");
-        if let Some(index) = choice(ui, tr("Volume Step"), text, on, &["1%", "2%", "5%", "10%"]) {
-            self.send(Message::SetVolumeStep(STEPS[index]));
+        if !cfg!(target_os = "android") {
+            let step = config.audio.volume_step;
+            let on = (0..STEPS.len())
+                .min_by(|a, b| {
+                    let far = |index: &usize| (STEPS[*index] - step).abs();
+                    far(a).total_cmp(&far(b))
+                })
+                .unwrap_or(0);
+            let text = tr("How much it changes with the wheel and with the + and − keys.");
+            if let Some(index) = choice(ui, tr("Volume Step"), text, on, &["1%", "2%", "5%", "10%"])
+            {
+                self.send(Message::SetVolumeStep(STEPS[index]));
+            }
         }
     }
 
@@ -1056,11 +1165,18 @@ impl GlassApp {
             let text = if app.history_mode == Off {
                 tr("New plays won’t be saved here. Sharing settings are unchanged.")
             } else {
-                tr("Detailed also saves listening time and songs finished on this PC.")
+                tr("Detailed also saves listening time, songs finished and skips with Next on this PC.")
             };
             let labels = [tr("Off"), tr("Plays"), tr("Detailed")];
             if let Some(index) = choice(ui, tr("Listening History"), text, selected, &labels) {
                 self.send(Message::SetHistoryMode(modes[index]));
+            }
+            if let Some(limit) = keep_history(ui, app.recent.limit()) {
+                if limit == crate::HistoryLimit::Forever {
+                    self.send(Message::SetHistoryLimit(limit));
+                } else {
+                    self.confirm = Some(super::Confirm::KeepHistory(limit));
+                }
             }
             let text = tr("The plays counted on this PC.");
             if button(ui, tr("History"), text, tr("Clear")) {

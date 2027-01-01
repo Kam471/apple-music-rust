@@ -17,7 +17,7 @@ use rust_glass::Painter;
 
 use super::GlassApp;
 use crate::chrome::TITLE_BAR;
-use crate::theme::{colors, Metrics, SIDEBAR_WIDTH};
+use crate::theme::{colors, sidebar_width, Metrics};
 use crate::widgets;
 use crate::{App, Message};
 
@@ -455,11 +455,12 @@ fn draw_words(painter: &mut Painter<'_>, words: &[Glyphs], base: Vec2, strength:
 impl GlassApp {
     pub(super) fn draw_lyrics(&mut self, ctx: &mut Context, app: &App, metrics: Metrics) {
         let left = if metrics.sidebar {
-            SIDEBAR_WIDTH + 1.0
+            sidebar_width() + 1.0
         } else {
             0.0
         };
-        let area = rect(left, 0.0, ctx.screen.width() - left, ctx.screen.height());
+        let right = metrics.content_x + metrics.content_width + crate::theme::spacing::XL;
+        let area = rect(left, 0.0, right - left, ctx.screen.height());
         // The picture reaches under the sidebar, whose words must stay above it:
         // among layers of the same order, the page just opened would cover them.
         let window = rect(0.0, 0.0, area.max.x, area.height());
