@@ -394,6 +394,27 @@ fn beside(program: &Path, ending: &str) -> PathBuf {
     name.into()
 }
 
+/// Where a download waits beside `program`. Nobody can tell the name before, to
+/// leave a file or a link there.
+fn staged(program: &Path) -> PathBuf {
+    beside(program, &format!("{:032x}.new", rand::random::<u128>()))
+}
+
+/// Whether `name` is of a file an update of `program` left behind.
+fn is_leftover(name: &str, program: &str) -> bool {
+    let rest = name
+        .strip_prefix(program)
+        .and_then(|rest| rest.strip_prefix('.'));
+    let Some(rest) = rest else {
+        return false;
+    };
+    // Up to 0.3.0 a download was always called `.new`.
+    matches!(rest, "old" | "new")
+        || rest
+            .strip_suffix(".new")
+            .is_some_and(|id| id.len() == 32 && id.bytes().all(|b| b.is_ascii_hexdigit()))
+}
+
 /// Puts `new` where `program` is. Windows doesn't let a running program be written
 /// over, but lets it be renamed: it stays as `.old` until the next start. When the
 /// new file can't take its place, the old one goes back.
@@ -415,7 +436,7 @@ async fn install(
     cancel: Arc<AtomicBool>,
     progress: tokio::sync::mpsc::UnboundedSender<UpdateMessage>,
 ) -> Result<(), String> {
-    let new = beside(&program, "new");
+    let new = staged(&program);
     let result = download(&client()?, &asset, &new, &cancel, &progress).await;
     let result = if result.is_ok() {
         let (program, new) = (program.clone(), new.clone());
@@ -450,7 +471,10 @@ async fn download(
     let cannot_write =
         |e: std::io::Error| fill("the app’s folder can’t be written to ({0})", &[&e]);
     // First, so that a folder that can't be written to is said at once.
-    let file = tokio::fs::File::create(to).await.map_err(cannot_write)?;
+    // Never into a file that is already there.
+    let file = tokio::fs::File::create_new(to)
+        .await
+        .map_err(cannot_write)?;
     let mut file = BufWriter::with_capacity(64 * 1024, file);
     let response = http
         .get(&asset.url)
@@ -534,9 +558,17 @@ pub fn clean_up() {
     let Ok(program) = std::env::current_exe() else {
         return;
     };
-    for ending in ["old", "new"] {
-        let _ = std::fs::remove_file(beside(&program, ending));
+    let (Some(folder), Some(name)) = (program.parent(), program.file_name()) else {
+        return;
+    };
+    let name = name.to_string_lossy();
+    for entry in std::fs::read_dir(folder).into_iter().flatten().flatten() {
+        if is_leftover(&entry.file_name().to_string_lossy(), &name) {
+            let _ = std::fs::remove_file(entry.path());
+        }
     }
+    #[cfg(windows)]
+    crate::installed::refresh(folder, VERSION);
 }
 
 /// The new program to start, once this one has closed everything.
@@ -809,15 +841,23 @@ mod tests {
         assert_eq!(std::fs::read_to_string(&path).unwrap(), body);
         assert!(std::iter::from_fn(|| recv.try_recv().ok())
             .any(|m| matches!(m, UpdateMessage::Progress(100))));
+        // A file already there is never written over.
+        assert!(download(&http, &asset, &path, &cancel, &send)
+            .await
+            .is_err());
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), body);
+        std::fs::remove_file(&path).unwrap();
         asset.size -= 1;
         assert!(download(&http, &asset, &path, &cancel, &send)
             .await
             .is_err());
+        std::fs::remove_file(&path).unwrap();
         asset.size += 1;
         asset.sha256.clear();
         assert!(download(&http, &asset, &path, &cancel, &send)
             .await
             .is_err());
+        std::fs::remove_file(&path).unwrap();
         cancel.store(true, Ordering::Relaxed);
         assert_eq!(
             download(&http, &asset, &path, &cancel, &send).await,
@@ -865,6 +905,50 @@ mod tests {
         assert_eq!(read_release(&body, "0.2.0", windows).unwrap(), None);
         let arm = asset_name("windows", "aarch64");
         assert_eq!(read_release(&body, "0.1.4", arm).unwrap(), None);
+    }
+
+    #[test]
+    fn the_installer_is_never_taken_for_the_program() {
+        let entry = |name: &str| {
+            format!(
+                r#"{{"name":"{name}","size":3,"browser_download_url":"u/{name}","digest":"sha256:ab"}}"#
+            )
+        };
+        let release = |names: &[&str]| {
+            let assets: Vec<_> = names.iter().map(|name| entry(name)).collect();
+            let assets = assets.join(",");
+            format!(r#"{{"tag_name":"v9.0.0","html_url":"u","assets":[{assets}]}}"#)
+        };
+        for (arch, name) in [("x86_64", "x64"), ("aarch64", "arm64")] {
+            let wanted = asset_name("windows", arch);
+            let setup = format!("apple-music-rust-windows-{name}-setup.exe");
+            let program = format!("apple-music-rust-windows-{name}.exe");
+            let both = release(&[&setup, &program]);
+            let found = read_release(both.as_bytes(), "0.3.0", wanted).unwrap();
+            let asset = found.unwrap().asset.unwrap();
+            assert_eq!(asset.url, format!("u/{program}"));
+            let only_setup = release(&[&setup]);
+            let found = read_release(only_setup.as_bytes(), "0.3.0", wanted).unwrap();
+            assert_eq!(found, None);
+        }
+    }
+
+    #[test]
+    fn only_the_files_of_an_update_are_cleaned_up() {
+        let program = Path::new("app.exe");
+        let (one, two) = (staged(program), staged(program));
+        assert_ne!(one, two);
+        assert!(is_leftover(one.to_str().unwrap(), "app.exe"));
+        assert!(is_leftover("app.exe.old", "app.exe"));
+        assert!(is_leftover("app.exe.new", "app.exe"));
+        for name in [
+            "app.exe",
+            "app.exe.mine.new",
+            "other.exe.old",
+            "app.exe.txt",
+        ] {
+            assert!(!is_leftover(name, "app.exe"), "{name}");
+        }
     }
 
     #[test]

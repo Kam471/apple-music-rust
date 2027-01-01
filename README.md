@@ -305,8 +305,9 @@ Take the file for your system from the [latest release](https://github.com/chedi
 
 | System | File | How to start it |
 |---|---|---|
-| **Windows 10 and 11** | `windows-x64.exe` | Double-click it: there is nothing to install. If it doesn't open from Downloads, copy it to another folder and open the copy |
-| **Windows 11 on ARM**, such as Snapdragon laptops | `windows-arm64.exe` | The same |
+| **Windows 10 and 11**, with an installer | `windows-x64-setup.exe` | Double-click it. It adds the app to the Start menu and to *Installed apps*, for your user only and without administrator rights. Removing it there leaves your settings and downloads |
+| **Windows 10 and 11**, one file | `windows-x64.exe` | Double-click it: there is nothing to install. If it doesn't open from Downloads, copy it to another folder and open the copy |
+| **Windows 11 on ARM**, such as Snapdragon laptops | `windows-arm64-setup.exe` or `windows-arm64.exe` | The same |
 | **Ubuntu, Debian, Linux Mint, Pop!_OS** | `linux-x64.deb` | `sudo apt install ./apple-music-rust-linux-x64.deb`, then open it from your apps |
 | **Fedora** | `linux-x64.rpm` | `sudo dnf install ./apple-music-rust-linux-x64.rpm`, then open it from your apps |
 | **Arch Linux**, Manjaro, EndeavourOS | `linux-x64.pkg.tar.zst` | `sudo pacman -U ./apple-music-rust-linux-x64.pkg.tar.zst`, then open it from your apps. From version 0.2.4; [more here](packaging/aur/README.md) |
@@ -317,6 +318,7 @@ Take the file for your system from the [latest release](https://github.com/chedi
 | **Mac** with an Intel processor | `macos-x64.zip` | The same |
 
 - **The ARM and Mac files are new and have not been tried on a real computer yet.** If one doesn't work, open an issue. A release may leave out a system that could not be built.
+- **You can check where a file comes from.** `SHA256SUMS.txt` has the checksums, and from version 0.3.1 `gh attestation verify <file> --repo cheditx/apple-music-rust` tells whether GitHub built it from this repository.
 - **The programs aren't signed.** Windows may show a warning the first time. On a Mac, after the first attempt, allow the app in System Settings, Privacy & Security.
 - **The font.** If San Francisco isn't on your computer, the app takes it from Apple's site the first time it starts, about 14 MB, and shows the system font until then. It isn't included in the downloads because Apple doesn't let others hand it out, and [its licence](https://developer.apple.com/fonts/) is Apple's own. Settings also has other fonts, or one from a file of yours.
 - **Emoji** are those of your system. If you have Apple's, as an installed font or as `AppleColorEmoji.ttf` among your downloads, the app finds and uses them by itself; Settings can take them from any other file.

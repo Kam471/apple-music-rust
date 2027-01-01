@@ -23,6 +23,7 @@ mod chrome;
 mod collection_menu;
 mod collections;
 mod connect;
+mod control;
 mod data_move;
 mod discord;
 mod download_groups;
@@ -31,6 +32,8 @@ mod fonts;
 mod glass;
 mod glyphs;
 mod home;
+#[cfg(windows)]
+mod installed;
 mod lang;
 mod lastfm;
 mod library_artists;
@@ -1576,6 +1579,7 @@ pub struct App {
     updater: update::Updater,
     lastfm: lastfm::LastFm,
     connect: connect::ConnectState,
+    control: control::Control,
     /// Asked after the program was moved to another disk.
     data_move: Option<data_move::Ask>,
 }
@@ -1890,6 +1894,7 @@ impl App {
             listening_request: 0,
             updater: Default::default(),
             connect: Default::default(),
+            control: Default::default(),
             data_move: None,
             discord_status: discord::Status::default(),
             saved_config: config,
@@ -4245,6 +4250,7 @@ impl App {
                 }
                 tasks.extend(self.follow_lastfm());
                 tasks.push(self.poll_connect());
+                tasks.push(self.poll_control());
                 self.sync_preload_window();
                 self.follow_diagnostics();
                 tasks.extend(self.follow_library_rules());

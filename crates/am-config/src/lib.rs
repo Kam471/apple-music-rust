@@ -1012,6 +1012,10 @@ pub struct ConnectConfig {
     /// 0 for any free one.
     #[serde(skip_serializing_if = "is_zero_u16")]
     pub port: u16,
+    /// Other programs of the same user on this computer can see and change the
+    /// favourite and start playlists. Apart from `enabled`: no network.
+    #[serde(skip_serializing_if = "is_off")]
+    pub local_programs: bool,
 }
 
 /// Whole configuration document.
