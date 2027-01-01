@@ -582,12 +582,20 @@ impl<'a> ScrollArea<'a> {
             let len = (len - over * 0.6).max(12.0);
             let start = t0 + (track - len) * (off[a] / max[a]).clamp(0.0, 1.0);
             let reach = 10.0 + self.bar_inset;
+            // A finger gets a wider area, which grows away from the content: around the bar it
+            // would take the taps of the buttons beside it.
+            let wide = reach.max(ui.ctx.theme.idiom.min_target());
             let hit = if a == 1 {
-                Rect { min: vec2(view.max.x - reach, start), max: vec2(view.max.x, start + len) }
+                let x = view.max.x - reach;
+                Rect { min: vec2(x, start), max: vec2(x + wide, start + len) }
             } else {
-                Rect { min: vec2(start, view.max.y - reach), max: vec2(start + len, view.max.y) }
+                let y = view.max.y - reach;
+                Rect { min: vec2(start, y), max: vec2(start + len, y + wide) }
             };
+            let clip = ui.clip;
+            ui.clip = clip.intersect(view);
             let r = ui.interact(id.with(("bar", a)), hit, Sense::Drag);
+            ui.clip = clip;
             let p0 = if a == 1 { ui.ctx.input.press_origin.y } else { ui.ctx.input.press_origin.x };
             if r.pressed {
                 ax.grab = p0 - start;
@@ -683,6 +691,37 @@ mod tests {
             });
             ctx.end_frame();
         }
+    }
+
+    #[test]
+    fn the_bar_leaves_the_buttons_beside_it_to_the_finger() {
+        use crate::input::Event;
+        use crate::platform::Idiom;
+        let mut ctx = Context::new();
+        ctx.theme.idiom = Idiom::Touch;
+        // As far from the edge as the button at the end of a row of a phone.
+        let button = rect(340.0, 20.0, 36.0, 36.0);
+        let mut clicks = 0;
+        let mut frame = |t: usize, events: &[Event]| {
+            ctx.begin_frame(vec2(400.0, 300.0), 1.0, t as f64 / 60.0, events);
+            region(&mut ctx, "page", rect(0.0, 0.0, 400.0, 300.0), |ui| {
+                ScrollArea::new().id("long").show(ui, |ui| {
+                    let id = ui.make_id("button");
+                    clicks += ui.interact(id, button, Sense::Click).clicked as u32;
+                    for _ in 0..60 {
+                        ui.label("Row");
+                    }
+                });
+            });
+            ctx.end_frame();
+        };
+        for t in 0..4 {
+            frame(t, &[]);
+        }
+        frame(4, &[Event::PointerMoved(vec2(372.0, 38.0)), Event::TouchDown]);
+        frame(5, &[Event::PointerUp]);
+        frame(6, &[Event::PointerLeft]);
+        assert_eq!(clicks, 1);
     }
 
     #[test]
