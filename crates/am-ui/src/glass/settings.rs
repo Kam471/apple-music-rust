@@ -548,6 +548,10 @@ impl GlassApp {
                     let at = place + vec2(width - layout.size.x, (CONTROL - layout.size.y) * 0.5);
                     ui.painter().text(at, &layout, soft);
                 });
+                let text = tr("News, help and ideas, together with those who make the app.");
+                if button(ui, tr("Discord Server"), text, tr("Join")) {
+                    self.send(Message::OpenLink(super::community::SERVER.into()));
+                }
                 if button(ui, "GitHub", "cheditx/apple-music-rust", tr("Open")) {
                     self.send(Message::OpenLink(env!("CARGO_PKG_REPOSITORY").into()));
                 }
@@ -723,13 +727,22 @@ impl GlassApp {
             if let Some(index) = choice(ui, tr("Window Buttons"), text, on.unwrap_or(0), &labels) {
                 self.send(Message::SetWindowButtons(styles[index]));
             }
-            // Elsewhere, and with its own frame, the system shapes the window.
-            if cfg!(windows) && chosen != WindowButtons::System {
+            // With its own frame, Windows and Linux shape the window.
+            if cfg!(any(windows, target_os = "linux")) && chosen != WindowButtons::System {
                 let all = [Corners::Round, Corners::Soft, Corners::Square];
                 let on = all.iter().position(|corners| *corners == config.ui.corners);
+                let fallback = all
+                    .iter()
+                    .position(|corners| *corners == Corners::default())
+                    .unwrap_or(0);
                 let labels = [tr("Round"), tr("Soft"), tr("Square")];
-                if let Some(index) = choice(ui, tr("Window Corners"), "", on.unwrap_or(0), &labels)
-                {
+                if let Some(index) = choice(
+                    ui,
+                    tr("Window Corners"),
+                    "",
+                    on.unwrap_or(fallback),
+                    &labels,
+                ) {
                     self.send(Message::SetCorners(all[index]));
                 }
             }
@@ -806,7 +819,7 @@ impl GlassApp {
         }
         let mut layout_idx = usize::from(shown.layout == MiniLayout::Strip);
         let layout_labels = [tr("Card"), tr("Compact Strip")];
-        row(ui, tr("Layout"), "", WIDTH, |ui, width| {
+        row(ui, tr("Layout|mini player"), "", WIDTH, |ui, width| {
             ui.add(Segmented::new(&mut layout_idx, &layout_labels).width(width));
         });
         new.layout = [MiniLayout::Card, MiniLayout::Strip][layout_idx];

@@ -109,6 +109,18 @@ fn listening_payload_is_configurable_and_truncates_on_character_boundaries() {
 }
 
 #[test]
+fn a_title_of_one_character_is_padded_for_discord() {
+    let mut song = track("1");
+    song.title = " 愛 ".into();
+    let config = DiscordConfig::default();
+    let sent = activity(&song, &config, "us", false, None);
+    assert_eq!(sent["details"], "愛\u{200B}");
+    song.title = "7/11".into();
+    let sent = activity(&song, &config, "us", false, None);
+    assert_eq!(sent["details"], "7/11");
+}
+
+#[test]
 fn library_identifiers_and_nonpublic_images_never_leave_the_player() {
     let mut song = track("i.private");
     for src in [

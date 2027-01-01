@@ -349,7 +349,15 @@ impl GlassApp {
         let style = TextStyle::new(size).weight(Weight::Semibold);
         let color = crate::song_tone::text(ui.surface.text_color());
         let segments = [marquee::Segment::plain(title)];
-        marquee::line(ui, "player-title", area, &segments, &style, color, centred);
+        marquee::line(
+            ui,
+            "player-title",
+            area,
+            &segments,
+            (&style, color),
+            centred,
+            app.transport,
+        );
         if let Some(track) = app.now.clone() {
             let response = ui.interact(ui.make_id("player-track-menu"), area, Sense::Click);
             if response.secondary_clicked || ui.ctx.popup_open(response.id.with("ctx")) {
@@ -376,14 +384,41 @@ impl GlassApp {
         } else {
             caption(ui)
         };
+        self.credits(ui, app, key, area, (&style, color), centred, true);
+    }
+
+    /// The artists of the song, and its album when `album` says so, each of
+    /// which leads to its page.
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn credits(
+        &mut self,
+        ui: &mut Ui,
+        app: &App,
+        key: &str,
+        area: Rect,
+        (style, color): (&TextStyle, Color),
+        centred: bool,
+        album: bool,
+    ) {
+        let draw = |ui: &mut Ui, segments: &[marquee::Segment]| {
+            marquee::line(
+                ui,
+                key,
+                area,
+                segments,
+                (style, color),
+                centred,
+                app.transport,
+            )
+        };
         let Some(track) = app.now.as_ref() else {
             let segments = [marquee::Segment::plain(tr("Choose a song to start"))];
-            marquee::line(ui, key, area, &segments, &style, color, centred);
+            draw(ui, &segments);
             return;
         };
         if app.is_mixing() {
             let playing = app.transport == am_audio::Transport::Playing;
-            mixing(ui, area, size, centred, app.mix_bpm(), playing);
+            mixing(ui, area, style.size, centred, app.mix_bpm(), playing);
             return;
         }
         let links = app.links_for(track);
@@ -401,7 +436,7 @@ impl GlassApp {
         if app.on_radio() {
             // What the show is about, which leads to no artist.
             let segments = [marquee::Segment::plain(&track.artist)];
-            marquee::line(ui, key, area, &segments, &style, color, centred);
+            draw(ui, &segments);
             return;
         }
         let mut segments = Vec::new();
@@ -420,7 +455,7 @@ impl GlassApp {
             }));
             segments.push(marquee::Segment::link(name));
         }
-        if !track.album.is_empty() {
+        if album && !track.album.is_empty() {
             segments.push(marquee::Segment::plain(" \u{2014} "));
             targets.push(None);
             let album = links.and_then(|links| links.album.clone()).or_else(|| {
@@ -432,7 +467,7 @@ impl GlassApp {
             });
             targets.push(album.map(Message::OpenAlbum));
         }
-        if let Some(index) = marquee::line(ui, key, area, &segments, &style, color, centred) {
+        if let Some(index) = draw(ui, &segments) {
             if let Some(message) = targets.swap_remove(index) {
                 self.send(message);
             }
@@ -454,6 +489,9 @@ impl GlassApp {
         } else {
             ui.surface.tertiary_color()
         };
+        if response.hovered && track.is_some() {
+            hover_circle(ui, area);
+        }
         ui.painter().icon(area.center(), 17.0, Icon::Heart, color);
         ui.focus_ring(response.id, area, Corner::Capsule);
         if response.clicked {
@@ -711,7 +749,7 @@ impl GlassApp {
 }
 
 /// Keep the last second visible until playback actually ends.
-fn time_left(duration: u64, position: u64) -> String {
+pub(super) fn time_left(duration: u64, position: u64) -> String {
     let seconds = duration.saturating_sub(position).div_ceil(1000);
     format!("−{}:{:02}", seconds / 60, seconds % 60)
 }
@@ -797,10 +835,30 @@ fn mode_button(ui: &mut Ui, key: &str, name: &str, mode: Mode) -> bool {
     controls::accessible(ui, &response, name, true);
     if response.hovered {
         tooltip(ui.ctx, response.id, area, name);
+        if !mode.active() {
+            hover_circle(ui, area);
+        }
     }
-    mode.draw(ui, id, area.shrink(2.0), 31.0);
+    let plate = switched_plate(area, response.hovered);
+    mode.draw_on(ui, id, plate, 31.0, response.hovered);
     ui.focus_ring(response.id, area, Corner::Capsule);
     response.clicked
+}
+
+/// The round light under a button of the bar that the pointer is on.
+fn hover_circle(ui: &mut Ui, area: Rect) {
+    let fill = ui.surface.fill_color();
+    ui.painter().fill(area, Corner::Capsule, fill);
+}
+
+/// The plate behind a button that is switched on. It takes the shape of
+/// [`hover_circle`] under the pointer.
+fn switched_plate(area: Rect, hovered: bool) -> (Rect, Corner) {
+    if hovered {
+        (area, Corner::Capsule)
+    } else {
+        (area.shrink(2.0), Corner::Radius(8.0))
+    }
 }
 
 /// A bare icon that lights up under the pointer. Returns whether it was clicked.
@@ -838,19 +896,21 @@ fn disclosure(ui: &mut Ui, name: &str, icon: Icon, open: bool) -> Response {
     } else {
         (press.rect, press.scale)
     };
-    let (fill, ink) = if open {
-        if ui.surface.darkness() >= 0.5 {
+    let ink = if open {
+        let (fill, ink) = if ui.surface.darkness() >= 0.5 {
             (Color::WHITE, Color::BLACK)
         } else {
             (Color::BLACK, Color::WHITE)
-        }
+        };
+        let (plate, corner) = switched_plate(bounds, response.hovered);
+        ui.painter().fill(plate, corner, fill);
+        ink
     } else {
-        (
-            ui.surface.text_color().alpha(0.1 * press.hover),
-            crate::song_tone::text(ui.surface.text_color()),
-        )
+        if response.hovered {
+            hover_circle(ui, bounds);
+        }
+        crate::song_tone::text(ui.surface.text_color())
     };
-    ui.painter().fill(bounds.shrink(2.0), 8.0, fill);
     ui.painter().icon(bounds.center(), 17.0 * scale, icon, ink);
     ui.focus_ring(id, area, Corner::Capsule);
     response
@@ -865,8 +925,7 @@ pub(super) fn bare_button(ui: &mut Ui, name: &str, enabled: bool) -> (Rect, Colo
     controls::accessible(ui, &response, name, enabled);
     let chosen = ui.ctx.remote && ui.ctx.shows_focus(response.id);
     if enabled && (response.hovered || chosen) {
-        let fill = ui.surface.fill_color();
-        ui.painter().fill(area, Corner::Capsule, fill);
+        hover_circle(ui, area);
     }
     let color = if enabled {
         crate::song_tone::text(ui.surface.text_color())

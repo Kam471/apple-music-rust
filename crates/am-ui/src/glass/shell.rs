@@ -4,7 +4,7 @@ use crate::lang::tr;
 use rust_glass::prelude::*;
 use std::collections::{BTreeSet, HashSet};
 
-use super::{logo, GlassApp, PlaylistDeletion};
+use super::{logo, traffic_lights, GlassApp, PlaylistDeletion};
 use crate::chrome::TITLE_BAR;
 use crate::theme::{self, colors, sidebar_width};
 use crate::widgets;
@@ -157,8 +157,34 @@ fn layout<'a>(entries: &'a [Entry<'a>]) -> impl Iterator<Item = (&'a Entry<'a>, 
 fn selected(app: &App, screen: &Screen) -> bool {
     match screen {
         Screen::Playlist(id) => app.showing_playlist(id),
+        Screen::History if app.screen == Screen::ListeningCalendar => true,
         _ => *screen == app.screen,
     }
+}
+
+/// The row to light: the page on screen or, in the macOS 27 look, the one it was
+/// opened from when it has no row of its own. A pinned playlist is also in its
+/// folder: the first row wins.
+fn lit(app: &App, entries: &[Entry<'_>]) -> Option<usize> {
+    let find = |wanted: &dyn Fn(&Screen) -> bool| {
+        layout(entries).position(|(entry, height)| {
+            height > 0.0 && matches!(entry, Entry::Item { screen, .. } if wanted(screen))
+        })
+    };
+    find(&|screen| selected(app, screen)).or_else(|| {
+        // These never have a row: no need to look for one.
+        let rowless = |page: &Screen| {
+            matches!(
+                page,
+                Screen::Album(_) | Screen::Artist(_) | Screen::DownloadedGroup(_)
+            )
+        };
+        let inside =
+            theme::golden() && (rowless(&app.screen) || matches!(app.screen, Screen::Playlist(_)));
+        let opened = |page: &Screen| find(&|screen| screen == page);
+        let pages = app.history.iter().rev().filter(|_| inside);
+        pages.filter(|page| !rowless(page)).find_map(opened)
+    })
 }
 
 fn entries<'a>(ctx: &mut Context, app: &'a App, open: &HashSet<String>) -> Vec<Entry<'a>> {
@@ -463,13 +489,10 @@ impl GlassApp {
         let mut offset = 0.0;
         let mut target = None;
         let mut moving = false;
-        for (entry, height) in layout(entries) {
+        let lit = lit(app, entries);
+        for (index, (entry, height)) in layout(entries).enumerate() {
             moving |= matches!(entry, Entry::Header(_, t) if *t > 0.0 && *t < 1.0);
-            // A pinned playlist is also in its folder: the first row wins.
-            if height > 0.0
-                && target.is_none()
-                && matches!(entry, Entry::Item { screen, .. } if selected(app,screen))
-            {
+            if lit == Some(index) {
                 target = Some((offset, height));
             }
             offset += height;
@@ -569,7 +592,7 @@ impl GlassApp {
                     ui.ctx.access_label(response.id, title.as_str());
                     if response.hovered {
                         ui.painter()
-                            .fill(row, Corner::Radius(8.0), selection.alpha(0.45));
+                            .fill(row, Corner::Radius(8.0), selection.fade(0.45));
                     }
                     let left = row.min.x + INDENT * (*depth).min(DEEPEST) as f32;
                     if golden {
@@ -636,10 +659,10 @@ impl GlassApp {
                     }
                     ui.ctx.access_label(response.id, title.as_str());
                     if row.intersects(&ui.clip) {
-                        let selected = selected(app, screen);
+                        let selected = lit == Some(index);
                         if response.hovered && !selected {
                             ui.painter()
-                                .fill(row, Corner::Radius(8.0), selection.alpha(0.45));
+                                .fill(row, Corner::Radius(8.0), selection.fade(0.45));
                         }
                         let tint = if selected {
                             crate::song_tone::accent(colors::SYSTEM_BLUE)
@@ -919,9 +942,9 @@ impl GlassApp {
         let (left, right) = title_insets(self.window_buttons);
         let left = left.max(taken);
         let drag = rect(left, 0.0, (width - left - right).max(0.0), TITLE_BAR);
-        let dots = rect(12.0, 10.0, 64.0, 20.0);
         if drag.contains(pointer)
-            && (self.window_buttons != WindowButtons::Mac || !dots.contains(pointer))
+            && (self.window_buttons != WindowButtons::Mac
+                || !traffic_lights::GROUP.contains(pointer))
         {
             if ctx.input.double_clicked {
                 self.window_maximized = !self.window_maximized;
@@ -943,6 +966,11 @@ impl GlassApp {
         if let Some(window) = self.window {
             window.set_frame(corner_radius(corners), system);
         }
+        ctx.window_corner = shown_corner_radius(
+            corners,
+            system,
+            self.window_maximized || self.fills_screen() || self.video.full,
+        );
         if system != (self.window_buttons == WindowButtons::System) {
             ctx.set_window_decorations(system);
         }
@@ -983,7 +1011,7 @@ impl GlassApp {
         let width = ctx.screen.width();
         let layer = ctx.layer(Id::new("window-buttons"), order);
         let place = match style {
-            WindowButtons::Mac => rect(12.0, 10.0, 70.0, 20.0),
+            WindowButtons::Mac => traffic_lights::GROUP,
             _ => rect(width - 3.0 * CAPTION.x, 0.0, 3.0 * CAPTION.x, CAPTION.y),
         };
         let mut ui = Ui::new(ctx, layer, Id::new("window-buttons"), place);
@@ -997,15 +1025,15 @@ impl GlassApp {
         } else {
             tr("Maximise")
         };
+        let ink = if on_dark || self.big_player.risen {
+            Color::WHITE
+        } else {
+            Color::BLACK
+        };
         ui.scope(|ui| {
             if style == WindowButtons::Mac {
-                chosen = mac_buttons(ui, restore, maximized);
+                chosen = traffic_lights::traffic_lights(ui, restore, maximized, ink);
             } else {
-                let ink = if on_dark || self.big_player.risen {
-                    Color::WHITE
-                } else {
-                    Color::BLACK
-                };
                 // In the order of Windows: the one that closes is last.
                 chosen = caption_buttons(ui, place, restore, maximized, ink);
             }
@@ -1033,8 +1061,8 @@ impl GlassApp {
 /// Size of one of the buttons drawn as Windows does.
 const CAPTION: Vec2 = vec2(46.0, 32.0);
 
-#[derive(Clone, Copy)]
-enum Pressed {
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) enum Pressed {
     Close,
     Minimise,
     Maximise,
@@ -1058,6 +1086,16 @@ pub(super) fn corner_radius(corners: Corners) -> u32 {
     }
 }
 
+/// Radius the Linux window actually draws. Windows clips with a region
+/// instead, and a filled or system-framed window stays square.
+pub(super) fn shown_corner_radius(corners: Corners, system: bool, filled: bool) -> f32 {
+    if !cfg!(target_os = "linux") || system || filled {
+        0.0
+    } else {
+        corner_radius(corners) as f32
+    }
+}
+
 /// Widths at the two ends of the title strip that do not drag the window: the
 /// window buttons.
 pub(super) fn title_insets(buttons: WindowButtons) -> (f32, f32) {
@@ -1066,66 +1104,6 @@ pub(super) fn title_insets(buttons: WindowButtons) -> (f32, f32) {
         WindowButtons::Windows => (0.0, 3.0 * CAPTION.x),
         WindowButtons::System => (0.0, 0.0),
     }
-}
-
-/// The three dots at the top left.
-fn mac_buttons(ui: &mut Ui, restore: &str, maximized: bool) -> Option<Pressed> {
-    let buttons = [
-        (
-            Pressed::Close,
-            tr("Close"),
-            Color::hex(0xFF5F57),
-            Icon::Close,
-        ),
-        (
-            Pressed::Minimise,
-            tr("Minimise"),
-            Color::hex(0xFEBC2E),
-            Icon::Minus,
-        ),
-        (
-            Pressed::Maximise,
-            restore,
-            Color::hex(0x28C840),
-            if maximized {
-                Icon::ChevronsUpDown
-            } else {
-                Icon::Plus
-            },
-        ),
-    ];
-    let group = rect(12.0, 10.0, 64.0, 20.0);
-    let group_hovered = ui
-        .ctx
-        .input
-        .pointer
-        .is_some_and(|pointer| group.contains(pointer));
-    let mut chosen = None;
-    for (index, (button, name, color, icon)) in buttons.into_iter().enumerate() {
-        let area = rect(12.0 + index as f32 * 22.0, 10.0, 20.0, 20.0);
-        let id = ui.make_id(("window-button", index));
-        let response = ui.interact(id, area, Sense::Click);
-        ui.ctx.focusable(response.id);
-        ui.ctx.access_label(response.id, name);
-        let pressed = ui
-            .ctx
-            .animate_bool(response.id, response.held, Tuning::PRESS);
-        let dot = Rect::from_center_size(area.center(), vec2(13.0, 13.0));
-        ui.painter().fill(
-            dot,
-            Corner::Capsule,
-            color.lerp(Color::hex(0x000000), pressed * 0.3),
-        );
-        if group_hovered {
-            ui.painter()
-                .icon(area.center(), 10.0, icon, Color::rgba(0.0, 0.0, 0.0, 0.65));
-        }
-        ui.focus_ring(response.id, area, Corner::Capsule);
-        if response.clicked {
-            chosen = Some(button);
-        }
-    }
-    chosen
 }
 
 /// Minimise, maximise and close at the top right, as Windows draws them.
@@ -1197,6 +1175,52 @@ fn caption_buttons(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn an_album_lights_the_page_it_was_opened_from() {
+        let services = crate::glass::preview_tests::services().await;
+        let (mut app, _) = App::new(services.clone());
+        app.history = vec![Screen::Home, Screen::Albums, Screen::Artist("1".into())];
+        let row = |app: &App| {
+            let entries = entries(&mut Context::new(), app, &HashSet::new());
+            lit(app, &entries).map(|index| match &entries[index] {
+                Entry::Item { screen, .. } => screen.clone(),
+                _ => panic!("not a page"),
+            })
+        };
+        app.screen = Screen::Album("1".into());
+        assert_eq!(row(&app), None);
+        theme::set_interface(am_config::InterfaceStyle::Golden);
+        assert_eq!(row(&app), Some(Screen::Albums));
+        // A page that is not part of another one lights nothing.
+        app.screen = Screen::Diagnostics;
+        assert_eq!(row(&app), None);
+        app.screen = Screen::Home;
+        assert_eq!(row(&app), Some(Screen::Home));
+        theme::set_interface(am_config::InterfaceStyle::Classic);
+        services.engine.shutdown();
+    }
+
+    #[test]
+    fn window_corner_radius_matches_the_setting() {
+        assert_eq!(corner_radius(Corners::Round), 14);
+        assert_eq!(corner_radius(Corners::Soft), 8);
+        assert_eq!(corner_radius(Corners::Square), 0);
+    }
+
+    #[test]
+    fn linux_rounds_the_window_unless_it_fills_the_screen() {
+        let round = shown_corner_radius(Corners::Round, false, false);
+        if cfg!(target_os = "linux") {
+            assert_eq!(round, 14.0);
+            assert_eq!(shown_corner_radius(Corners::Soft, false, false), 8.0);
+            assert_eq!(shown_corner_radius(Corners::Square, false, false), 0.0);
+            assert_eq!(shown_corner_radius(Corners::Round, true, false), 0.0);
+            assert_eq!(shown_corner_radius(Corners::Round, false, true), 0.0);
+        } else {
+            assert_eq!(round, 0.0);
+        }
+    }
 
     #[test]
     fn nested_folder_members_share_one_lazy_lookup() {
@@ -1298,6 +1322,7 @@ mod tests {
             drop(app.playlists_loaded(Ok(cloud.clone())));
             drop(
                 app.update_playlist_edit(crate::playlist_edit::PlaylistEdit::DeletedLocal {
+                    login: app.library_cache.login,
                     playlist: "db:17".into(),
                     cloud_id: Some("p.1".into()),
                     result: Ok(()),

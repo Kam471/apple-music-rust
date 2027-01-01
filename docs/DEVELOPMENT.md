@@ -39,7 +39,8 @@ bash scripts/package-linux.sh deb target/release/apple-music-rust linux-x64   # 
 
 SQLite is bundled. `rust-glass` is a local copy in `vendor/`, chosen by `[patch.crates-io]` in
 `Cargo.toml`. Fonts placed in `assets/fonts/` are compiled into the program. Without San
-Francisco there or on the system, `crates/am-ui/src/apple_fonts.rs` takes it from Apple.
+Francisco there or on the system, `am-fonts` downloads and unpacks it. The interface in
+`am-ui` chooses and renders the fonts. Run `cargo test -p am-fonts` to check unpacking offline.
 
 `am_config::Paths::resolve()` decides where everything lives:
 
@@ -72,13 +73,21 @@ from inside the app. `vendor/` holds local copies of the libraries that leave tv
 
 ## Updates
 
-At start, and every five minutes, `crates/am-ui/src/update.rs` asks GitHub for the latest release of
+At start, and every half hour, `crates/am-ui/src/update.rs` asks GitHub for the latest release of
 the repository named in `Cargo.toml`. A newer version is offered with *Install Now* or *Remind Me
 Later* (a day; a later version asks again at once). The button in the settings asks on demand.
 
 - On Windows the program downloads `apple-music-rust-windows-<arch>.exe` beside itself, checks it
   against the SHA-256 digest GitHub gives, takes the place of the running file and restarts. On
   Linux and macOS the page of the release is opened.
+- The download waits beside the program under a name that can't be guessed, and is never written
+  over a file already there.
+- `packaging/windows/installer.iss` makes `apple-music-rust-windows-<arch>-setup.exe` with Inno Setup.
+  It installs for one user in `%LOCALAPPDATA%\Programs`, where the program can replace itself. At start
+  `installed.rs` writes the version in *Installed apps* again. The updates look for the exact name of
+  the standalone program, so never give that name to the installer.
+- The workflow attests where the files come from (`gh attestation verify`). The app doesn't check
+  it: that, or a signature of ours, still has to be done.
 - Only the program file changes: settings, database, session, logs and downloads are left alone.
 - The releases must be public, because the app carries no token.
 - To publish one, raise `version` in `Cargo.toml` and push a tag `v<version>`.
@@ -222,6 +231,12 @@ The registered application's name is set in the portal and
 [buttons appear only to other people](https://docs.discord.com/developers/discord-social-sdk/development-guides/setting-rich-presence#setting-buttons).
 Run `cargo test -p am-ui --lib discord` for in-memory IPC and privacy tests.
 
+**`[connect]`**
+
+`enabled` is the control between devices of the same network. `local_programs` is a separate
+channel for programs on this computer, described in [LOCAL_CONTROL.md](LOCAL_CONTROL.md). Both are
+off by default.
+
 **`[ui]`**
 
 | Key | Default | Meaning |
@@ -355,10 +370,11 @@ Dependencies only point down: no crate knows about the ones above it.
 ```text
 am-app
  └── am-ui
-      └── am-catalog ──> am-applemusic ──> am-auth ──> am-fps
-           ├── am-cloudsync
-           ├── am-local ──> am-meta
-           └── am-db
+      ├── am-catalog ──> am-applemusic ──> am-auth ──> am-fps
+      │    ├── am-cloudsync
+      │    ├── am-local ──> am-meta
+      │    └── am-db
+      ├── am-fonts
       └── am-audio ──> am-output
            └── am-automix ──> am-analysis
 am-core and am-config are used everywhere
@@ -380,6 +396,7 @@ am-core and am-config are used everywhere
 | `am-local`, `am-meta` | local files, tags and covers |
 | `am-connect` | pairing, remote control and handoff between devices of the same network |
 | `am-platform` | what differs between systems |
+| `am-fonts` | download and unpack the optional interface font |
 | `am-ui` | the interface, on `rust-glass` |
 | `am-app` | the program: arguments, runtime, wiring |
 | `am-tests` | tests across crates |

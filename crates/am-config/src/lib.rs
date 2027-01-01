@@ -482,14 +482,24 @@ pub enum WindowButtons {
     System,
 }
 
-/// The corners of the window on Windows.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+/// The corners of the window on Windows and Linux.
+/// Windows starts on Round. Linux starts on Square, the look it already has.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum Corners {
-    #[default]
     Round,
     Soft,
     Square,
+}
+
+impl Default for Corners {
+    fn default() -> Self {
+        if cfg!(target_os = "linux") {
+            Self::Square
+        } else {
+            Self::Round
+        }
+    }
 }
 
 /// Distance travelled per step on a mouse wheel.
@@ -1012,6 +1022,10 @@ pub struct ConnectConfig {
     /// 0 for any free one.
     #[serde(skip_serializing_if = "is_zero_u16")]
     pub port: u16,
+    /// Other programs of the same user on this computer can see and change the
+    /// favourite and start playlists. Apart from `enabled`: no network.
+    #[serde(skip_serializing_if = "is_off")]
+    pub local_programs: bool,
 }
 
 /// Whole configuration document.
@@ -1304,6 +1318,19 @@ mod tests {
         assert!(!cfg.apple_music.clone().normalized().1);
         assert_eq!(cfg.audio.equalizer_preset, EqualizerPreset::None);
         assert_eq!(cfg.audio.volume_step, 0.05);
+    }
+
+    #[test]
+    fn linux_starts_with_square_window_corners() {
+        let cfg = Config::default();
+        if cfg!(target_os = "linux") {
+            assert_eq!(cfg.ui.corners, Corners::Square);
+        } else {
+            assert_eq!(cfg.ui.corners, Corners::Round);
+        }
+        let older: Config = toml::from_str("[ui]").expect("older config");
+        assert_eq!(older.ui.corners, Corners::default());
+        assert!(!toml::to_string(&cfg).expect("save").contains("corners"));
     }
 
     #[test]
