@@ -13,10 +13,11 @@ impl GlassApp {
     pub(super) fn follow_tray(&mut self, ctx: &mut Context) {
         let (shown, orders) = tray::take();
         if let Some(shown) = shown {
+            let leaving = shown.leaving;
             tray::apply(shown);
             // An update waits for the app to close, and a hidden window draws
             // no frame to do it.
-            if shown.leaving && tray::hidden() {
+            if leaving && tray::hidden() {
                 ctx.close_window();
             }
         }
