@@ -1714,6 +1714,7 @@ impl GlassApp {
 
     fn handle_keyboard(&self, ctx: &mut Context) {
         self.reveal_playing(ctx);
+        self.queue_edit_shortcut(ctx);
         use rust_glass::input::Key;
         if take_command(&mut ctx.input, Key::Char(',')) {
             self.send(Message::Navigate(Screen::Settings));

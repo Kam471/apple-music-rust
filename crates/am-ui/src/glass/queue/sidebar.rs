@@ -1,6 +1,6 @@
 //! A second scroll area, independent of navigation and playlist drags.
 use super::{page_key, App, GlassApp, Message, TrackDrag, ROW};
-use crate::{chrome::TITLE_BAR, lang::tr, theme::colors, widgets};
+use crate::{chrome::TITLE_BAR, lang::tr, theme::colors};
 use rust_glass::prelude::*;
 use rust_glass::widgets::{
     scroll::{scroll_offset, set_scroll_offset},
@@ -248,7 +248,7 @@ impl GlassApp {
                 if self.queue_sidebar.tab == 1 {
                     self.queue_sidebar.drag = None;
                     self.side_history(ui, app);
-                } else if app.upcoming().is_empty() {
+                } else if app.upcoming().is_empty() && app.queue_history.is_empty() {
                     self.queue_sidebar.drag = None;
                     empty(ui, tr("No upcoming songs."));
                 } else {
@@ -268,18 +268,19 @@ impl GlassApp {
         self.queue_modes(ui, app);
         ui.space(14.0);
         let line = ui.allocate(vec2(ui.available_width(), 28.0));
+        let buttons = self.queue_actions(ui, app, line);
         let ink = ui.surface.secondary_color();
         let count = super::super::playlists::track_count(tracks.len());
-        let count = widgets::fitted(&count, line.width() * 0.52, 13.5);
-        widgets::text(
-            ui,
-            line.min + vec2(0.0, 3.0),
-            &count,
-            13.5,
-            Weight::Semibold,
-            ink,
-        );
-        self.clear_button(ui, app, line);
+        let style = TextStyle::new(13.5)
+            .weight(Weight::Semibold)
+            .truncate((line.width() - buttons).max(0.0));
+        let count = ui.layout_text(&count, &style);
+        ui.painter().text(line.min + vec2(0.0, 3.0), &count, ink);
+        if tracks.is_empty() {
+            self.track_drag = None;
+            empty(ui, tr("No upcoming songs."));
+            return;
+        }
         ui.space(6.0);
         self.drag_rows.clear();
         if let Some(drag) = &mut self.track_drag {
