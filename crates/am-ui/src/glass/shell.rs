@@ -6,7 +6,7 @@ use std::collections::{BTreeSet, HashSet};
 
 use super::{logo, GlassApp, PlaylistDeletion};
 use crate::chrome::TITLE_BAR;
-use crate::theme::{colors, SIDEBAR_WIDTH};
+use crate::theme::{self, colors, sidebar_width};
 use crate::widgets;
 use crate::{App, Message, Screen, SidebarSection};
 use am_config::{Corners, WindowButtons};
@@ -14,6 +14,8 @@ use rust_glass::accessibility::Role;
 use rust_glass::input::Key;
 #[cfg(target_os = "linux")]
 use rust_glass::winit::window::ResizeDirection;
+
+mod golden;
 
 const ROW: f32 = 30.0;
 const HEADER: f32 = 34.0;
@@ -64,9 +66,25 @@ impl<'a> Entry<'a> {
 
     fn height(&self) -> f32 {
         match self {
-            Self::Header(..) => HEADER,
-            Self::Item { .. } | Self::Folder { .. } => ROW,
+            Self::Header(..) => header_height(),
+            Self::Item { .. } | Self::Folder { .. } => row_height(),
         }
+    }
+}
+
+fn row_height() -> f32 {
+    if theme::golden() {
+        golden::ROW
+    } else {
+        ROW
+    }
+}
+
+fn header_height() -> f32 {
+    if theme::golden() {
+        golden::HEADER
+    } else {
+        HEADER
     }
 }
 
@@ -123,8 +141,10 @@ fn layout<'a>(entries: &'a [Entry<'a>]) -> impl Iterator<Item = (&'a Entry<'a>, 
         .chunk_by(|_, next| !matches!(next, Entry::Header(..)))
         .flat_map(|group| {
             let mut remaining = match group[0] {
-                Entry::Header(_, fraction) => HEADER + ROW * (group.len() - 1) as f32 * fraction,
-                _ => ROW * group.len() as f32,
+                Entry::Header(_, fraction) => {
+                    header_height() + row_height() * (group.len() - 1) as f32 * fraction
+                }
+                _ => row_height() * group.len() as f32,
             };
             group.iter().map(move |entry| {
                 let height = remaining.min(entry.height());
@@ -171,6 +191,9 @@ fn entries<'a>(ctx: &mut Context, app: &'a App, open: &HashSet<String>) -> Vec<E
         Entry::item(Icon::Flash, tr("My Stations"), Screen::Stations),
         header(SidebarSection::Playlists),
     ];
+    if theme::golden() {
+        golden::arrange(&mut entries);
+    }
     // A closed section needn't sort playlists, walk folders or request covers.
     if matches!(entries.last(), Some(Entry::Header(_, 0.0))) {
         return entries;
@@ -239,6 +262,9 @@ fn entries<'a>(ctx: &mut Context, app: &'a App, open: &HashSet<String>) -> Vec<E
             .filter(|p| !is_pinned(&p.id.0) && !filed.contains(p.id.0.as_str()))
             .map(|p| row(p, 0)),
     );
+    if theme::golden() {
+        golden::plain_playlists(&mut entries);
+    }
     entries
 }
 
@@ -337,6 +363,7 @@ fn disclosure(ui: &mut Ui, center: Vec2, fraction: f32, ink: Color) {
 
 impl GlassApp {
     pub(super) fn draw_sidebar(&mut self, ctx: &mut Context, app: &App, height: f32) {
+        let width = sidebar_width();
         let (background, separator) = if app.dark {
             (colors::SIDEBAR_DARK, colors::SEPARATOR_DARK)
         } else {
@@ -345,17 +372,22 @@ impl GlassApp {
         {
             let mut painter = ctx.background();
             painter.fill(
-                rect(0.0, 0.0, SIDEBAR_WIDTH, height),
+                rect(0.0, 0.0, width, height),
                 Corner::Radius(0.0),
                 // Lets the light of the song through.
                 crate::song_tone::surface(background)
                     .fade(1.0 - 0.45 * crate::song_tone::strength()),
             );
             painter.fill(
-                rect(SIDEBAR_WIDTH, 0.0, 1.0, height),
+                rect(width, 0.0, 1.0, height),
                 Corner::Radius(0.0),
                 crate::song_tone::surface(separator),
             );
+        }
+
+        if theme::golden() {
+            self.draw_golden_sidebar(ctx, app, height);
+            return;
         }
 
         let logo_color = if app.dark {
@@ -370,7 +402,7 @@ impl GlassApp {
             WindowButtons::Windows => LOGO_INSET,
             _ => TITLE_BAR + 4.0,
         };
-        let place = rect(0.0, top, SIDEBAR_WIDTH, logo::HEIGHT + 8.0);
+        let place = rect(0.0, top, width, logo::HEIGHT + 8.0);
         // Above the picture of the lyrics page, which reaches under it.
         region(ctx, "sidebar-logo", place, |ui| {
             logo::draw(ui, vec2(LOGO_INSET, top), logo_color);
@@ -380,7 +412,7 @@ impl GlassApp {
         let entries = without_hidden(entries, &app.services.config.lock().ui.hidden_sidebar);
         // The native drag strip keeps its height even when the app scales down.
         let top = (top + logo::HEIGHT + 16.0).max(TITLE_BAR / ctx.zoom);
-        let list = rect(0.0, top, SIDEBAR_WIDTH, (height - top - FOOTER).max(ROW));
+        let list = rect(0.0, top, width, (height - top - FOOTER).max(ROW));
         region(ctx, "sidebar-list", list, |ui| {
             ui.spacing = 0.0;
             ScrollArea::new()
@@ -388,7 +420,7 @@ impl GlassApp {
                 .show(ui, |ui| self.draw_entries(ui, app, &entries));
         });
 
-        let footer = rect(0.0, height - FOOTER, SIDEBAR_WIDTH, FOOTER);
+        let footer = rect(0.0, height - FOOTER, width, FOOTER);
         region(ctx, "sidebar-footer", footer, |ui| {
             let account = [
                 Entry::item(Icon::User, tr("Account"), Screen::Account).cover(app.avatar()),
@@ -402,7 +434,10 @@ impl GlassApp {
     /// selected one.
     fn draw_entries(&mut self, ui: &mut Ui, app: &App, entries: &[Entry<'_>]) {
         let width = ui.available_width();
-        let (label, secondary, selection) = if app.dark {
+        let golden = theme::golden();
+        let (label, secondary, selection) = if golden {
+            golden::inks(app.dark)
+        } else if app.dark {
             (
                 colors::LABEL_DARK,
                 colors::LABEL_SECONDARY_DARK,
@@ -480,15 +515,21 @@ impl GlassApp {
                     } else {
                         secondary
                     };
-                    widgets::text(
-                        ui,
-                        vec2(row.min.x + 8.0, row.min.y + 14.0),
-                        &widgets::fitted(title, row.width() - 34.0, 12.0),
-                        12.0,
-                        Weight::Semibold,
-                        ink,
-                    );
-                    disclosure(ui, vec2(row.max.x - 14.0, row.min.y + 21.0), *fraction, ink);
+                    if golden {
+                        let shown = response.hovered || !expanded || ui.ctx.shows_focus(id);
+                        golden::header(ui, row, title, ink, shown.then_some(*fraction));
+                    } else {
+                        widgets::text(
+                            ui,
+                            vec2(row.min.x + 8.0, row.min.y + 14.0),
+                            &widgets::fitted(title, row.width() - 34.0, 12.0),
+                            12.0,
+                            Weight::Semibold,
+                            ink,
+                        );
+                        let mark = vec2(row.max.x - 14.0, row.min.y + 21.0);
+                        disclosure(ui, mark, *fraction, ink);
+                    }
                     let ring = rect(row.min.x, row.min.y + 8.0, row.width(), HEADER - 8.0);
                     ui.focus_ring(id, ring, Corner::Radius(8.0));
                     let mut toggle = response.clicked;
@@ -518,20 +559,27 @@ impl GlassApp {
                             .fill(row, Corner::Radius(8.0), selection.alpha(0.45));
                     }
                     let left = row.min.x + INDENT * (*depth).min(DEEPEST) as f32;
-                    ui.painter().icon(
-                        vec2(left + 18.0, row.center().y),
-                        16.0,
-                        Icon::Folder,
-                        secondary,
-                    );
-                    widgets::text(
-                        ui,
-                        vec2(left + 36.0, row.center().y - 9.0),
-                        &widgets::fitted(title, row.max.x - left - 62.0, 14.0),
-                        14.0,
-                        Weight::Regular,
-                        label,
-                    );
+                    if golden {
+                        let center = vec2(left + golden::ICON, row.center().y);
+                        let blue = golden::blue();
+                        ui.painter().icon(center, 17.0, Icon::Folder, blue);
+                        golden::name(ui, row, left, title, row.max.x - 26.0, false, label);
+                    } else {
+                        ui.painter().icon(
+                            vec2(left + 18.0, row.center().y),
+                            16.0,
+                            Icon::Folder,
+                            secondary,
+                        );
+                        widgets::text(
+                            ui,
+                            vec2(left + 36.0, row.center().y - 9.0),
+                            &widgets::fitted(title, row.max.x - left - 62.0, 14.0),
+                            14.0,
+                            Weight::Regular,
+                            label,
+                        );
+                    }
                     let arrow = if *open {
                         Icon::ChevronDown
                     } else {
@@ -576,6 +624,8 @@ impl GlassApp {
                             secondary
                         };
                         let cover = self.artwork(*artwork);
+                        // From the edge of the row to the middle of its icon.
+                        let middle = if golden { golden::ICON } else { 18.0 };
                         let pin_pending = match screen {
                             Screen::Playlist(pid) => app.pin_operation_pending(pid),
                             _ => false,
@@ -583,13 +633,13 @@ impl GlassApp {
                         if pin_pending {
                             widgets::draw_upload_badge(
                                 ui,
-                                vec2(left + 18.0, row.center().y),
+                                vec2(left + middle, row.center().y),
                                 widgets::UploadBadge::Uploading,
                             );
                         } else if let Some(image) = cover {
                             widgets::cover(
                                 ui,
-                                rect(left + 7.0, row.center().y - 11.0, 22.0, 22.0),
+                                rect(left + middle - 11.0, row.center().y - 11.0, 22.0, 22.0),
                                 Some(image),
                                 // The picture of a person is round.
                                 if *screen == Screen::Account {
@@ -600,7 +650,7 @@ impl GlassApp {
                                 app.dark,
                             );
                             if *icon == Icon::Pin {
-                                let pin = vec2(left + 27.0, row.center().y - 7.0);
+                                let pin = vec2(left + middle + 9.0, row.center().y - 7.0);
                                 ui.painter().fill(
                                     Rect::from_center_size(pin, Vec2::splat(14.0)),
                                     Corner::Capsule,
@@ -608,22 +658,30 @@ impl GlassApp {
                                 );
                                 ui.painter().icon(pin, 10.0, Icon::Pin, Color::WHITE);
                             }
+                        } else if golden {
+                            let center = vec2(left + middle, row.center().y);
+                            super::sidebar_icons::draw(ui, center, *icon, golden::blue());
                         } else {
                             ui.painter()
                                 .icon(vec2(left + 18.0, row.center().y), 16.0, *icon, tint);
                         }
-                        widgets::text(
-                            ui,
-                            vec2(left + 36.0, row.center().y - 9.0),
-                            &widgets::fitted(title, row.max.x - left - 44.0, 14.0),
-                            14.0,
-                            if selected {
-                                Weight::Semibold
-                            } else {
-                                Weight::Regular
-                            },
-                            label,
-                        );
+                        if golden {
+                            let end = row.max.x - 4.0;
+                            golden::name(ui, row, left, title, end, selected, label);
+                        } else {
+                            widgets::text(
+                                ui,
+                                vec2(left + 36.0, row.center().y - 9.0),
+                                &widgets::fitted(title, row.max.x - left - 44.0, 14.0),
+                                14.0,
+                                if selected {
+                                    Weight::Semibold
+                                } else {
+                                    Weight::Regular
+                                },
+                                label,
+                            );
+                        }
                     }
                     ui.focus_ring(response.id, row, Corner::Radius(8.0));
                     // The first press opens the page immediately. Require the same
@@ -1392,7 +1450,7 @@ mod disclosure_tests {
                     .iter()
                     .filter(|n| {
                         n.expanded.is_some()
-                            && n.rect.min.x < SIDEBAR_WIDTH
+                            && n.rect.min.x < sidebar_width()
                             && n.focusable
                             && sections.contains(&n.label.as_str())
                     })

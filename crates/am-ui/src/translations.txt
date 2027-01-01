@@ -14688,3 +14688,42 @@ ru В очереди нет песен.
 pt Nenhuma música na fila.
 ko 다음 재생할 노래가 없습니다.
 tr Sırada parça yok.
+
+Layout
+it Grafica
+zh-Hans 布局
+zh-Hant 佈局
+ja レイアウト
+es Diseño de la interfaz
+fr Disposition
+de Layout
+ru оформление
+pt Disposição
+ko 레이아웃
+tr Düzen
+
+Classic|layout
+it Classica
+zh-Hans 经典
+zh-Hant 經典
+ja クラシック
+es Clásico
+fr Classique
+de Klassisch
+ru классическое
+pt Clássica
+ko 클래식
+tr Klasik
+
+Of the sidebar and the player bar, in wide windows.
+it Della barra laterale e del player, nelle finestre larghe.
+zh-Hans 宽窗口中的边栏和播放栏。
+zh-Hant 寬視窗中的側邊欄和播放列。
+ja 幅の広いウインドウのサイドバーと再生バーに適用されます。
+es De la barra lateral y la barra de reproducción, en ventanas anchas.
+fr De la barre latérale et de la barre de lecture, dans les fenêtres larges.
+de Für Seitenleiste und Wiedergabeleiste in breiten Fenstern.
+ru боковой панели и панели воспроизведения в широких окнах.
+pt Da barra lateral e da barra de reprodução, em janelas largas.
+ko 넓은 윈도우의 사이드바와 재생 막대에 적용됩니다.
+tr Geniş pencerelerde kenar çubuğu ve oynatıcı çubuğu için.

@@ -63,9 +63,11 @@ impl App {
                     self.update(Message::SetAppearance(theme)),
                     self.update(Message::SetScale(ui.scale)),
                     self.update(Message::SetDesign(ui.design)),
+                    // The look first: the buttons belong to it.
+                    self.update(Message::SetInterface(ui.interface)),
                     self.update(Message::SetPlayerButtons {
                         immersive: false,
-                        buttons: ui.player_buttons,
+                        buttons: ui.bar_buttons(),
                     }),
                     self.update(Message::SetGlassClarity(ui.glass)),
                     self.update(Message::SetWindowButtons(ui.window_buttons)),
