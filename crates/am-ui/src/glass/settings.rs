@@ -313,6 +313,8 @@ fn keyboard_shortcuts(ui: &mut Ui) {
         shortcut(ui, tr("Switch to Mini Player"), "Ctrl + Shift + M");
         shortcut(ui, tr("Shuffle"), "S");
         shortcut(ui, tr("Repeat"), "R");
+        shortcut(ui, tr("Undo Queue Edit"), &format!("{command} + Z"));
+        shortcut(ui, tr("Redo Queue Edit"), &format!("{command} + Shift + Z"));
     });
     group(ui, tr("General"), |ui| {
         shortcut(ui, tr("Show Current Song"), &format!("{command} + L"));
