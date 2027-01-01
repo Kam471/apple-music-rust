@@ -2368,6 +2368,8 @@ pub fn run(services: Arc<Services>, link: Option<String>) -> Result<(), String> 
         // On Linux use the high-performance adapter. There is no frame cap: the
         // window follows the refresh rate of the monitor it is on.
         low_power: !cfg!(target_os = "linux"),
+        // Linux draws its own frame, so the corners need a transparent window.
+        transparent: cfg!(target_os = "linux"),
         ..Options::default()
     };
     tracing::info!("starting native event loop");

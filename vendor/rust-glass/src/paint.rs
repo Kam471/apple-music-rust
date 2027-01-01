@@ -176,6 +176,8 @@ pub(crate) struct DrawData {
     /// Keys of measured elements, in probe order.
     pub probes: Vec<(u64, [f32; 4])>,
     pub clear: [f32; 4],
+    /// Corner radius of the window, in physical pixels. `0` leaves it square.
+    pub corner: f32,
     pub light: [f32; 2],
     pub time: f32,
     pub ppp: f32,

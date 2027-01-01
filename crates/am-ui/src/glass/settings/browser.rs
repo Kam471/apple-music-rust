@@ -94,7 +94,8 @@ impl Hit {
             "Open links in this app" => cfg!(windows),
             "Window Buttons" => !cfg!(any(target_os = "android", target_os = "tvos")),
             "Window Corners" => {
-                cfg!(windows) && config.ui.window_buttons != am_config::WindowButtons::System
+                cfg!(any(windows, target_os = "linux"))
+                    && config.ui.window_buttons != am_config::WindowButtons::System
             }
             "Transparency" => config.ui.design != am_config::DesignStyle::Solid,
             "Fade Length" => config.audio.transition == am_config::Transition::Fade,
