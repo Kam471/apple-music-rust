@@ -142,6 +142,7 @@ mod search;
 mod settings;
 mod shell;
 mod side_buttons;
+mod sidebar_icons;
 mod smart_playlists;
 mod song_click;
 mod song_order;
@@ -1929,7 +1930,7 @@ impl AppTrait for GlassApp {
         // Only the page being drawn can have its rows reordered.
         self.drag_reorder = None;
         self.window_points = ctx.screen.size() * ctx.zoom;
-        let (scale, design, glass, buttons, corners, dock_queue) = {
+        let (scale, design, interface, glass, buttons, corners, dock_queue) = {
             let app = self.app.lock();
             let config = app.services.config.lock();
             let ui = &config.ui;
@@ -1937,6 +1938,7 @@ impl AppTrait for GlassApp {
             (
                 ui.scale,
                 ui.design,
+                ui.interface,
                 ui.glass,
                 ui.window_buttons,
                 ui.corners,
@@ -1961,6 +1963,7 @@ impl AppTrait for GlassApp {
             }
         }
         theme::set_style(design);
+        theme::set_interface(interface);
         ctx.theme.glass_tint = theme::glass_tint(glass);
         // Opaque surfaces don't change their words with what is behind them.
         ctx.theme.adaptive = !theme::solid();
@@ -2523,6 +2526,7 @@ pub(crate) mod preview_tests {
     mod artists;
     mod artwork_contrast;
     mod full_screen;
+    mod golden_look;
     mod mini;
     mod narrow_player;
     mod preferences;

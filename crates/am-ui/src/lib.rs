@@ -873,6 +873,7 @@ pub enum Message {
         buttons: am_config::PlayerButtons,
     },
     SetDesign(am_config::DesignStyle),
+    SetInterface(am_config::InterfaceStyle),
     SetGlassClarity(am_config::GlassClarity),
     SetWindowButtons(am_config::WindowButtons),
     SetMouseButtons(am_config::MouseButtons),
@@ -3987,10 +3988,11 @@ impl App {
                 if immersive {
                     config.ui.immersive_buttons = buttons;
                 } else {
-                    config.ui.player_buttons = buttons;
+                    config.ui.set_bar_buttons(buttons);
                 }
             }
             Message::SetDesign(design) => self.services.config.lock().ui.design = design,
+            Message::SetInterface(style) => self.services.config.lock().ui.interface = style,
             Message::SetGlassClarity(glass) => self.services.config.lock().ui.glass = glass,
             Message::SetWindowButtons(buttons) => {
                 self.services.config.lock().ui.window_buttons = buttons;

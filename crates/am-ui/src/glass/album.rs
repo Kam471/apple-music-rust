@@ -15,7 +15,7 @@ use super::playlists::{length, long_date, month_name, plain_text, track_count};
 use super::{icons, GlassApp};
 use crate::chrome::TITLE_BAR;
 use crate::collection_menu::CollectionMessage;
-use crate::theme::{colors, spacing, Metrics, SIDEBAR_WIDTH};
+use crate::theme::{colors, sidebar_width, spacing, Metrics};
 use crate::widgets;
 use crate::{glyphs, App, Message};
 
@@ -358,7 +358,11 @@ impl GlassApp {
         loading: bool,
     ) -> f32 {
         let screen = ui.ctx.screen;
-        let left = if metrics.sidebar { SIDEBAR_WIDTH } else { 0.0 };
+        let left = if metrics.sidebar {
+            sidebar_width()
+        } else {
+            0.0
+        };
         let width = metrics.content_x + metrics.content_width + spacing::XL - left;
         let side = width.min((screen.height() * 0.55).clamp(280.0, 520.0));
         let top = ui.next_pos().y - ABOVE;

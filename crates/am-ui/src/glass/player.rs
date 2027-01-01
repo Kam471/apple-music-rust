@@ -5,6 +5,7 @@ use rust_glass::geometry::lerp;
 use rust_glass::prelude::*;
 
 pub(super) mod controls;
+mod golden;
 pub(super) mod modes;
 
 use super::{icons, marquee, GlassApp};
@@ -17,6 +18,8 @@ use modes::Mode;
 
 /// Height of the controls inside the bar.
 const CONTROL: f32 = 32.0;
+/// Room for the elapsed time beside a scrubber.
+const TIME: f32 = 36.0;
 /// Rounding of the bar, a soft rectangle rather than a capsule.
 const BAR_RADIUS: f32 = 16.0;
 
@@ -81,7 +84,11 @@ impl GlassApp {
                 // The 54-point compact bar has no third line for the timeline,
                 // even at its maximum width.
                 if !metrics.compact && inner.width() >= 600.0 {
-                    self.player_wide(ui, app, inner);
+                    if theme::golden() {
+                        self.player_golden(ui, app, area);
+                    } else {
+                        self.player_wide(ui, app, inner);
+                    }
                 } else {
                     self.player_narrow(ui, app, inner);
                 }
@@ -497,14 +504,25 @@ impl GlassApp {
 
     /// Elapsed time, a thin scrubber and either the duration or the time left.
     pub(super) fn timeline(&mut self, ui: &mut Ui, app: &App, area: Rect) {
-        const TIME: f32 = 36.0;
         if app.on_air() {
             self.seeking = false;
             on_air(ui, area);
             return;
         }
+        let end = self.times(ui, app, area);
+        let bar = rect(
+            area.min.x + TIME,
+            area.min.y,
+            (area.width() - TIME - end).max(20.0),
+            area.height(),
+        );
+        self.scrubber(ui, app, bar, 3.0);
+    }
+
+    /// Elapsed time at the start of `area`, and at its end the duration or the
+    /// time left. Returns the room the latter takes.
+    fn times(&mut self, ui: &mut Ui, app: &App, area: Rect) -> f32 {
         let total = app.duration_ms();
-        let duration = total.unwrap_or(1).max(1) as f32;
         let position = app.position_ms();
         let secondary = caption(ui);
         let elapsed = am_platform::format_duration(app.now.as_ref().map(|_| position));
@@ -526,17 +544,24 @@ impl GlassApp {
         let layout = ui.layout_text(&text, &style);
         ui.painter()
             .text(vec2(area.max.x - layout.size.x, top), &layout, color);
+        end
+    }
 
-        let bar = rect(
-            area.min.x + TIME,
-            area.min.y,
-            (area.width() - TIME - end).max(20.0),
-            area.height(),
-        );
+    /// The line that shows the position in the song and moves it, `rest` thick
+    /// without the pointer. Returns whether the pointer is on it.
+    fn scrubber(&mut self, ui: &mut Ui, app: &App, bar: Rect, rest: f32) -> bool {
+        let duration = app.duration_ms().unwrap_or(1).max(1) as f32;
+        let position = app.position_ms();
         let fraction = position as f32 / duration;
-        let (held, value) = thin_bar(ui, "player-scrubber", bar, fraction, tr("Position"));
+        let (held, value) = thin_bar(ui, "player-scrubber", bar, fraction, tr("Position"), rest);
+        let active = ui
+            .ctx
+            .input
+            .pointer
+            .is_some_and(|pointer| bar.contains(pointer))
+            || held;
         if app.now.is_none() {
-            return;
+            return false;
         }
         // A drag target has no implicit accessibility node. Describe its
         // position in seconds. The player already handles Left and Right.
@@ -544,12 +569,14 @@ impl GlassApp {
             let id = ui.make_id("player-scrubber");
             if let Some(node) = ui.access(id, rust_glass::accessibility::Role::Slider, bar) {
                 let total = f64::from(duration) / 1000.0;
-                node.label(tr("Position")).value(&elapsed).numeric(
-                    (app.position_ms() as f64 / 1000.0).min(total),
-                    0.0,
-                    total,
-                    None,
-                );
+                node.label(tr("Position"))
+                    .value(am_platform::format_duration(Some(position)))
+                    .numeric(
+                        (app.position_ms() as f64 / 1000.0).min(total),
+                        0.0,
+                        total,
+                        None,
+                    );
             }
             ui.focusable(id);
             ui.focus_ring(id, bar, Corner::Capsule);
@@ -572,6 +599,7 @@ impl GlassApp {
             self.seeking = false;
             self.send(Message::SeekReleased);
         }
+        active
     }
 
     fn duration_button(
@@ -621,7 +649,7 @@ impl GlassApp {
         let playing = app.transport == am_audio::Transport::Playing;
         widgets::speaker(ui, icon.center(), 16.0, playing, app.volume, color);
         let area = ui.allocate(vec2(width, CONTROL));
-        let (_, value) = thin_bar(ui, "player-volume-bar", area, app.volume, tr("Volume"));
+        let (_, value) = thin_bar(ui, "player-volume-bar", area, app.volume, tr("Volume"), 3.0);
         if let Some(volume) = value.filter(|volume| (volume - app.volume).abs() > 0.001) {
             self.send(Message::SetVolume(volume));
         }
@@ -811,7 +839,14 @@ pub(super) fn bar_material(dark: bool, clear: f32) -> Material {
 
 /// A hairline that thickens and grows a knob under the pointer. Returns whether
 /// it is being held and, while it is, the fraction under the pointer.
-fn thin_bar(ui: &mut Ui, key: &str, area: Rect, fraction: f32, name: &str) -> (bool, Option<f32>) {
+fn thin_bar(
+    ui: &mut Ui,
+    key: &str,
+    area: Rect,
+    fraction: f32,
+    name: &str,
+    rest: f32,
+) -> (bool, Option<f32>) {
     let id = ui.make_id(key);
     let response = ui.interact(id, area, Sense::Drag);
     ui.ctx.access_label(response.id, name);
@@ -821,7 +856,7 @@ fn thin_bar(ui: &mut Ui, key: &str, area: Rect, fraction: f32, name: &str) -> (b
         .map(|pointer| ((pointer.x - area.min.x) / area.width().max(1.0)).clamp(0.0, 1.0));
     let active = response.hovered || response.held;
     let grow = ui.ctx.animate_bool(response.id, active, Tuning::SNAP);
-    let height = 3.0 + 2.0 * grow;
+    let height = lerp(rest, 5.0, grow);
     let track = rect(
         area.min.x,
         area.center().y - height * 0.5,
