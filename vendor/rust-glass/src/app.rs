@@ -889,9 +889,6 @@ impl<A: App> Host<A> {
             g.surface.configure(&g.gpu.device, &g.config);
         }
         let now = Instant::now();
-        self.next_frame = self.options.max_fps.map(|fps| {
-            now + Duration::from_secs_f64(1.0 / f64::from(fps.max(1)))
-        });
         let mut interval = 0.0;
         if self.was_animating {
             interval = (now - self.last).as_secs_f32() * 1000.0;
@@ -920,6 +917,8 @@ impl<A: App> Host<A> {
         let events = std::mem::take(&mut self.events);
         let time = (now - self.start).as_secs_f64();
         run_ui(&mut self.ctx, &mut self.app, &self.info, size, ppp, time, &events);
+        self.next_frame =
+            frame_interval(self.options.max_fps, self.ctx.frame_cap()).map(|wait| now + wait);
         if self.normal_window.is_none()
             && self.options.min_size.is_none()
             && let Some(min) = self.ctx.min_window_size()
@@ -1649,6 +1648,21 @@ impl<A: App> ApplicationHandler<HostEvent> for Host<A> {
             None => ControlFlow::Wait,
         });
     }
+}
+
+/// The shortest time from one frame to the next, from the limit of the window
+/// and that of the page it shows.
+fn frame_interval(window: Option<u32>, page: Option<u32>) -> Option<Duration> {
+    let fps = window.into_iter().chain(page).min()?;
+    Some(Duration::from_secs_f64(1.0 / f64::from(fps.max(1))))
+}
+
+#[test]
+fn the_lower_frame_limit_wins() {
+    let at = |fps: u32| Some(Duration::from_secs_f64(1.0 / f64::from(fps)));
+    assert_eq!(frame_interval(None, None), None);
+    assert_eq!(frame_interval(None, Some(60)), at(60));
+    assert_eq!(frame_interval(Some(30), Some(60)), at(30));
 }
 
 /// Whether `window` belongs to Wayland, where some things can't be done.
