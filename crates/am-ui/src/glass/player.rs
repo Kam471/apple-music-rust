@@ -5,6 +5,7 @@ use rust_glass::geometry::lerp;
 use rust_glass::prelude::*;
 
 pub(super) mod controls;
+pub(super) mod modes;
 
 use super::{icons, marquee, GlassApp};
 use crate::theme::{self, colors, Metrics};
@@ -12,6 +13,7 @@ use crate::widgets;
 use crate::Screen::Lyrics;
 use crate::{App, Message, Repeat, Screen};
 use am_config::PlayerButtons;
+use modes::Mode;
 
 /// Height of the controls inside the bar.
 const CONTROL: f32 = 32.0;
@@ -151,8 +153,10 @@ impl GlassApp {
             if show.effects {
                 self.effects_button(ui, app, "bar");
             }
-            if show.queue && glyph_button(ui, Icon::Layers, 17.0, tr("Queue")) {
+            if show.queue && queue_toggle(ui, &mut self.queue_sidebar, app.screen == Screen::Queue)
+            {
                 self.toggle_queue(app);
+                ui.ctx.request_repaint();
             }
             if show.lyrics {
                 self.lyrics_button(ui, app);
@@ -245,8 +249,10 @@ impl GlassApp {
             if show.effects {
                 self.effects_button(ui, app, "bar");
             }
-            if show.queue && glyph_button(ui, Icon::Layers, 17.0, tr("Queue")) {
+            if show.queue && queue_toggle(ui, &mut self.queue_sidebar, app.screen == Screen::Queue)
+            {
                 self.toggle_queue(app);
+                ui.ctx.request_repaint();
             }
             if show.lyrics {
                 self.lyrics_button(ui, app);
@@ -457,23 +463,18 @@ impl GlassApp {
         } else {
             tr("Shuffle")
         };
-        let (area, color, clicked) = mode_button(ui, "mode-shuffle", label, app.shuffle);
-        icons::SHUFFLE.draw(ui, area.center(), color);
-        if clicked {
+        if mode_button(ui, "mode-shuffle", label, Mode::Shuffle(app.shuffle)) {
             self.send(Message::ToggleShuffle);
         }
     }
 
     pub(super) fn repeat_button(&mut self, ui: &mut Ui, app: &App) {
-        let active = app.repeat != Repeat::Off;
-        let (area, color, clicked) = mode_button(ui, "mode-repeat", app.repeat.label(), active);
-        let icon = if app.repeat == Repeat::One {
-            &icons::REPEAT_ONE
-        } else {
-            &icons::REPEAT
-        };
-        icon.draw(ui, area.center(), color);
-        if clicked {
+        if mode_button(
+            ui,
+            "mode-repeat",
+            app.repeat.label(),
+            Mode::Repeat(app.repeat),
+        ) {
             self.send(Message::CycleRepeat);
         }
     }
@@ -693,9 +694,7 @@ pub(super) fn motion_key(track: &am_core::Track) -> Option<String> {
     catalog(&track.id.0).then(|| format!("songs/{}", track.id.0))
 }
 
-/// The clickable area of a play mode button, with the color of its drawing and
-/// whether it was clicked. The name shows as a tooltip.
-fn mode_button(ui: &mut Ui, key: &str, name: &str, active: bool) -> (Rect, Color, bool) {
+fn mode_button(ui: &mut Ui, key: &str, name: &str, mode: Mode) -> bool {
     let area = ui.allocate(vec2(CONTROL, CONTROL));
     let id = ui.make_id(key);
     let response = ui.interact(id, area, Sense::Click);
@@ -703,13 +702,9 @@ fn mode_button(ui: &mut Ui, key: &str, name: &str, active: bool) -> (Rect, Color
     if response.hovered {
         tooltip(ui.ctx, response.id, area, name);
     }
-    let color = if active {
-        crate::song_tone::accent(colors::SYSTEM_BLUE)
-    } else {
-        ui.surface.secondary_color()
-    };
+    mode.draw(ui, id, area.shrink(2.0), 31.0);
     ui.focus_ring(response.id, area, Corner::Capsule);
-    (area, color, response.clicked)
+    response.clicked
 }
 
 /// A bare icon that lights up under the pointer. Returns whether it was clicked.
@@ -719,11 +714,47 @@ fn icon_button(ui: &mut Ui, icon: &icons::Icon, name: &str, enabled: bool) -> bo
     clicked
 }
 
-/// The same button with one of the icons of the toolkit.
-fn glyph_button(ui: &mut Ui, icon: Icon, size: f32, name: &str) -> bool {
-    let (area, color, clicked) = bare_button(ui, name, true);
-    ui.painter().icon(area.center(), size, icon, color);
-    clicked
+fn queue_toggle(ui: &mut Ui, sidebar: &mut super::queue::Sidebar, page: bool) -> bool {
+    use rust_glass::widgets::press::PressEffect;
+    let name = tr("Queue");
+    let area = ui.allocate(vec2(CONTROL, CONTROL));
+    let id = ui.make_id(("player-button", name));
+    let response = ui.interact(id, area, Sense::Click);
+    ui.focusable(id);
+    if ui.ctx.shows_focus(id) {
+        ui.ctx.input.take_key(rust_glass::input::Key::Space);
+    }
+    let open = sidebar.visible() || page;
+    if let Some(node) = ui.access(id, rust_glass::accessibility::Role::Button, area) {
+        node.label(name).expanded(open);
+    }
+    if response.hovered {
+        ui.ctx.cursor = rust_glass::context::Cursor::Pointer;
+        tooltip(ui.ctx, id, area, name);
+    }
+    let press = PressEffect::update(ui.ctx, &response, 1.0);
+    let (bounds, scale) = if ui.ctx.theme.reduce_motion {
+        (area, 1.0)
+    } else {
+        (press.rect, press.scale)
+    };
+    let (fill, ink) = if open {
+        if ui.surface.darkness() >= 0.5 {
+            (Color::WHITE, Color::BLACK)
+        } else {
+            (Color::BLACK, Color::WHITE)
+        }
+    } else {
+        (
+            ui.surface.text_color().alpha(0.1 * press.hover),
+            crate::song_tone::text(ui.surface.text_color()),
+        )
+    };
+    ui.painter().fill(bounds.shrink(2.0), 8.0, fill);
+    ui.painter()
+        .icon(bounds.center(), 17.0 * scale, Icon::Layers, ink);
+    ui.focus_ring(id, area, Corner::Capsule);
+    sidebar.button_clicked(ui.ctx, &response)
 }
 
 /// The clickable area of a button, the color of its icon and whether it was

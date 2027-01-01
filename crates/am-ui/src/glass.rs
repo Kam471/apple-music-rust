@@ -478,6 +478,7 @@ struct GlassApp {
     track_drag: Option<crate::track_drag::TrackDrag>,
     /// The rows of the reorderable list laid out this frame, for the drag.
     drag_rows: Vec<(usize, Rect)>,
+    queue_sidebar: queue::Sidebar,
     /// The page on screen, and how many are behind it.
     on_screen: Option<(Screen, usize)>,
     /// Where the pages left were scrolled to, for who goes back to them.
@@ -1894,12 +1895,19 @@ impl AppTrait for GlassApp {
         // Only the page being drawn can have its rows reordered.
         self.drag_reorder = None;
         self.window_points = ctx.screen.size() * ctx.zoom;
-        let (scale, design, glass, buttons, corners) = {
+        let (scale, design, glass, buttons, corners, dock_queue) = {
             let app = self.app.lock();
             let config = app.services.config.lock();
             let ui = &config.ui;
             ctx.wheel_multiplier = ui.wheel_speed.multiplier();
-            (ui.scale, ui.design, ui.glass, ui.window_buttons, ui.corners)
+            (
+                ui.scale,
+                ui.design,
+                ui.glass,
+                ui.window_buttons,
+                ui.corners,
+                ui.queue_sidebar,
+            )
         };
         self.chosen_zoom = zoom_in(self.window_points, scale);
         if !self.big_player.fullscreen {
@@ -1950,7 +1958,14 @@ impl AppTrait for GlassApp {
             self.last_window_size = Some(window_size);
             self.send(Message::WindowResized(window_size.0, window_size.1));
         }
-        let metrics = Metrics::new(width, height);
+        let dock = self.queue_sidebar.layout(
+            ctx,
+            dock_queue,
+            app.screen == Screen::Queue,
+            self.big_player.covers || self.welcome.shown,
+        );
+        let mut metrics = Metrics::new(width - dock.reserved, height);
+        metrics.grid_width = (metrics.content_width + dock.reserved - dock.grid).max(0.0);
         ctx.theme.dark = app.dark;
         self.draw_glow(ctx, &app);
         ctx.theme.accent = crate::song_tone::fill(colors::SYSTEM_BLUE);
@@ -1971,6 +1986,7 @@ impl AppTrait for GlassApp {
 
         if self.draw_welcome(ctx, &app) {
             self.follow_fullscreen(ctx, None);
+            self.queue_sidebar = Default::default();
             #[cfg(any(target_os = "linux", target_os = "macos"))]
             self.handle_window_input(ctx, phone::back_inset(&app, metrics, self.window_buttons));
             self.draw_window_buttons(ctx, app.dark);
@@ -1989,12 +2005,18 @@ impl AppTrait for GlassApp {
                 ctx,
                 "page-content",
                 rect(
-                    metrics.content_x,
+                    metrics.content_x + dock.page_offset,
                     TITLE_BAR,
                     metrics.content_width,
                     height - TITLE_BAR,
                 ),
                 |ui| {
+                    ui.opacity *= dock.opacity;
+                    if dock.reserved > 0.0 || dock.page_offset != 0.0 {
+                        ui.clip = ui
+                            .clip
+                            .intersect(rect(0.0, 0.0, width - dock.reserved, height));
+                    }
                     // While a row is carried to an edge, the page scrolls by
                     // itself: it moves the page this frame is drawn with.
                     self.scroll_for_drag(ui, &app, height, metrics);
@@ -2037,6 +2059,9 @@ impl AppTrait for GlassApp {
             self.draw_compact_back(ctx, &app);
         }
         if !covered {
+            if dock.reserved > 0.0 {
+                self.draw_queue_sidebar(ctx, &app, &dock);
+            }
             self.draw_player(ctx, &app, metrics);
         }
         self.draw_big_player(ctx, &app);
@@ -2059,7 +2084,7 @@ impl AppTrait for GlassApp {
         let left = left.max(phone::back_inset(&app, metrics, self.window_buttons));
         chrome::set_title_bar_insets(left, right);
         // A carried row keeps the hand closed wherever the pointer goes.
-        if self.track_drag.is_some() {
+        if self.track_drag.is_some() || self.queue_sidebar.carrying() {
             ctx.cursor = rust_glass::context::Cursor::Grab;
         }
         drop(app);
@@ -2216,6 +2241,7 @@ pub fn run(services: Arc<Services>, link: Option<String>) -> Result<(), String> 
             drag_reorder: None,
             track_drag: None,
             drag_rows: Vec::new(),
+            queue_sidebar: Default::default(),
             on_screen: None,
             left_at: Vec::new(),
             playlist_deletion: None,
@@ -2401,6 +2427,7 @@ pub fn run_android_ui(session: &AndroidSession, link: Option<String>) -> Result<
             drag_reorder: None,
             track_drag: None,
             drag_rows: Vec::new(),
+            queue_sidebar: Default::default(),
             on_screen: None,
             left_at: Vec::new(),
             playlist_deletion: None,
@@ -2765,6 +2792,7 @@ pub(crate) mod preview_tests {
             drag_reorder: None,
             track_drag: None,
             drag_rows: Vec::new(),
+            queue_sidebar: Default::default(),
             on_screen: None,
             left_at: Vec::new(),
             playlist_deletion: None,
@@ -4420,6 +4448,7 @@ pub(crate) mod preview_tests {
             drag_reorder: None,
             track_drag: None,
             drag_rows: Vec::new(),
+            queue_sidebar: Default::default(),
             on_screen: None,
             left_at: Vec::new(),
             playlist_deletion: None,
@@ -5091,6 +5120,7 @@ pub(crate) mod preview_tests {
                 songs: 173,
                 listened_ms: 0,
                 finished: 0,
+                skipped: 0,
                 most_played: (0..5).map(|n| (track(n), 42 - n as i64 * 7)).collect(),
             }));
         }

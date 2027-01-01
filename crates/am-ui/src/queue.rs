@@ -1,5 +1,8 @@
 //! Play order: shuffle, repeat and moving through the queue.
 
+mod entries;
+pub(crate) use entries::Entries;
+
 use crate::lang::tr;
 use am_core::Track;
 use rand::seq::SliceRandom;
@@ -21,20 +24,20 @@ impl Repeat {
 /// growing an open-ended station queue forever.
 const STATION_HISTORY: usize = 32;
 
-/// `tracks` in random order, beginning with the one at `start`.
-/// Those `skipped` tells of are left out.
+/// Start a shuffled queue at the selected occurrence. Toggling shuffle
+/// during playback keeps the entire prefix through the current song.
 fn shuffled_from(
-    mut tracks: Vec<Track>,
+    tracks: &[Track],
+    entries: &mut Entries,
     start: usize,
+    first: usize,
     skipped: impl Fn(&Track) -> bool,
 ) -> Vec<Track> {
-    if start < tracks.len() {
-        tracks.swap(0, start);
-        tracks[1..].shuffle(&mut rand::thread_rng());
-        let mut first = true;
-        tracks.retain(|track| std::mem::take(&mut first) || !skipped(track));
-    }
-    tracks
+    let mut shuffled = tracks.to_vec();
+    entries.remember();
+    entries.shuffle(&mut shuffled, start, first);
+    entries.filter(&mut shuffled, None, first + 1, skipped);
+    shuffled
 }
 
 /// The index after `index`, wrapping when the whole queue repeats.
@@ -54,6 +57,23 @@ pub(crate) fn playable(track: &Track) -> bool {
 }
 
 impl App {
+    fn align_entries(&mut self) {
+        let original = self.unshuffled.as_deref();
+        if !self.queue_entries.aligned(&self.queue, original) {
+            self.queue_entries = self.queue_entries.restored(&self.queue, original);
+        }
+    }
+
+    fn shuffle_from(&mut self, start: usize, first: usize) {
+        let mut entries = std::mem::take(&mut self.queue_entries);
+        let shuffled = shuffled_from(&self.queue, &mut entries, start, first, |track| {
+            self.left_out_of_shuffle(track)
+        });
+        self.unshuffled = Some(std::mem::replace(&mut self.queue, shuffled));
+        self.queue_entries = entries;
+        self.queue_index = first;
+    }
+
     /// Replaces the queue and starts the track at `start`.
     pub(crate) fn play_tracks(&mut self, mut tracks: Vec<Track>, start: usize) -> Task<Message> {
         if tracks.is_empty() {
@@ -71,14 +91,12 @@ impl App {
         // A normal playlist or album replaces the station continuation.
         self.station = None;
         self.queue_source = None;
+        self.queue_entries.replace(tracks.len());
+        self.queue = tracks;
+        self.queue_index = start;
+        self.unshuffled = None;
         if self.shuffle {
-            self.unshuffled = Some(tracks.clone());
-            self.queue = shuffled_from(tracks, start, |track| self.left_out_of_shuffle(track));
-            self.queue_index = 0;
-        } else {
-            self.unshuffled = None;
-            self.queue = tracks;
-            self.queue_index = start;
+            self.shuffle_from(start, 0);
         }
         let track = self.queue[self.queue_index].clone();
         self.play(track)
@@ -101,12 +119,15 @@ impl App {
 
     pub(crate) fn enqueue(&mut self, mut tracks: Vec<Track>) {
         tracks.retain(playable);
+        self.align_entries();
+        let original_at = self.unshuffled.as_ref().map(Vec::len);
         if let Some(original) = self.unshuffled.as_mut() {
             original.extend(tracks.iter().cloned());
         }
         // What the user adds plays before what goes on by itself.
         let at = self.queue_index + 1 + self.chosen_upcoming();
         let at = at.min(self.queue.len());
+        self.queue_entries.insert(at, original_at, tracks.len());
         self.queue.splice(at..at, tracks);
         self.sync_preloader();
     }
@@ -158,6 +179,8 @@ impl App {
         }
         let chosen = self.chosen_upcoming();
         let to = to.min(count - 1);
+        self.align_entries();
+        self.queue_entries.move_to(first + from, first + to);
         let track = self.queue.remove(first + from);
         let id = track.id.0.clone();
         self.queue.insert(first + to, track);
@@ -200,15 +223,7 @@ impl App {
             return;
         }
         let similar = station.similar.clone();
-        let first = (self.queue_index + 1).min(self.queue.len());
-        let gone = |track: &Track| similar.contains(&track.id.0);
-        let upcoming = self.queue.split_off(first);
-        self.queue
-            .extend(upcoming.into_iter().filter(|track| !gone(track)));
-        if let Some(original) = self.unshuffled.as_mut() {
-            let queue = &self.queue;
-            original.retain(|track| !gone(track) || queue.iter().any(|kept| kept.id == track.id));
-        }
+        self.drop_upcoming_where(|track| similar.contains(&track.id.0));
         self.station = None;
     }
 
@@ -218,23 +233,20 @@ impl App {
         if !playable(&track) {
             return;
         }
-        let current = self
-            .queue
-            .get(self.queue_index)
-            .map(|track| track.id.0.clone());
+        self.align_entries();
+        let current = self.queue_entries.original_index(self.queue_index);
         let at = if self.queue.is_empty() {
             0
         } else {
             (self.queue_index + 1).min(self.queue.len())
         };
-        self.queue.insert(at, track.clone());
-        if let Some(original) = self.unshuffled.as_mut() {
-            let original_at = current
-                .as_ref()
-                .and_then(|id| original.iter().position(|track| track.id.0 == *id))
-                .map_or(original.len(), |index| index + 1);
-            original.insert(original_at, track);
-        }
+        let original_at = self.unshuffled.as_mut().map(|original| {
+            let index = current.map_or(original.len(), |index| index + 1);
+            original.insert(index, track.clone());
+            index
+        });
+        self.queue_entries.insert(at, original_at, 1);
+        self.queue.insert(at, track);
         self.sync_preloader();
     }
 
@@ -243,10 +255,8 @@ impl App {
         if !playable(&track) {
             return;
         }
-        let current = self
-            .queue
-            .get(self.queue_index)
-            .map(|track| track.id.0.clone());
+        self.align_entries();
+        let current = self.queue_entries.original_index(self.queue_index);
         let at = if self.queue.is_empty() {
             0
         } else {
@@ -258,19 +268,18 @@ impl App {
                 rand::thread_rng().gen_range(first..=last)
             }
         };
-        self.queue.insert(at, track.clone());
-        if let Some(original) = self.unshuffled.as_mut() {
-            let first = current
-                .as_ref()
-                .and_then(|id| original.iter().position(|track| track.id.0 == *id))
-                .map_or(0, |index| index + 1);
+        let original_at = self.unshuffled.as_mut().map(|original| {
+            let first = current.map_or(0, |index| index + 1);
             let original_at = if first >= original.len() {
                 original.len()
             } else {
                 rand::thread_rng().gen_range(first..=original.len())
             };
-            original.insert(original_at, track);
-        }
+            original.insert(original_at, track.clone());
+            original_at
+        });
+        self.queue_entries.insert(at, original_at, 1);
+        self.queue.insert(at, track);
         self.sync_preloader();
     }
 
@@ -286,14 +295,21 @@ impl App {
         else {
             return false;
         };
+        self.align_entries();
+        self.queue_entries.remove(index, self.unshuffled.as_mut());
         self.queue.remove(index);
-        if let Some(original) = self.unshuffled.as_mut() {
-            if let Some(index) = original.iter().position(|track| track.id.0 == id) {
-                original.remove(index);
-            }
-        }
         self.sync_preloader();
         true
+    }
+
+    pub(crate) fn drop_upcoming_where(&mut self, gone: impl Fn(&Track) -> bool) {
+        self.align_entries();
+        self.queue_entries.filter(
+            &mut self.queue,
+            self.unshuffled.as_mut(),
+            self.queue_index + 1,
+            gone,
+        );
     }
 
     /// Empties the queue after the current song, which goes on playing. What
@@ -303,11 +319,7 @@ impl App {
         if self.upcoming().is_empty() {
             return false;
         }
-        self.queue.truncate(self.queue_index + 1);
-        if let Some(original) = self.unshuffled.as_mut() {
-            let queue = &self.queue;
-            original.retain(|track| queue.iter().any(|kept| kept.id == track.id));
-        }
+        self.drop_upcoming_where(|_| true);
         self.station = None;
         self.queue_source = None;
         self.sync_preloader();
@@ -316,23 +328,19 @@ impl App {
 
     /// Shuffles what is still to come, or puts the queue back in order.
     pub(crate) fn toggle_shuffle(&mut self) {
+        self.align_entries();
         self.shuffle = !self.shuffle;
         if self.shuffle {
-            if !self.queue.is_empty() {
-                self.unshuffled = Some(self.queue.clone());
-                let upcoming = (self.queue_index + 1).min(self.queue.len());
-                let mut rest = self.queue.split_off(upcoming);
-                rest.shuffle(&mut rand::thread_rng());
-                rest.retain(|track| !self.left_out_of_shuffle(track));
-                self.queue.extend(rest);
+            if self.queue_index < self.queue.len() {
+                self.shuffle_from(self.queue_index, self.queue_index);
             }
         } else if let Some(original) = self.unshuffled.take() {
-            let current = self.queue.get(self.queue_index).map(|track| &track.id);
-            self.queue_index = original
-                .iter()
-                .position(|track| Some(&track.id) == current)
-                .unwrap_or(0);
-            self.queue = original;
+            // An edited snapshot can be missing the current occurrence.
+            // Keep the visible queue in that case instead of changing songs.
+            if let Some(index) = self.queue_entries.restore_order(self.queue_index) {
+                self.queue_index = index;
+                self.queue = original;
+            }
         }
         self.sync_preloader();
     }
@@ -347,19 +355,9 @@ impl App {
         if remove == 0 || remove >= self.queue.len() {
             return;
         }
-        let removed: Vec<Track> = self.queue.drain(..remove).collect();
-        if let Some(original) = self.unshuffled.as_mut() {
-            // Shuffle keeps a second copy in its original order. Remove one
-            // matching occurrence for each historical row, including duplicates.
-            for track in removed {
-                if let Some(at) = original
-                    .iter()
-                    .position(|candidate| candidate.id == track.id)
-                {
-                    original.remove(at);
-                }
-            }
-        }
+        self.align_entries();
+        self.queue_entries.prune(remove, self.unshuffled.as_mut());
+        self.queue.drain(..remove);
         self.queue_index -= remove;
     }
 
@@ -393,8 +391,8 @@ impl App {
         if self.shuffled_repeat() && self.queue_index + 1 == self.queue.len() {
             // Reuse this queue, including duplicates and manual edits. Leave
             // the original order available for turning shuffle off.
-            self.queue.swap(0, next);
-            self.queue[1..].shuffle(&mut rand::thread_rng());
+            self.align_entries();
+            self.queue_entries.shuffle(&mut self.queue, next, 0);
             self.shuffle_draw = rand::random();
             self.queue_index = 0;
         } else {
@@ -430,7 +428,9 @@ mod tests {
     #[test]
     fn shuffle_starts_at_the_chosen_track_and_keeps_every_track() {
         let tracks: Vec<_> = (0..20).map(track).collect();
-        let shuffled = shuffled_from(tracks.clone(), 7, |_| false);
+        let mut entries = Entries::default();
+        entries.replace(tracks.len());
+        let shuffled = shuffled_from(&tracks, &mut entries, 7, 0, |_| false);
         assert_eq!(shuffled[0], tracks[7]);
         assert_ne!(shuffled, tracks);
         let mut ids: Vec<usize> = shuffled
@@ -493,6 +493,50 @@ mod tests {
             assert_eq!(app.queue_index, 0);
             assert_eq!(app.now, Some(track(0)));
         }
+        app.services.engine.shutdown();
+    }
+
+    #[test]
+    fn old_shuffled_queues_assign_each_copy_once() {
+        let visible = [1, 1, 2].map(track);
+        let original = [1, 2, 1].map(track);
+        let entries = Entries::default().restored(&visible, Some(&original));
+        assert_eq!(entries.original_index(0), Some(0));
+        assert_eq!(entries.original_index(1), Some(2));
+        assert_eq!(entries.original_index(2), Some(1));
+    }
+
+    #[tokio::test]
+    async fn the_second_copy_stays_current_through_a_shuffle_and_restore() {
+        let (mut app, _) = App::new(crate::glass::preview_tests::services().await);
+        app.queue = [1, 2, 1, 3].map(track).to_vec();
+        app.queue_index = 2;
+        app.toggle_shuffle();
+        app.enqueue_first(track(4));
+        let raw = serde_json::to_vec(&app.session_state()).unwrap();
+        let saved: crate::session::SessionState = serde_json::from_slice(&raw).unwrap();
+        app.queue_entries = saved
+            .queue_entries
+            .restored(&saved.queue, saved.unshuffled.as_deref());
+        app.queue = saved.queue;
+        app.unshuffled = saved.unshuffled;
+        app.toggle_shuffle();
+        assert_eq!(app.queue_index, 2);
+        assert_eq!(app.queue, [1, 2, 1, 4, 3].map(track));
+
+        app.queue_index = 0;
+        app.toggle_shuffle();
+        assert!(app.remove_upcoming("1"));
+        app.toggle_shuffle();
+        assert_eq!(
+            (app.queue_index, &app.queue[..]),
+            (0, &[1, 2, 4, 3].map(track)[..])
+        );
+        app.enqueue_first(track(1));
+        app.toggle_shuffle();
+        assert!(app.clear_upcoming());
+        app.toggle_shuffle();
+        assert_eq!(app.queue, [track(1)]);
         app.services.engine.shutdown();
     }
 

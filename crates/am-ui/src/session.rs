@@ -88,6 +88,13 @@ pub struct SessionState {
     #[serde(serialize_with = "saved_screen")]
     pub screen: Screen,
     pub queue: Vec<Track>,
+    #[serde(
+        default,
+        skip_serializing_if = "crate::queue::Entries::empty",
+        serialize_with = "crate::queue::Entries::write",
+        deserialize_with = "crate::queue::Entries::read"
+    )]
+    pub(crate) queue_entries: crate::queue::Entries,
     pub queue_index: usize,
     pub current_track: Option<Track>,
     pub position_ms: u64,
@@ -115,6 +122,7 @@ impl Default for SessionState {
             window_size: None,
             screen: Screen::Home,
             queue: Vec::new(),
+            queue_entries: Default::default(),
             queue_index: 0,
             current_track: None,
             position_ms: 0,
@@ -338,6 +346,14 @@ mod tests {
         assert_eq!(decoded.queue_index, 0);
         assert_eq!(decoded.position_ms, 42_000);
         assert_eq!(decoded.transport, SessionTransport::Paused);
+    }
+
+    #[test]
+    fn malformed_queue_entries_do_not_discard_the_session() {
+        let raw = r#"{"queue_entries":{"current":"bad"},"position_ms":12345}"#;
+        let saved: SessionState = serde_json::from_str(raw).unwrap();
+        assert_eq!(saved.position_ms, 12345);
+        assert!(saved.queue_entries.empty());
     }
 
     #[test]

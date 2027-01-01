@@ -14,6 +14,7 @@ use rust_glass::prelude::*;
 use rust_glass::Tilt;
 
 use super::lyrics::INTERLUDE;
+use super::player::modes::{self, Mode};
 use super::{clock, GlassApp};
 use crate::chrome::TITLE_BAR;
 use crate::theme;
@@ -730,7 +731,7 @@ impl GlassApp {
             };
             let y = first + row as f32 * ROW;
             let area = place(rect(-5.0, y - 4.0, WIDTH, ROW - 1.0));
-            let id = ui.make_id(("queue-row", row));
+            let id = ui.make_id(("queue-row", index, track.id.0.as_str()));
             let response = ui.interact(id, column.bounds(area), Sense::Click);
             ui.ctx.access_label(response.id, &track.title);
             // The card shades the first row, and the last one fades away.
@@ -768,7 +769,7 @@ impl GlassApp {
                 self.send(Message::PlayQueued(index));
             }
             if response.secondary_clicked || ui.ctx.popup_open(response.id.with("ctx")) {
-                self.track_menu(ui, &response, track, app);
+                self.track_menu_at(ui, &response, track, app, Some(index));
             }
         }
 
@@ -900,33 +901,29 @@ impl GlassApp {
         if response.clicked {
             self.send(Message::CycleRepeat);
         }
-        let active = app.repeat != crate::Repeat::Off;
-        let ink = if active {
-            readable_ink(song_pair().0)
+        let mode = Mode::Repeat(app.repeat);
+        let centre = button.center() - vec2(0.0, mode.lift(ui.ctx, id) * unit);
+        let (area, image) = mode.icon().image(ui, centre, 28.0 * unit);
+        let mut painter = tilted(ui, tilt);
+        let ink = if mode.active() {
+            let (fill, glyph) = modes::selected(true);
+            let corner = Corner::Radius(7.0 * unit);
+            painter.fill(button, corner, fill.fade(shown));
+            painter.stroke(button, corner, unit, glyph.alpha(0.24 * shown));
+            glyph
         } else {
+            let lit = if response.hovered { 0.24 } else { 0.13 };
+            painter.fill(button, Corner::Capsule, Color::black(0.3 * shown));
+            painter.fill(button, Corner::Capsule, Color::white(lit * shown));
             Color::WHITE
         };
-        let lit = if response.hovered { 0.24 } else { 0.13 };
-        let centre = button.center();
-        let mut painter = tilted(ui, tilt);
-        painter.fill(button, Corner::Capsule, Color::black(0.3 * shown));
-        painter.fill(button, Corner::Capsule, Color::white(lit * shown));
-        let ink = ink.alpha(0.95 * shown);
-        // Open at the top, where the arrow head is.
-        let radius = 4.6 * unit;
-        painter.arc(
-            centre,
-            radius + 0.7 * unit,
-            1.4 * unit,
-            -0.55,
-            5.35,
-            ink,
-            ink,
+        painter.image(
+            area,
+            Corner::Radius(0.0),
+            image,
+            rect(0.0, 0.0, 1.0, 1.0),
+            ink.fade(shown),
         );
-        let tip = centre + vec2(2.2 * unit, -radius);
-        for y in [-2.7, 2.7] {
-            painter.line(tip, tip + vec2(-2.8, y) * unit, 1.4 * unit, ink);
-        }
     }
 
     /// The current song on a slab of glass lit from below, `thick` from 0 to 1.
