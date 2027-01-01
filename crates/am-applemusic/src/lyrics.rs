@@ -312,7 +312,7 @@ fn parse_body(token: &Regex, body: &str) -> Body {
                 if let Some(previous) = list.last_mut() {
                     previous.space_after = true;
                 }
-            } else if let Some((begin, end)) = spans.last().and_then(|span| span.0) {
+            } else if let Some((begin, end)) = spans.iter().rev().find_map(|span| span.0) {
                 let list = if in_background {
                     &mut out.background
                 } else {
