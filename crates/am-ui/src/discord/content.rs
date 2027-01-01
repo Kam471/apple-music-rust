@@ -75,11 +75,17 @@ pub(super) fn excluded(track: &Track, settings: &DiscordConfig) -> bool {
 }
 
 fn field(text: &str) -> String {
-    text.trim()
+    let mut field: String = text
+        .trim()
         .chars()
         .filter(|c| !c.is_control())
         .take(128)
-        .collect()
+        .collect();
+    // Discord refuses the whole activity for a text of one character.
+    if field.chars().count() == 1 {
+        field.push('\u{200B}');
+    }
+    field
 }
 
 /// A measured source, never the catalog's best available format.

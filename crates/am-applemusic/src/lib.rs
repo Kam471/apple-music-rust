@@ -65,7 +65,7 @@ mod webplay;
 
 pub use account::AccountInfo;
 pub use avatar::AccountProfile;
-pub use client::{AppleClient, ClientConfig};
+pub use client::{is_whole_list, AppleClient, ClientConfig};
 pub use download::{download_track, DownloadReport};
 pub use error::{AppleError, Result};
 pub use key_source::{FpsKeySource, KeySource, SessionRenewal};

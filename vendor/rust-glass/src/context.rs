@@ -326,6 +326,8 @@ pub struct Context {
     pub zoom: f32,
     /// Color behind everything.
     pub clear_color: Color,
+    /// Corner radius of the window, in points. `0` keeps the window square.
+    pub window_corner: f32,
     /// How far glass may be simplified to keep up with the display. Windows
     /// start with [`Quality::Auto`](crate::Quality::Auto), which steps down
     /// only on a GPU that cannot keep up.
@@ -511,6 +513,7 @@ impl Context {
             wheel_multiplier: 1.0,
             zoom: 1.0,
             clear_color: Color::gray(0.85),
+            window_corner: 0.0,
             frame_cap: None,
             quality: crate::Quality::Auto,
             solid_glass: false,
@@ -809,6 +812,7 @@ impl Context {
         let a = self.light.value;
         let d = &mut self.paint.data;
         d.clear = self.clear_color.to_array();
+        d.corner = self.window_corner.max(0.0) * self.pixels_per_point;
         d.light = [a.sin(), -a.cos()];
         d.time = self.time as f32;
         d.ppp = self.pixels_per_point;

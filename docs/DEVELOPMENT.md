@@ -39,7 +39,8 @@ bash scripts/package-linux.sh deb target/release/apple-music-rust linux-x64   # 
 
 SQLite is bundled. `rust-glass` is a local copy in `vendor/`, chosen by `[patch.crates-io]` in
 `Cargo.toml`. Fonts placed in `assets/fonts/` are compiled into the program. Without San
-Francisco there or on the system, `crates/am-ui/src/apple_fonts.rs` takes it from Apple.
+Francisco there or on the system, `am-fonts` downloads and unpacks it. The interface in
+`am-ui` chooses and renders the fonts. Run `cargo test -p am-fonts` to check unpacking offline.
 
 `am_config::Paths::resolve()` decides where everything lives:
 
@@ -369,10 +370,11 @@ Dependencies only point down: no crate knows about the ones above it.
 ```text
 am-app
  └── am-ui
-      └── am-catalog ──> am-applemusic ──> am-auth ──> am-fps
-           ├── am-cloudsync
-           ├── am-local ──> am-meta
-           └── am-db
+      ├── am-catalog ──> am-applemusic ──> am-auth ──> am-fps
+      │    ├── am-cloudsync
+      │    ├── am-local ──> am-meta
+      │    └── am-db
+      ├── am-fonts
       └── am-audio ──> am-output
            └── am-automix ──> am-analysis
 am-core and am-config are used everywhere
@@ -394,6 +396,7 @@ am-core and am-config are used everywhere
 | `am-local`, `am-meta` | local files, tags and covers |
 | `am-connect` | pairing, remote control and handoff between devices of the same network |
 | `am-platform` | what differs between systems |
+| `am-fonts` | download and unpack the optional interface font |
 | `am-ui` | the interface, on `rust-glass` |
 | `am-app` | the program: arguments, runtime, wiring |
 | `am-tests` | tests across crates |

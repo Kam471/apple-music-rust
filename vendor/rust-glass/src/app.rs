@@ -174,6 +174,9 @@ pub struct Options {
     /// Title bar background for the light and the dark theme. Windows 11
     /// only; elsewhere the system draws the title bar.
     pub title_bar_colors: Option<[Color; 2]>,
+    /// Lets the desktop show through pixels the frame leaves transparent.
+    /// Needed to round a window that draws its own frame.
+    pub transparent: bool,
 }
 
 impl Default for Options {
@@ -192,6 +195,7 @@ impl Default for Options {
             icon: None,
             title_bar_follows_theme: true,
             title_bar_colors: None,
+            transparent: false,
         }
     }
 }
@@ -296,6 +300,18 @@ impl Graphics {
             .get_default_config(&gpu.adapter, size.width.max(1), size.height.max(1))
             .ok_or("the surface is not supported by the adapter")?;
         config.format = format;
+        if o.transparent {
+            config.alpha_mode = [
+                wgpu::CompositeAlphaMode::PreMultiplied,
+                wgpu::CompositeAlphaMode::PostMultiplied,
+            ]
+            .into_iter()
+            .find(|mode| caps.alpha_modes.contains(mode))
+            .unwrap_or(config.alpha_mode);
+            if config.alpha_mode == wgpu::CompositeAlphaMode::Opaque {
+                log::warn!("this display cannot show a transparent window");
+            }
+        }
         config.present_mode = if o.vsync {
             // Wayland asks for each frame when the monitor is ready for it (see
             // `pre_present_notify`), so nothing has to wait. X11 doesn't: there the
@@ -310,7 +326,8 @@ impl Graphics {
         };
         config.desired_maximum_frame_latency = 1;
         surface.configure(&gpu.device, &config);
-        let renderer = Renderer::new(&gpu, format);
+        let premultiplied = config.alpha_mode != wgpu::CompositeAlphaMode::PostMultiplied;
+        let renderer = Renderer::new(&gpu, format, premultiplied);
         log::info!("rendering on {}", gpu.describe());
         Ok(Self { gpu, surface, config, renderer })
     }
@@ -758,6 +775,7 @@ impl<A: App> Host<A> {
         let attrs = Window::default_attributes()
             .with_title(&o.title)
             .with_decorations(o.decorations)
+            .with_transparent(o.transparent)
             // Shown after the first frame, so there is no flash.
             // The TV's window is the whole screen: nothing to size or wait for.
             .with_visible(cfg!(target_os = "tvos"));

@@ -14,7 +14,6 @@
 //! use the native liquid tab bar and keep the mini player above it.
 
 mod app_icon;
-mod apple_fonts;
 mod artist;
 mod artist_pictures;
 mod artwork_disk;
@@ -106,6 +105,7 @@ use am_audio::{Engine, Event, PathReport, Transport};
 use am_catalog::{Catalog, LibraryAlbum, SearchResults};
 use am_config::{Config, Paths};
 use am_core::{Album, Artwork, Id, Playlist, QualityTier, Track};
+use am_fonts as apple_fonts;
 use am_output::DeviceInfo;
 use am_platform::PlatformInfo;
 use parking_lot::Mutex;
@@ -373,6 +373,7 @@ pub enum Screen {
     RecentlyAdded,
     Favourites,
     History,
+    ListeningCalendar,
     Albums,
     Artists,
     Songs,
@@ -805,6 +806,11 @@ pub enum Message {
     SetHistoryLimit(HistoryLimit),
     ClearHistory,
     LoadListening,
+    OpenCalendar(chrono::NaiveDate),
+    CalendarLoaded {
+        request: u64,
+        result: Option<Arc<am_db::listening::calendar::Month>>,
+    },
     PlayHighlights(u64),
     ListeningLoaded {
         request: u64,
@@ -1574,6 +1580,7 @@ pub struct App {
     pub(crate) listening: Option<[Listening; 3]>,
     pub(crate) listening_week: Option<Box<am_db::listening::Week>>,
     listening_request: u64,
+    calendar: settings::calendar::Calendar,
     /// What `config.toml` last received, to write it only when a setting changes.
     saved_config: Config,
     discord_status: discord::Status,
@@ -1894,6 +1901,7 @@ impl App {
             listening: None,
             listening_week: None,
             listening_request: 0,
+            calendar: Default::default(),
             updater: Default::default(),
             connect: Default::default(),
             control: Default::default(),
@@ -2079,7 +2087,13 @@ impl App {
     }
 
     fn load_screen(&mut self, screen: &Screen) -> Task<Message> {
+        if *screen != Screen::ListeningCalendar
+            && (self.calendar.month.is_some() || self.calendar.loading() || self.calendar.failed)
+        {
+            self.calendar.clear();
+        }
         match screen {
+            Screen::ListeningCalendar => self.open_calendar(chrono::Local::now().date_naive()),
             Screen::Home => Task::batch([
                 Task::done(Message::LoadAvatar),
                 Task::done(Message::LoadPlaylists),
@@ -4025,9 +4039,12 @@ impl App {
                 self.repeat = repeat;
                 self.sync_preloader();
             }
+            Message::OpenCalendar(date) => return self.open_calendar(date),
+            Message::CalendarLoaded { request, result } => self.receive_calendar(request, result),
             Message::SetHistoryMode(mode) => {
                 if self.history_mode != mode {
                     self.listening_time.cancel();
+                    self.calendar.clear();
                     self.history_mode = mode;
                 }
             }
@@ -4482,6 +4499,7 @@ impl App {
             }
             Message::ConnectWeb(token) => {
                 self.cookie_input = token;
+                self.login_password.clear();
                 self.web_connect = true;
                 self.error = None;
                 return Task::done(Message::ConnectAccount);
@@ -4758,6 +4776,7 @@ impl App {
             Message::LoginCancelled => {
                 self.pending_2fa = None;
                 self.login_code.clear();
+                self.login_password.clear();
             }
             Message::SetLanguage(tag) => return self.set_language(tag),
             Message::LoginCodeSubmit => {

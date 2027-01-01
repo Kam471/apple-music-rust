@@ -147,6 +147,7 @@ mod smart_playlists;
 mod song_click;
 mod song_order;
 mod sound;
+mod traffic_lights;
 mod tray;
 mod tv;
 mod video;
@@ -781,6 +782,7 @@ impl GlassApp {
             Screen::RecentlyAdded => self.draw_recently_added(ui, app, metrics),
             Screen::Favourites => self.draw_favourites(ui, app),
             Screen::History => self.draw_history(ui, app),
+            Screen::ListeningCalendar => self.draw_listening_calendar(ui, app),
             Screen::Albums => self.draw_album_page(ui, app, metrics),
             Screen::Artists => self.draw_artists(ui, app),
             Screen::Songs => self.draw_songs(ui, app),
@@ -1478,23 +1480,15 @@ impl GlassApp {
                 Message::ClearHistory,
             ),
         };
-        let mut open = true;
         let id = Id::new(("confirmation", title));
-        // Enter on the selection or an unfocused alert must never opt into
-        // automatic removal. The toolkit makes the last button the default.
-        let (buttons, accept) = if matches!(&message, Message::SetHistoryLimit(_)) {
-            ([action, tr("Cancel")], 0)
-        } else {
-            ([tr("Cancel"), action], 1)
+        let Some(accepted) = form::confirm(ctx, id, title, text, action) else {
+            return true;
         };
-        let choice = alert(ctx, id, &mut open, title, text, &buttons);
-        if choice.is_some() || !open {
-            self.confirm = None;
-        }
-        if choice == Some(accept) {
+        self.confirm = None;
+        if accepted {
             self.send(message);
         }
-        choice.is_none() && open
+        false
     }
 
     /// Asks whether to install a new version now or later, and shows how far
@@ -1692,29 +1686,27 @@ impl GlassApp {
         let Some(confirmation) = self.track_deletion.clone() else {
             return false;
         };
-        let mut open = true;
-        let choice = alert(
+        let Some(accepted) = form::confirm(
             ctx,
             Id::new(("track-delete-confirmation", confirmation.track.id.0.clone())),
-            &mut open,
             tr("Delete Song?"),
             &fill(
                 "Delete “{0}” from the library? This cannot be undone. The audio file on \
                  this PC is not deleted.",
                 &[&confirmation.track.title],
             ),
-            &[tr("Cancel"), tr("Delete")],
-        );
-        if choice.is_some() || !open {
-            self.track_deletion = None;
-        }
-        if choice == Some(1) {
+            tr("Delete"),
+        ) else {
+            return true;
+        };
+        self.track_deletion = None;
+        if accepted {
             self.playlist_deletion = None;
             self.send(Message::RemoveTrackFromLibrary(Box::new(
                 confirmation.track,
             )));
         }
-        choice.is_none() && open
+        false
     }
 
     /// Ctrl+V where a cover can be chosen takes the picture that was copied.
@@ -2379,6 +2371,8 @@ pub fn run(services: Arc<Services>, link: Option<String>) -> Result<(), String> 
         // On Linux use the high-performance adapter. There is no frame cap: the
         // window follows the refresh rate of the monitor it is on.
         low_power: !cfg!(target_os = "linux"),
+        // Linux draws its own frame, so the corners need a transparent window.
+        transparent: cfg!(target_os = "linux"),
         ..Options::default()
     };
     tracing::info!("starting native event loop");
@@ -2653,6 +2647,7 @@ pub fn run_android_ui(session: &AndroidSession, link: Option<String>) -> Result<
 pub(crate) mod preview_tests {
     mod artists;
     mod artwork_contrast;
+    mod calendar;
     mod full_screen;
     mod golden_look;
     mod lyrics_still;

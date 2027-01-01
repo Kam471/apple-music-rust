@@ -444,6 +444,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "am-fonts"
+version = "0.3.0"
+dependencies = [
+ "lzfse_rust",
+ "miniz_oxide 0.8.9",
+ "plist",
+ "reqwest",
+ "tokio",
+]
+
+[[package]]
 name = "am-fps"
 version = "0.3.0"
 dependencies = [
@@ -549,6 +560,7 @@ dependencies = [
  "am-connect",
  "am-core",
  "am-db",
+ "am-fonts",
  "am-local",
  "am-meta",
  "am-output",
@@ -560,7 +572,6 @@ dependencies = [
  "image",
  "jni 0.21.1",
  "ksni",
- "lzfse_rust",
  "md5",
  "miniz_oxide 0.8.9",
  "ndk-context",
@@ -570,7 +581,6 @@ dependencies = [
  "objc2-media-player",
  "openh264",
  "parking_lot",
- "plist",
  "rand 0.8.8",
  "re_mp4",
  "reqwest",

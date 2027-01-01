@@ -727,13 +727,22 @@ impl GlassApp {
             if let Some(index) = choice(ui, tr("Window Buttons"), text, on.unwrap_or(0), &labels) {
                 self.send(Message::SetWindowButtons(styles[index]));
             }
-            // Elsewhere, and with its own frame, the system shapes the window.
-            if cfg!(windows) && chosen != WindowButtons::System {
+            // With its own frame, Windows and Linux shape the window.
+            if cfg!(any(windows, target_os = "linux")) && chosen != WindowButtons::System {
                 let all = [Corners::Round, Corners::Soft, Corners::Square];
                 let on = all.iter().position(|corners| *corners == config.ui.corners);
+                let fallback = all
+                    .iter()
+                    .position(|corners| *corners == Corners::default())
+                    .unwrap_or(0);
                 let labels = [tr("Round"), tr("Soft"), tr("Square")];
-                if let Some(index) = choice(ui, tr("Window Corners"), "", on.unwrap_or(0), &labels)
-                {
+                if let Some(index) = choice(
+                    ui,
+                    tr("Window Corners"),
+                    "",
+                    on.unwrap_or(fallback),
+                    &labels,
+                ) {
                     self.send(Message::SetCorners(all[index]));
                 }
             }
