@@ -113,10 +113,10 @@ fn a_title_of_one_character_is_padded_for_discord() {
     let mut song = track("1");
     song.title = " 愛 ".into();
     let config = DiscordConfig::default();
-    let sent = activity(&song, &config, "us", Progress::Playing(None));
+    let sent = activity(&song, &config, "us", false, None);
     assert_eq!(sent["details"], "愛\u{200B}");
     song.title = "7/11".into();
-    let sent = activity(&song, &config, "us", Progress::Playing(None));
+    let sent = activity(&song, &config, "us", false, None);
     assert_eq!(sent["details"], "7/11");
 }
 
