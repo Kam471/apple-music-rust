@@ -59,6 +59,9 @@ fn on_air(ui: &mut Ui, area: Rect) {
     }
 }
 
+/// AirPlay is sent from computers only.
+const AIRPLAY: bool = cfg!(any(windows, target_os = "linux", target_os = "macos"));
+
 impl GlassApp {
     pub(super) fn draw_player(&mut self, ctx: &mut Context, app: &App, metrics: Metrics) {
         let area = rect(
@@ -131,6 +134,9 @@ impl GlassApp {
         let mini =
             show.mini_player && (super::mini_player::OFFERED || (roomy && super::mini::OFFERED));
         let right = controls::trailing_width(show, roomy);
+        // Beside the volume slider; a narrow bar has it under the speaker button.
+        let airplay = AIRPLAY && roomy && show.volume;
+        let right = right + if airplay { CONTROL + 4.0 } else { 0.0 };
         let right = match (mini, right > 0.0) {
             (true, true) => right + CONTROL + 4.0,
             (true, false) => CONTROL,
@@ -165,6 +171,8 @@ impl GlassApp {
             if show.volume {
                 if roomy {
                     self.volume_bar(ui, app, 84.0);
+                    #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
+                    self.airplay_button(ui, app);
                 } else {
                     self.volume_button(ui, app);
                 }
@@ -742,10 +750,16 @@ impl GlassApp {
         let playing = app.transport == am_audio::Transport::Playing;
         let response = widgets::speaker_button(ui, playing, app.volume);
         if response.clicked() {
+            if AIRPLAY {
+                self.send(Message::LoadDevices);
+            }
             ui.ctx.toggle_popup(id);
         }
-        popup(ui.ctx, id, response.rect, 180.0, |ui| {
-            self.volume_bar(ui, app, 130.0);
+        let width = if AIRPLAY { 240.0 } else { 180.0 };
+        popup(ui.ctx, id, response.rect, width, |ui| {
+            ui.horizontal(|ui| self.volume_bar(ui, app, width - 50.0));
+            #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
+            self.airplay_speakers(ui, app);
         });
     }
 }
