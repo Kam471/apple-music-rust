@@ -3534,9 +3534,6 @@ impl App {
                 });
                 if let Some(index) = station_track {
                     self.queue_index = index;
-                    if let Some(station) = self.station.as_mut() {
-                        station.play_when_loaded = false;
-                    }
                     return self.play(*track);
                 }
                 self.station = None;
@@ -3880,9 +3877,6 @@ impl App {
                 self.skipped = 0;
                 self.turning_back = index < self.queue_index;
                 self.queue_index = index;
-                if let Some(station) = self.station.as_mut() {
-                    station.play_when_loaded = false;
-                }
                 return self.play(track);
             }
             Message::SetSongButton(mode) => self.services.config.lock().ui.song_button = mode,
@@ -4904,6 +4898,11 @@ impl App {
     fn play_with_end_reason(&mut self, track: Track, end_reason_type: u8) -> Task<Message> {
         // Any explicit play action supersedes a startup restore.
         self.cancel_restore();
+        // A late station reply must not advance a second time after Next
+        // (or a new selection) already started a song.
+        if let Some(station) = self.station.as_mut() {
+            station.play_when_loaded = false;
+        }
         let end_reason_type = if self.transport == Transport::Ended {
             7
         } else {
