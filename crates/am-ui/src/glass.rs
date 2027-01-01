@@ -2646,6 +2646,7 @@ pub(crate) mod preview_tests {
     mod artwork_contrast;
     mod full_screen;
     mod golden_look;
+    mod lyrics_still;
     mod mini;
     mod narrow_player;
     mod preferences;

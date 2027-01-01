@@ -134,6 +134,8 @@ pub struct SessionState {
     /// A preference for future shuffles, even when the queue does not resume.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub space_artists: bool,
+    /// On unless turned off, also for sessions saved without it.
+    pub queue_first: bool,
     pub unshuffled: Option<Vec<Track>>,
     pub repeat: Repeat,
     pub transport: SessionTransport,
@@ -163,6 +165,7 @@ impl Default for SessionState {
             progress_id: None,
             shuffle: false,
             space_artists: false,
+            queue_first: true,
             unshuffled: None,
             repeat: Repeat::Off,
             transport: SessionTransport::Idle,
@@ -392,6 +395,7 @@ mod tests {
             screen: Screen::Playlist("p.1".into()),
             queue_index: 99,
             space_artists: true,
+            queue_first: false,
             collapsed_sections: [SidebarSection::Downloads, SidebarSection::Playlists].into(),
             position_ms: 42_000,
             transport: SessionTransport::Paused,
@@ -404,8 +408,10 @@ mod tests {
         assert_eq!(decoded.screen, state.screen);
         assert_eq!(decoded.collapsed_sections, state.collapsed_sections);
         assert!(decoded.space_artists);
+        assert!(!decoded.queue_first);
         let old: SessionState = serde_json::from_str("{}").unwrap();
         assert!(!old.space_artists);
+        assert!(old.queue_first);
         assert!(!serde_json::to_string(&old)
             .unwrap()
             .contains("space_artists"));
