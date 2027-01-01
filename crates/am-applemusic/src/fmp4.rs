@@ -410,7 +410,7 @@ pub fn parse_senc_entries(
     len: usize,
     iv_size: u8,
 ) -> Result<Vec<SencEntry>> {
-    if start + len > data.len() {
+    if start.checked_add(len).is_none_or(|end| end > data.len()) {
         return Err(AppleError::Manifest("senc outside segment".into()));
     }
     let payload = &data[start..start + len];
@@ -423,7 +423,11 @@ pub fn parse_senc_entries(
     if count > MOST_SAMPLES {
         return Err(AppleError::Manifest("too many senc entries".into()));
     }
-    let mut entries = Vec::with_capacity(count);
+    let min_entry_bytes = usize::from(iv_size) + if flags & 0x2 != 0 { 2 } else { 0 };
+    let capacity = (payload.len() - position)
+        .checked_div(min_entry_bytes)
+        .map_or(0, |max| count.min(max));
+    let mut entries = Vec::with_capacity(capacity);
     for _ in 0..count {
         let mut iv = Vec::new();
         if iv_size > 0 {
@@ -983,4 +987,9 @@ mod tests {
         assert!(parse_fragment(&data, 0).is_err());
     }
 
+    #[test]
+    fn senc_rejects_huge_count_without_panicking() {
+        let payload = words(&[0, u32::MAX]);
+        assert!(parse_senc_entries(&payload, 0, payload.len(), 8).is_err());
+    }
 }
