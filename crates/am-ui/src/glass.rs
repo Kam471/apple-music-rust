@@ -146,6 +146,7 @@ mod smart_playlists;
 mod song_click;
 mod song_order;
 mod sound;
+mod traffic_lights;
 mod tray;
 mod tv;
 mod video;
