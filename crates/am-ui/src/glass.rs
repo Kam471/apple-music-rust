@@ -2259,7 +2259,10 @@ impl AppTrait for GlassApp {
         let left = left.max(phone::back_inset(&app, metrics, self.window_buttons));
         chrome::set_title_bar_insets(left, right);
         // A carried row keeps the hand closed wherever the pointer goes.
-        if self.track_drag.is_some() || self.queue_sidebar.carrying() {
+        if self.track_drag.is_some()
+            || self.queue_sidebar.carrying()
+            || self.big_player.immersive.reorder.carrying()
+        {
             ctx.cursor = rust_glass::context::Cursor::Grab;
         }
         if self.draw_saved_queues(ctx, &app) {
@@ -2673,6 +2676,7 @@ pub(crate) mod preview_tests {
     mod closing_glass;
     mod full_screen;
     mod golden_look;
+    mod immersive_queue;
     mod lyrics_still;
     #[cfg(windows)]
     mod memory;
