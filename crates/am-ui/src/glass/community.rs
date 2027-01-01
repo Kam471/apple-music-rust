@@ -66,7 +66,6 @@ pub(super) fn card(ui: &mut Ui) -> bool {
     p.text(under, &text, Color::WHITE.alpha(0.9));
     p.fill(button, Corner::Capsule, Color::WHITE);
     p.text(button.center() - join.size * 0.5, &join, BLURPLE);
-    drop(p);
     let mark = vec2(
         area.min.x + PAD,
         area.min.y + PAD + (told - MARK_SIDE) * 0.5,
