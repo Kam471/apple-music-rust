@@ -318,6 +318,10 @@ fn keyboard_shortcuts(ui: &mut Ui) {
         shortcut(ui, tr("Show Current Song"), &format!("{command} + L"));
         shortcut(ui, tr("Search"), &format!("{command} + F"));
         shortcut(ui, tr("Open Settings"), &format!("{command} + ,"));
+        if cfg!(target_os = "macos") {
+            shortcut(ui, tr("Full Screen"), "⌃ + ⌘ + F");
+            shortcut(ui, tr("Mini Player"), "⇧ + ⌘ + M");
+        }
         shortcut(ui, tr("Back"), "Esc");
     });
 }
@@ -348,7 +352,12 @@ fn verdict(path: &PathReport, transport: Transport) -> (&'static str, String) {
         return (tr("Intact"), text);
     }
     let has = |limitation| path.limitations.contains(&limitation);
-    let text = if has(Limitation::DeviceBusy) {
+    let text = if has(Limitation::Bluetooth) {
+        tr(
+            "Bluetooth compresses the sound, so it can't arrive intact. Other apps can use \
+             the device too.",
+        )
+    } else if has(Limitation::DeviceBusy) {
         tr("Another app is using the device: close it, then pause and play again.")
     } else if has(Limitation::ExclusiveForbidden) {
         tr(
@@ -572,13 +581,19 @@ impl GlassApp {
         group(ui, "", |ui| {
             let mut looks = vec![Appearance::Light, Appearance::Dark];
             let mut labels = vec![tr("Light"), tr("Dark")];
-            // Only Windows tells which one it uses.
-            if cfg!(windows) {
+            // Not every system tells which one it uses.
+            if crate::system_theme::KNOWN {
                 looks.push(Appearance::System);
                 labels.push(tr("Auto"));
             }
             let on = looks.iter().position(|look| *look == app.appearance());
-            let text = tr("Auto follows Windows.");
+            let text = if cfg!(windows) {
+                tr("Auto follows Windows.")
+            } else if crate::system_theme::KNOWN {
+                tr("Auto follows your Mac.")
+            } else {
+                ""
+            };
             if let Some(index) = choice(ui, tr("Theme"), text, on.unwrap_or(0), &labels) {
                 self.send(Message::SetAppearance(looks[index]));
             }
@@ -896,6 +911,11 @@ impl GlassApp {
             let labels = [tr("Play"), tr("Play Next"), tr("Play Last")];
             if let Some(picked) = choice(ui, tr("Song Row Button"), text, index, &labels) {
                 self.send(Message::SetSongButton(buttons[picked]));
+            }
+            let text =
+                tr("Next time you shuffle, keep songs by the same artist apart when possible.");
+            if switch(ui, tr("Avoid Artist Repeats"), text, app.space_artists) {
+                self.send(Message::SetArtistSpacing(!app.space_artists));
             }
             let text = tr("When the queue ends, it goes on with songs that resemble it.");
             if switch(ui, tr("Similar Songs"), text, config.audio.autoplay) {

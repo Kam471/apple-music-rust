@@ -44,15 +44,23 @@ const PILL: f32 = 40.0;
 /// Height of the title and the artist under the cover.
 const NAMES: f32 = 76.0;
 
-/// The page a carried row belongs to. It changes with the song that plays, as
-/// the places of the rows do: a drag does not go on over another list.
-fn page_key(app: &App) -> String {
-    format!("queue:{}", app.queue_index)
+/// Focus and popups follow an occurrence when another row moves past it.
+pub(super) fn row_id(ui: &Ui, app: &App, list: &str, index: usize) -> Id {
+    match app.queue_key(index) {
+        Some(key) => ui.make_id((list, key)),
+        None => ui.make_id((list, "preview", index)),
+    }
+}
+
+/// A drag uses relative positions. Cancel it if its origin has changed.
+fn page_key(app: &App, from: usize) -> String {
+    let key = app.queue_key(app.queue_index + 1 + from);
+    format!("queue:{}:{key:?}", app.queue_index)
 }
 
 /// Whether `drag` was picked up from the queue as it is now.
 pub(super) fn carries(app: &App, drag: &TrackDrag) -> bool {
-    app.screen == Screen::Queue && drag.playlist == page_key(app)
+    app.screen == Screen::Queue && drag.playlist == page_key(app, drag.from)
 }
 
 impl GlassApp {
@@ -154,11 +162,10 @@ impl GlassApp {
     fn queue_list(&mut self, ui: &mut Ui, app: &App) {
         self.queue_modes(ui, app);
         ui.space(spacing::LG);
-        let key = page_key(app);
         if self
             .track_drag
             .as_ref()
-            .is_some_and(|drag| drag.playlist != key)
+            .is_some_and(|drag| drag.playlist != page_key(app, drag.from))
         {
             self.track_drag = None;
         }
@@ -394,7 +401,7 @@ impl GlassApp {
             let area = ui.allocate(vec2(ui.available_width(), ROW));
             self.drag_rows.push((place, area));
             let index = app.queue_index + 1 + place;
-            let id = ui.make_id(("queue-row", index, track.id.0.as_str()));
+            let id = row_id(ui, app, "queue-row", index);
             let menu = ui.ctx.popup_open(id.with("ctx"));
             if !area.expand(192.0).intersects(&ui.clip) && !ui.ctx.accessibility() && !menu {
                 continue;
@@ -447,14 +454,14 @@ impl GlassApp {
                     && (!touch || on_grip)
                 {
                     self.track_drag = Some(TrackDrag {
-                        playlist: page_key(app),
+                        playlist: page_key(app, place),
                         from: place,
                         grab: ui.ctx.input.press_origin.y - area.min.y,
                         zone: 0.0,
                         target: place,
                     });
                 } else if super::song_click::play(ui, app, &response, track, false) {
-                    self.send(Message::PlayQueued(index));
+                    self.send(app.play_queue_row(index));
                 }
             }
             self.track_menu_at(ui, &response, track, app, Some(index));
@@ -510,10 +517,12 @@ impl GlassApp {
         if ui.ctx.input.released {
             self.track_drag = None;
             if let Some(to) = land.filter(|to| *to != drag.from) {
-                self.send(Message::MoveQueued {
-                    from: drag.from,
-                    to,
-                });
+                let first = app.queue_index + 1;
+                if let (Some(from), Some(to)) =
+                    (app.queue_row(first + drag.from), app.queue_row(first + to))
+                {
+                    self.send(Message::MoveQueueRow { from, to });
+                }
             }
             return;
         }

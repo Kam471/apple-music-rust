@@ -151,6 +151,7 @@ fn find(query: &str) -> Vec<Hit> {
                 "Fade Length",
                 "Mix Length",
                 "Song Row Button",
+                "Avoid Artist Repeats",
                 "Similar Songs",
                 "Restart with Previous",
                 "Slow Connection",
@@ -240,6 +241,7 @@ fn find(query: &str) -> Vec<Hit> {
                 "Listening History" => "privacy plays time count detailed statistics pause local history",
                 "Keep History" => "privacy retention delete older plays 30 90 365 days forever",
                 "Song Row Button" => "queue play next last track add",
+                "Avoid Artist Repeats" => "smart shuffle artist spacing separate albums",
                 "Similar Songs" => "autoplay recommendations",
                 "Other Devices" => "connect remote control handoff pair phone",
                 "Pause Sharing" => "private privacy stop sharing",
@@ -703,6 +705,7 @@ mod tests {
             ("ricorda libreria", Page::Library, "Remember Library"),
             ("playlist cache", Page::Library, "Remember Library"),
             ("retention", Page::Library, "Keep History"),
+            ("smart shuffle", Page::Playback, "Avoid Artist Repeats"),
             (
                 "transition between songs",
                 Page::Playback,
