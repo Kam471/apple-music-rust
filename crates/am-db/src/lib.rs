@@ -1236,6 +1236,7 @@ fn parse_codec(s: &str) -> Result<Codec, DbError> {
         "flac" => Codec::Flac,
         "alac" => Codec::Alac,
         "aac" => Codec::Aac,
+        "mp3" => Codec::Mp3,
         "ac3" => Codec::Ac3,
         "ec3" => Codec::Ec3,
         "pcm" => Codec::Pcm,
@@ -1323,6 +1324,23 @@ mod tests {
             }
             assert_eq!(db.local_track_count().await.unwrap(), 1);
         }
+    }
+
+#[tokio::test]
+    async fn an_mp3_local_track_round_trips() {
+        let db = Db::open_memory().await.expect("db");
+        let mut t = sample_track("/music/a.mp3");
+        t.codec = Codec::Mp3;
+        t.sample_kind = SampleKind::S16;
+        t.sample_rate = 48_000;
+        t.channels = 1;
+        t.bitrate = Some(320_000);
+        db.upsert_local_track(&t).await.expect("insert");
+        let rows = db.list_local_tracks().await.expect("list");
+        assert_eq!(rows[0].codec, Codec::Mp3);
+        assert_eq!(rows[0].sample_rate, 48_000);
+        assert_eq!(rows[0].channels, 1);
+        assert_eq!(rows[0].bitrate, Some(320_000));
     }
 
     #[tokio::test]
