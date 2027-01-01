@@ -204,8 +204,14 @@ async fn render_mini_player_previews() {
     let card = MiniLayout::Card;
     let strip = MiniLayout::Strip;
     let (lyric, queue, settings) = (Panel::Lyrics, Panel::Queue, Panel::Settings);
-    type Case = (&'static str, &'static str, MiniLayout, Option<Panel>, (u32, u32));
-    let cases: [Case; 20] = [
+    type Case = (
+        &'static str,
+        &'static str,
+        MiniLayout,
+        Option<Panel>,
+        (u32, u32),
+    );
+    let cases: [Case; 21] = [
         ("card-pink", "pink", card, None, (332, 650)),
         ("card-pale", "pale", card, None, (332, 650)),
         ("card-dark", "dark", card, None, (332, 650)),
@@ -218,6 +224,7 @@ async fn render_mini_player_previews() {
         ("lyrics-pale", "pale", card, Some(lyric), (332, 650)),
         ("lyrics-single", "vivid", card, Some(lyric), (332, 650)),
         ("queue", "pink", card, Some(queue), (332, 650)),
+        ("minimum-queue", "pink", card, Some(queue), (280, 408)),
         ("settings", "vivid", card, Some(settings), (332, 650)),
         ("minimum", "pink", card, None, (280, 408)),
         ("minimum-lyrics", "pink", card, Some(lyric), (280, 408)),
@@ -239,6 +246,9 @@ async fn render_mini_player_previews() {
             } else {
                 lyrics.clone()
             };
+            if name.ends_with("queue") {
+                state.queue = (0..9).map(track).collect();
+            }
             state.position_ms = 19_500;
             state.duration_ms = Some(160_000);
             state.volume = 0.19;

@@ -1,8 +1,8 @@
 //! The colours of the card, taken from the cover, and its controls.
 
 use rust_glass::accessibility::Role;
-use rust_glass::prelude::*;
 use rust_glass::geometry::lerp;
+use rust_glass::prelude::*;
 use rust_glass::Painter;
 
 use super::{GlassApp, Look};
@@ -53,12 +53,14 @@ impl GlassApp {
 pub(super) fn backdrop(ui: &mut Ui, area: Rect, look: &Look) {
     let middle = area.min.y + area.height() * 0.52;
     let mut painter = ui.painter();
+    // The soft edges of the two halves would show as a line where they meet.
+    painter.fill(area.expand(1.0), Corner::Radius(0.0), look.middle);
     let down = vec2(0.0, 1.0);
     for (from, to, above, below) in [
         (area.min.y, middle, look.top, look.middle),
         (middle, area.max.y, look.middle, look.bottom),
     ] {
-        let part = rect(area.min.x, from, area.width(), to - from);
+        let part = rect(area.min.x - 1.0, from, area.width() + 2.0, to - from);
         painter.gradient(part, Corner::Radius(0.0), above, below, down);
     }
 }
@@ -157,7 +159,10 @@ pub(super) fn bar(
         .filter(|_| response.held)
         .map(|at| ((at.x - area.min.x) / area.width().max(1.0)).clamp(0.0, 1.0));
     let active = response.hovered || response.held;
-    let grow = ui.ctx.animate_bool(id, active, Tuning::SNAP).clamp(0.0, 1.2);
+    let grow = ui
+        .ctx
+        .animate_bool(id, active, Tuning::SNAP)
+        .clamp(0.0, 1.2);
     let height = size * (1.0 + 0.5 * grow);
     let top = area.center().y - height * 0.5;
     let track = rect(area.min.x, top, area.width(), height);

@@ -294,7 +294,9 @@ impl MiniPlayer {
     /// Notes a size that the user gave the card. The window takes a moment to
     /// become small, and until then still has the one of the whole window.
     fn follow_size(&mut self, size: Vec2) {
-        let ours = self.applied_size.is_none_or(|own| (own - size).length() < 1.5);
+        let ours = self
+            .applied_size
+            .is_none_or(|own| (own - size).length() < 1.5);
         let card = self.active_layout == MiniLayout::Card && self.config.layout == MiniLayout::Card;
         let fits = size.x >= BASE_MIN.x - 1.0
             && size.y >= BASE_MIN.y - 1.0
@@ -414,8 +416,12 @@ fn target_size(cfg: &MiniPlayerConfig) -> (Vec2, Vec2) {
         return (STRIP_SIZE, STRIP_MIN);
     }
     let size = vec2(
-        cfg.saved_width.unwrap_or(BASE_SIZE.x).clamp(BASE_MIN.x, BASE_MAX.x),
-        cfg.saved_height.unwrap_or(BASE_SIZE.y).clamp(BASE_MIN.y, BASE_MAX.y),
+        cfg.saved_width
+            .unwrap_or(BASE_SIZE.x)
+            .clamp(BASE_MIN.x, BASE_MAX.x),
+        cfg.saved_height
+            .unwrap_or(BASE_SIZE.y)
+            .clamp(BASE_MIN.y, BASE_MAX.y),
     );
     (size, BASE_MIN)
 }
@@ -476,7 +482,7 @@ impl GlassApp {
         let cfg = app.config().ui.mini_player;
         self.mini_player.sync_config(cfg);
 
-        // Escape closes Settings / Playback / Queue drawers first without closing Mini Player.        // Escape closes the open panel first, without closing the Mini Player.
+        // Escape closes the open panel first, without closing the Mini Player.
         if self.mini_player.shown_panel().is_some()
             && !ctx.popup_shown()
             && ctx.input.take_key(rust_glass::input::Key::Escape)
@@ -693,6 +699,85 @@ mod tests {
         assert_eq!(resizes(&mut ctx), 1);
         assert_eq!(app.mini_player.applied_size, Some(BASE_SIZE));
         assert_eq!(app.mini_player.config.saved_height, None);
+        services.engine.shutdown();
+    }
+
+    /// What the older card had in its drawers is still there, in the card, over its
+    /// queue or in the menu with the three dots.
+    #[tokio::test]
+    async fn everything_the_mini_player_did_can_still_be_reached() {
+        let services = services().await;
+        let mut app = preview_app(services.clone());
+        {
+            let mut state = app.app.lock();
+            state.lyrics = vec![line("One", 0.0)];
+            state.queue = (0..3).map(track).collect();
+        }
+        let mut ctx = Context::new();
+        ctx.set_accessibility(true);
+        app.mini_player
+            .enter(&mut ctx, MiniPlayerConfig::default(), None);
+        let size = BASE_SIZE;
+        for _ in 0..3 {
+            frame(&mut app, &mut ctx, size, &[]);
+        }
+        let has = |ctx: &Context, labels: &[&'static str]| {
+            for label in labels {
+                let mut nodes = ctx.access_nodes().iter();
+                assert!(nodes.any(|node| node.label == tr(label)), "no {label}");
+            }
+        };
+        has(
+            &ctx,
+            &[
+                "Always on Top",
+                "Compact Strip",
+                "Exit Mini Player",
+                "Close",
+                "Add to Favourites",
+                "More Options",
+                "Position",
+                "Previous",
+                "Play",
+                "Next",
+                "Mute",
+                "Volume",
+                "Lyrics",
+                "Audio Output",
+                "Queue",
+            ],
+        );
+        click(&mut app, &mut ctx, size, tr("Queue"));
+        has(&ctx, &["Shuffle", "Don’t Repeat", "Sleep Timer"]);
+        click(&mut app, &mut ctx, size, tr("Queue"));
+
+        click(&mut app, &mut ctx, size, tr("More Options"));
+        click(&mut app, &mut ctx, size, tr("Mini Player"));
+        has(
+            &ctx,
+            &[
+                "Always on Top",
+                "Compact Strip",
+                "Settings",
+                "Exit Mini Player",
+                "Sleep Timer",
+            ],
+        );
+        if cfg!(windows) {
+            has(&ctx, &["Click-Through Lock"]);
+        }
+        click(&mut app, &mut ctx, size, tr("Settings"));
+        assert_eq!(app.mini_player.panel, Some(Panel::Settings));
+        has(&ctx, &["Artwork Glow Backdrop"]);
+        // Nothing moves while the song is paused: no frames are asked for (#364).
+        app.mini_player.panel = None;
+        app.app.lock().now.as_mut().unwrap().title = "A title far too long ".repeat(6);
+        let mut moves = true;
+        for _ in 0..200 {
+            frame(&mut app, &mut ctx, size, &[]);
+            moves = ctx.repaint_deadline().is_some();
+        }
+        assert!(!moves, "{:?}", ctx.repaint_deadline());
         services.engine.shutdown();
     }
 

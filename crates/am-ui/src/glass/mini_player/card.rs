@@ -15,7 +15,6 @@ use super::parts::{self, button};
 use super::{GlassApp, Look, Panel, Wish, BASE_SIZE};
 use crate::glass::{collections, icons, marquee, player};
 use crate::lang::{fill, tr};
-use crate::theme::colors;
 use crate::{widgets, App, Message, Repeat};
 
 /// Above the cover, with the small bar and, under the pointer, the window's own
@@ -24,6 +23,8 @@ const HEADER: f32 = 32.0;
 /// From the bottom of the cover to that of the card.
 const BELOW: f32 = 340.0;
 const OPENING: Tuning = Tuning::new(0.38, 0.92);
+/// The letters of a title on the phone, closer than those of small text.
+const CUT: &str = "SF Pro Display";
 const QUEUE_ROW: f32 = 50.0;
 /// Songs of the queue that are drawn.
 const QUEUED: usize = 60;
@@ -133,12 +134,17 @@ impl GlassApp {
             );
             self.mini_one_line(ui, app, line, at.unit, (1.0 - 2.0 * open).max(0.0), look);
         }
-        self.mini_names(ui, app, &at, look);
+        // The names fade out on one place and in on the other: on their way they
+        // would cross the cover.
+        let old = ui.opacity;
+        ui.opacity *= ((open - 0.5).abs() * 3.0 - 0.5).clamp(0.0, 1.0);
+        self.mini_names(ui, app, &places(area, open.round()), look);
+        ui.opacity = old;
         for panel in [Panel::Lyrics, Panel::Queue, Panel::Settings] {
             let here = shown == Some(panel);
             let id = Id::new(("mini-panel", panel as u8));
             let alpha = ui.ctx.animate_bool(id, here, OPENING).clamp(0.0, 1.0);
-            let alpha = (alpha * 2.0 - 1.0).max(0.0) * open;
+            let alpha = (alpha * 3.0 - 2.0).max(0.0) * open;
             if alpha < 0.01 || at.panel.height() < 20.0 {
                 continue;
             }
@@ -153,7 +159,7 @@ impl GlassApp {
         }
         self.mini_timeline(ui, app, &at, look);
         let size = vec2(46.0, 62.0) * at.unit;
-        let step = at.bar.width() * 0.325;
+        let step = at.bar.width() * 0.32;
         self.mini_transport(ui, app, vec2(area.center().x, at.transport), step, size);
         self.mini_volume(ui, app, &at, look);
         self.mini_icons(ui, app, &at, look);
@@ -168,7 +174,7 @@ impl GlassApp {
             .as_ref()
             .and_then(player::motion_key)
             .and_then(|key| self.motion_cover(ui.ctx, &key, side));
-        for (drop, soft, dark) in [(0.045, 0.075, 0.34), (0.008, 0.016, 0.16)] {
+        for (drop, soft, dark) in [(0.045, 0.105, 0.36), (0.008, 0.016, 0.16)] {
             ui.painter().shadow(
                 area.translate(vec2(0.0, side * drop)),
                 Corner::Radius(corner),
@@ -248,8 +254,7 @@ impl GlassApp {
             self.mini_sleep_badge(ui, app, vec2(area.center().x, y));
         } else {
             let pill = Rect::from_center_size(vec2(area.center().x, y - 4.0), vec2(50.0, 3.6));
-            ui.painter()
-                .fill(pill, Corner::Capsule, Color::white(0.38));
+            ui.painter().fill(pill, Corner::Capsule, Color::white(0.38));
         }
     }
 
@@ -263,9 +268,7 @@ impl GlassApp {
             "mini-restore",
             "mini-close",
         ];
-        let reached = KEYS
-            .iter()
-            .any(|key| ui.ctx.shows_focus(ui.make_id(key)));
+        let reached = KEYS.iter().any(|key| ui.ctx.shows_focus(ui.make_id(key)));
         ui.ctx
             .animate_bool(Id::new("mini-hovered"), inside || reached, Tuning::SNAP)
             .clamp(0.0, 1.0)
@@ -295,14 +298,21 @@ impl GlassApp {
         };
         let layout = ui.layout_text(&text, &TextStyle::new(10.5).weight(Weight::Semibold));
         let pill = Rect::from_center_size(center, vec2(layout.size.x + 27.0, 20.0));
-        let badge = button(ui, "mini-sleep", pill, tr("Sleep Timer"), true, |ui, _, _| {
-            let mut painter = ui.painter();
-            painter.fill(pill, Corner::Capsule, Color::white(0.14));
-            let icon = vec2(pill.min.x + 12.0, pill.center().y);
-            painter.icon(icon, 11.0, Icon::Clock, Color::WHITE);
-            let at = vec2(pill.min.x + 20.0, pill.center().y - layout.size.y * 0.5);
-            painter.text(at, &layout, Color::WHITE);
-        });
+        let badge = button(
+            ui,
+            "mini-sleep",
+            pill,
+            tr("Sleep Timer"),
+            true,
+            |ui, _, _| {
+                let mut painter = ui.painter();
+                painter.fill(pill, Corner::Capsule, Color::white(0.14));
+                let icon = vec2(pill.min.x + 12.0, pill.center().y);
+                painter.icon(icon, 11.0, Icon::Clock, Color::WHITE);
+                let at = vec2(pill.min.x + 20.0, pill.center().y - layout.size.y * 0.5);
+                painter.text(at, &layout, Color::WHITE);
+            },
+        );
         self.mini_timer_menu(ui, app, "mini-header-sleep", &badge);
     }
 
@@ -328,13 +338,15 @@ impl GlassApp {
             at.title,
             &[marquee::Segment::plain(title)],
             (
-                &TextStyle::new(16.4 * unit).weight(Weight::Semibold),
+                &TextStyle::new(16.8 * unit)
+                    .weight(Weight::Semibold)
+                    .family(CUT),
                 Color::WHITE,
             ),
             false,
             app.transport,
         );
-        let style = TextStyle::new(16.0 * unit);
+        let style = TextStyle::new(16.6 * unit).family(CUT);
         let ink = (&style, look.tint);
         self.credits(ui, app, "mini-credits", at.artist, ink, false, false);
 
@@ -344,7 +356,7 @@ impl GlassApp {
         let heart = button(ui, "mini-favourite", place, label, known, |ui, c, scale| {
             let old = ui.opacity;
             ui.opacity *= if known { 1.0 } else { 0.4 };
-            parts::heart(ui, c, 20.0 * unit * scale, favourite);
+            parts::heart(ui, c, 22.0 * unit * scale, favourite);
             ui.opacity = old;
         });
         if let Some(track) = track.filter(|_| heart.clicked) {
@@ -518,11 +530,11 @@ impl GlassApp {
         let (unit, y) = (at.unit, at.volume);
         let (left, right) = (at.bar.min.x, at.bar.max.x);
         let soft = look.tint.alpha(0.85);
-        let place = square(vec2(left + 6.0 * unit, y), 26.0 * unit);
+        let place = square(vec2(left + 8.0 * unit, y), 26.0 * unit);
         let silent = app.volume < 0.01;
         let label = if silent { tr("Volume") } else { tr("Mute") };
         let mute = button(ui, "mini-mute", place, label, true, |ui, c, _| {
-            ui.painter().icon(c, 15.0 * unit, Icon::Speaker, soft);
+            ui.painter().icon(c, 17.5 * unit, Icon::Speaker, soft);
         });
         if mute.clicked {
             let volume = if silent {
@@ -533,8 +545,8 @@ impl GlassApp {
             };
             self.send(Message::SetVolume(volume));
         }
-        let loud = vec2(right - 8.0 * unit, y);
-        ui.painter().icon(loud, 17.0 * unit, Icon::Volume, soft);
+        let loud = vec2(right - 9.8 * unit, y);
+        ui.painter().icon(loud, 20.0 * unit, Icon::Volume, soft);
 
         let from = left + 21.5 * unit;
         let area = rect(
@@ -543,20 +555,23 @@ impl GlassApp {
             right - 28.5 * unit - from,
             22.0 * unit,
         );
-        let (_, value) = parts::bar(
-            ui,
-            "mini-volume",
-            area,
-            app.volume,
-            parts::BAR * unit,
-            look,
-        );
+        let (_, value) = parts::bar(ui, "mini-volume", area, app.volume, parts::BAR * unit, look);
         let id = ui.make_id("mini-volume");
         if let Some(node) = ui.access(id, Role::Slider, area) {
             node.label(tr("Volume"))
                 .numeric(f64::from(app.volume), 0.0, 1.0, None);
         }
-        let wheel = ui.scroll_wheel(id.with("wheel"), area, false, true).y;
+        ui.focusable(id);
+        ui.focus_ring(id, area, Corner::Capsule);
+        let mut wheel = ui.scroll_wheel(id.with("wheel"), area, false, true).y;
+        if ui.ctx.shows_focus(id) {
+            use rust_glass::input::Key;
+            for (key, way) in [(Key::Right, 1.0), (Key::Left, -1.0)] {
+                if ui.ctx.input.take_key(key) {
+                    wheel = way;
+                }
+            }
+        }
         let value = value.or_else(|| {
             let step = app.services.config.lock().audio.volume_step;
             (wheel != 0.0).then(|| (app.volume + wheel.signum() * step).clamp(0.0, 1.0))
@@ -580,22 +595,28 @@ impl GlassApp {
                     .fill(plate, Corner::Radius(7.0 * unit), look.tint);
                 look.bottom
             } else {
-                look.tint.alpha(if faint { 0.32 } else { 1.0 })
+                look.tint.alpha(if faint { 0.3 } else { 0.86 })
             };
             icon.draw_width(ui, c, color, width * unit);
         };
 
-        let missing =
-            (app.now.is_none() || app.lyrics_missing) && !self.mini_player.lyrics_ready;
+        let missing = (app.now.is_none() || app.lyrics_missing) && !self.mini_player.lyrics_ready;
         let on = self.mini_player.panel == Some(Panel::Lyrics) && self.mini_player.lyrics_ready;
         let label = if missing {
             tr("No synced lyrics")
         } else {
             tr("Lyrics")
         };
-        let lyrics = button(ui, "mini-lyrics", place(-step), label, !missing, |ui, c, s| {
-            show(ui, c, &icons::LYRICS, 18.0 * s, on, missing);
-        });
+        let lyrics = button(
+            ui,
+            "mini-lyrics",
+            place(-step),
+            label,
+            !missing,
+            |ui, c, s| {
+                show(ui, c, &icons::LYRICS, 18.0 * s, on, missing);
+            },
+        );
         if lyrics.clicked {
             self.mini_player.flip(Panel::Lyrics);
         }
@@ -616,9 +637,16 @@ impl GlassApp {
         });
 
         let on = self.mini_player.panel == Some(Panel::Queue);
-        let queue = button(ui, "mini-queue", place(step), tr("Queue"), true, |ui, c, s| {
-            show(ui, c, &icons::QUEUE, 17.6 * s, on, false);
-        });
+        let queue = button(
+            ui,
+            "mini-queue",
+            place(step),
+            tr("Queue"),
+            true,
+            |ui, c, s| {
+                show(ui, c, &icons::QUEUE, 17.6 * s, on, false);
+            },
+        );
         if queue.clicked {
             self.mini_player.flip(Panel::Queue);
         }
@@ -676,15 +704,25 @@ impl GlassApp {
             .pointer
             .is_some_and(|pointer| at.panel.contains(pointer));
         let id = Id::new("mini-lyrics-large");
-        let shown = ui.ctx.animate_bool(id, inside, Tuning::SNAP).clamp(0.0, 1.0);
+        let shown = ui
+            .ctx
+            .animate_bool(id, inside, Tuning::SNAP)
+            .clamp(0.0, 1.0);
         if shown > 0.01 {
             let old = ui.opacity;
             ui.opacity *= shown;
             let place = square(vec2(at.panel.max.x - 12.0, at.panel.min.y + 12.0), 26.0);
-            let large = button(ui, "mini-lyrics-large", place, tr("Lyrics"), true, |ui, c, _| {
-                ui.painter().fill(place, Corner::Capsule, Color::black(0.3));
-                parts::expand(&mut ui.painter(), c, Color::WHITE);
-            });
+            let large = button(
+                ui,
+                "mini-lyrics-large",
+                place,
+                tr("Lyrics"),
+                true,
+                |ui, c, _| {
+                    ui.painter().fill(place, Corner::Capsule, Color::black(0.3));
+                    parts::expand(&mut ui.painter(), c, Color::WHITE);
+                },
+            );
             if large.clicked {
                 self.mini_player.wish = Some(Wish::Lyrics);
             }
@@ -796,12 +834,7 @@ impl GlassApp {
         let style = TextStyle::new(13.5 * unit).weight(Weight::Semibold);
         words(ui, heading, 0.0, tr("Up Next"), style, Color::WHITE);
         let top = area.min.y + 60.0 * unit;
-        let list = rect(
-            area.min.x - 8.0,
-            top,
-            area.width() + 16.0,
-            area.max.y - top,
-        );
+        let list = rect(area.min.x - 8.0, top, area.width() + 16.0, area.max.y - top);
         let upcoming = app.upcoming();
         if list.height() < 20.0 {
             return;
@@ -885,11 +918,15 @@ impl GlassApp {
             let style = TextStyle::new(12.5);
             let text = format!("{}%", (*value * 100.0).round() as u32);
             let soft = look.tint.alpha(0.8);
-            words(ui, vec2(line.min.x, y), 0.0, label, style.clone(), Color::WHITE);
+            words(ui, vec2(line.min.x, y), 0.0, label, style, Color::WHITE);
             words(ui, vec2(line.max.x, y), 1.0, &text, style, soft);
             let mut chosen = value.clamp(least, 1.0);
             let width = ui.available_width();
-            ui.add(Slider::new(&mut chosen, least..=1.0).width(width).scale(0.84));
+            ui.add(
+                Slider::new(&mut chosen, least..=1.0)
+                    .width(width)
+                    .scale(0.84),
+            );
             *value = (chosen * 100.0).round() / 100.0;
         };
         ui.in_rect("mini-settings", area, |ui| {
@@ -1050,7 +1087,10 @@ mod tests {
                         assert!(at.panel.max.y < at.bar.center().y, "{why}");
                     }
                     let button = 27.0 * at.unit;
-                    assert!(at.times + 7.0 * at.unit <= at.transport - button + 6.0, "{why}");
+                    assert!(
+                        at.times + 7.0 * at.unit <= at.transport - button + 6.0,
+                        "{why}"
+                    );
                     assert!(at.transport + button * 0.7 < at.volume - 8.0, "{why}");
                     assert!(at.volume + 10.0 < at.icons, "{why}");
                     assert!(at.icons + 15.0 * at.unit <= area.max.y, "{why}");
