@@ -1021,6 +1021,35 @@ pub struct AccountPlaylistSnapshot {
     pub result: Result<(am_core::Playlist, Vec<Track>, Option<String>), String>,
 }
 
+/// Compare the incoming first page without detaching the playlist view's
+/// weak reference or cloning the full list for another reader.
+fn playlist_prefix_changed(shown: &mut Arc<Vec<Track>>, incoming: &[Track]) -> bool {
+    if incoming.len() > shown.len() {
+        return true;
+    }
+    for (index, remote) in incoming.iter().enumerate() {
+        let local = &shown[index];
+        if local == remote {
+            continue;
+        }
+        if local.id != remote.id || local.artwork == remote.artwork {
+            return true;
+        }
+        // Only an expired URL for the same cover needs an in-place edit.
+        let mut artwork = local.artwork.clone();
+        playlist_refresh::renew_cover(&mut artwork, &remote.artwork);
+        if artwork == local.artwork {
+            return true;
+        }
+        let renewed = &mut Arc::make_mut(shown)[index];
+        renewed.artwork = artwork;
+        if renewed != remote {
+            return true;
+        }
+    }
+    false
+}
+
 #[derive(Debug, Clone)]
 pub struct AccountSyncSnapshot {
     pub playlists: Vec<am_core::Playlist>,
@@ -2448,7 +2477,6 @@ impl App {
         // comparison would report a change on every poll and reload a
         // multi-page playlist in an endless loop.
         let _ = next;
-        let shown = self.detail_tracks.len();
         let total_differs = match (self.detail_total, playlist.track_count) {
             (Some(local), Some(remote)) => local != remote,
             _ => false,
@@ -2460,17 +2488,7 @@ impl App {
         playlist_refresh::renew_cover(&mut self.detail_artwork, &playlist.artwork);
         current != playlist
             || total_differs
-            || tracks.len() > shown
-            || tracks
-                .iter()
-                .zip(Arc::make_mut(&mut self.detail_tracks).iter_mut())
-                .any(|(remote, local)| {
-                    if remote.id != local.id {
-                        return true;
-                    }
-                    playlist_refresh::renew_cover(&mut local.artwork, &remote.artwork);
-                    remote != local
-                })
+            || playlist_prefix_changed(&mut self.detail_tracks, tracks)
     }
 
     fn apply_account_sync(&mut self, mut snapshot: AccountSyncSnapshot) -> Task<Message> {
@@ -6138,6 +6156,28 @@ mod account_sync_tests {
         }
     }
 
+    #[test]
+    fn unchanged_playlist_polls_preserve_weak_and_strong_readers() {
+        let mut shown = Arc::new(
+            (0..1852)
+                .map(|i| track(&i.to_string(), "Song", 1000))
+                .collect::<Vec<_>>(),
+        );
+        let mut page = shown[..100].to_vec();
+        let observer = Arc::downgrade(&shown);
+        assert!(!playlist_prefix_changed(&mut shown, &page));
+        assert!(Arc::ptr_eq(&shown, &observer.upgrade().unwrap()));
+
+        let reader = shown.clone();
+        assert!(!playlist_prefix_changed(&mut shown, &page));
+        assert!(Arc::ptr_eq(&shown, &reader));
+        page[99].info.unavailable = true;
+        assert!(playlist_prefix_changed(&mut shown, &page));
+        page[99] = page[98].clone();
+        assert!(playlist_prefix_changed(&mut shown, &page));
+        assert!(Arc::ptr_eq(&shown, &reader));
+    }
+
     #[tokio::test]
     async fn rotating_cover_signatures_do_not_download_a_long_playlist_again() {
         let (mut app, _) = App::new(crate::glass::preview_tests::services().await);
@@ -6166,6 +6206,12 @@ mod account_sync_tests {
         }));
         let generation = app.detail_generation;
         let mut first = app.detail_tracks[..100].to_vec();
+        let observer = Arc::downgrade(&app.detail_tracks);
+        sync_first_page(&mut app, playlist.clone(), first.clone()).await;
+        let reader = observer
+            .upgrade()
+            .expect("the view still sees the open list");
+        assert!(Arc::ptr_eq(&reader, &app.detail_tracks));
         playlist.artwork = art("second");
         first[0].artwork = art("second");
         sync_first_page(&mut app, playlist.clone(), first.clone()).await;
@@ -6173,6 +6219,7 @@ mod account_sync_tests {
         assert_eq!(app.detail_generation, generation);
         assert_eq!(app.detail_artwork, art("second"));
         assert_eq!(app.detail_tracks[0].artwork, art("second"));
+        assert_eq!(reader[0].artwork, art("first"));
         assert_eq!(app.playlists[0].artwork, art("second"));
         assert!(!app.account_sync_changed);
 
