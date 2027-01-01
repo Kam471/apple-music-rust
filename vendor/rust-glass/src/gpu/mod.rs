@@ -56,7 +56,6 @@ const NO_IMAGE: ImageId = ImageId(u32::MAX - 1);
 /// Shape kind of the inside of glass drawn at half resolution.
 const HALF_SHAPE: u32 = 6;
 
-/// Device and queue, shared by all windows.
 /// Name of the graphics card of the last device that was made.
 static CARD: std::sync::Mutex<String> = std::sync::Mutex::new(String::new());
 
@@ -65,6 +64,7 @@ pub fn card_name() -> String {
     CARD.lock().map(|name| name.clone()).unwrap_or_default()
 }
 
+/// Device and queue, shared by all windows.
 pub struct Gpu {
     pub instance: wgpu::Instance,
     pub adapter: wgpu::Adapter,
