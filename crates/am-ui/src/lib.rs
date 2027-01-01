@@ -757,6 +757,8 @@ pub enum Message {
     /// Size of everything in the window: 1 is the usual one.
     SetScale(f32),
     ToggleSidebarSection(SidebarSection),
+    /// Shows or hides the pinned playlists under their row of the sidebar.
+    TogglePins,
     LoadDevices,
     DevicesLoaded(Result<Vec<DeviceInfo>, String>),
     SelectDevice(Option<String>),
@@ -1455,6 +1457,7 @@ pub struct App {
     /// account. The last choice is proposed again.
     pub(crate) add_only_here: bool,
     collapsed_sections: std::collections::BTreeSet<SidebarSection>,
+    pins_closed: bool,
     /// The songs of this computer that the account has too.
     shared_songs: std::collections::HashSet<String>,
     station_generation: u64,
@@ -1783,6 +1786,7 @@ impl App {
             queue_source: session.queue_source.clone().filter(|_| resume),
             add_only_here: session.add_only_here,
             collapsed_sections: session.collapsed_sections.clone(),
+            pins_closed: session.pins_closed,
             shared_songs: std::collections::HashSet::new(),
             station_generation,
             window_size: session.window_size,
@@ -1963,6 +1967,7 @@ impl App {
             history_mode: self.history_mode,
             history_limit: self.recent.limit(),
             collapsed_sections: self.collapsed_sections.clone(),
+            pins_closed: self.pins_closed,
         };
         // The queue of the device under control is not of this one.
         if let Some(aside) = self.connect.aside() {
@@ -2003,6 +2008,7 @@ impl App {
         state.window_size == session::window_size(self.window_size)
             && state.screen == self.screen
             && state.collapsed_sections == self.collapsed_sections
+            && state.pins_closed == self.pins_closed
             && state.queue_index == session::queue_index(self.queue_index, self.queue.len())
             && state.shuffle == self.shuffle
             && state.space_artists == self.space_artists
@@ -4094,6 +4100,7 @@ impl App {
                     self.collapsed_sections.insert(section);
                 }
             }
+            Message::TogglePins => self.pins_closed = !self.pins_closed,
             Message::SetScale(scale) => self.services.config.lock().ui.scale = scale,
             Message::SetAppearance(appearance) => {
                 self.dark = match appearance {
