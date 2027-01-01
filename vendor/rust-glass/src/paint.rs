@@ -114,12 +114,12 @@ const TINTED_LIGHT: (f32, f32) = (0.689, 0.998);
 const TINTED_DARK: (f32, f32) = (0.145, 0.42);
 const TINTED_COLOR: (f32, f32) = (0.556, 0.42);
 
-const RRECT: u32 = 0;
+pub(crate) const RRECT: u32 = 0;
 pub(crate) const GLYPH: u32 = 1;
-const SPRITE: u32 = 2;
+pub(crate) const SPRITE: u32 = 2;
 const IMAGE: u32 = 3;
-const ARC: u32 = 4;
-const LINE: u32 = 5;
+pub(crate) const ARC: u32 = 4;
+pub(crate) const LINE: u32 = 5;
 
 /// Handle to an uploaded image. Index 0 is a white pixel.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Default)]

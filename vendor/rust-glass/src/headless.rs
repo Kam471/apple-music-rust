@@ -232,3 +232,71 @@ mod tests {
         assert_eq!(wrong, 0, "values left over from the old letters");
     }
 }
+
+#[cfg(test)]
+mod film_tests {
+    use super::*;
+    use crate::prelude::*;
+
+    struct Film {
+        image: Option<ImageId>,
+        other: Option<ImageId>,
+        next: Option<u8>,
+        drop_other: bool,
+    }
+
+    impl App for Film {
+        fn update(&mut self, ctx: &mut Context, _: &FrameInfo) {
+            let mut picture = |shade: u8| ctx.add_image(8, 8, [shade, shade, shade, 255].repeat(64));
+            if self.other.is_none() {
+                self.other = Some(picture(90));
+            }
+            if let Some(shade) = self.next.take() {
+                let image = picture(shade);
+                if let Some(old) = self.image.replace(image) {
+                    ctx.remove_image(old);
+                }
+            }
+            if std::mem::take(&mut self.drop_other) {
+                ctx.remove_image(self.other.unwrap());
+            }
+            let layer = ctx.layer(Id::new("film"), Order::Content);
+            let mut painter = ctx.painter(layer, Rect::EVERYTHING);
+            // Drawn together with the picture after it, which it must not follow.
+            painter.fill(rect(0.0, 0.0, 1024.0, 512.0), 0.0, Color::hex(0x203040));
+            let whole = Rect::from_min_size(Vec2::ZERO, vec2(1.0, 1.0));
+            let at = |x: f32| Rect::from_min_size(vec2(x, 32.0), vec2(64.0, 64.0));
+            painter.image(at(32.0), 0.0, self.image.unwrap(), whole, Color::WHITE);
+            painter.image(at(800.0), 0.0, self.other.unwrap(), whole, Color::WHITE);
+        }
+    }
+
+    /// Each picture of a film is a new image: only its place is drawn again, and the result is
+    /// that of a whole frame.
+    #[test]
+    #[ignore = "requires a GPU"]
+    fn a_new_picture_draws_only_its_own_place_again() {
+        let size = (1024, 512);
+        let mut screen = Headless::new(size.0, size.1, 1.0).expect("a GPU");
+        let mut film = Film { image: None, other: None, next: Some(10), drop_other: false };
+        screen.step(&mut film, 1.0 / 60.0, &[]);
+        screen.step(&mut film, 1.0 / 60.0, &[]);
+        for shade in [60, 120, 250] {
+            film.next = Some(shade);
+            screen.step(&mut film, 1.0 / 60.0, &[]);
+            let drawn = screen.info.gpu.redrawn_px;
+            assert!(drawn > 0 && drawn < u64::from(size.0 * size.1) / 20, "{drawn} pixels");
+            let part = screen.pixels();
+            screen.set_full_redraw(true);
+            screen.step(&mut film, 1.0 / 60.0, &[]);
+            screen.set_full_redraw(false);
+            assert!(part == screen.pixels(), "a part differs from the whole");
+        }
+        // One that is still drawn after it is gone must not stay on the screen.
+        film.drop_other = true;
+        let before = screen.pixels();
+        screen.step(&mut film, 1.0 / 60.0, &[]);
+        screen.step(&mut film, 1.0 / 60.0, &[]);
+        assert!(before != screen.pixels());
+    }
+}
