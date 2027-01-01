@@ -4,7 +4,9 @@
 use am_core::Track;
 use rand::Rng;
 use serde::{Deserialize, Serialize};
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
+
+mod suggestions;
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) struct Entries {
@@ -13,6 +15,12 @@ pub(crate) struct Entries {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     original: Vec<u64>,
     next: u64,
+    /// Absent in older snapshots. A present empty set is also authoritative.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    suggested: Option<BTreeSet<u64>>,
+    /// Length of the uninterrupted run at the end of the visible order.
+    #[serde(skip)]
+    suggested_tail: usize,
 }
 
 impl Entries {
@@ -26,6 +34,9 @@ impl Entries {
         use serde::ser::SerializeMap;
         let mut map = output.serialize_map(None)?;
         map.serialize_entry("next", &self.next)?;
+        if let Some(suggested) = &self.suggested {
+            map.serialize_entry("suggested", suggested)?;
+        }
         for (name, keys) in [("current", &self.current), ("original", &self.original)] {
             let first = self.next.saturating_sub(keys.len() as u64);
             if !keys.iter().copied().eq(first..self.next) {
@@ -56,6 +67,7 @@ impl Entries {
 
     pub(super) fn replace(&mut self, count: usize) {
         self.original.clear();
+        self.forget_suggestions();
         self.current = self.allocate(count).collect();
     }
 
@@ -80,11 +92,19 @@ impl Entries {
             } else {
                 count
             };
-            return Self {
+            let mut suggested = self.suggested.clone();
+            if let Some(keys) = &mut suggested {
+                keys.retain(|key| next == self.next && (next - count..next).contains(key));
+            }
+            let mut restored = Self {
                 current: (next - count..next).collect(),
                 original: Vec::new(),
                 next,
+                suggested,
+                suggested_tail: 0,
             };
+            restored.refresh_tail();
+            return restored;
         }
         let mut saved = self.clone();
         let expand = |keys: &mut Vec<u64>, count: usize| {
@@ -95,11 +115,17 @@ impl Entries {
         expand(&mut saved.current, queue.len());
         expand(&mut saved.original, original.map_or(0, <[Track]>::len));
         if saved.aligned(queue, original) && saved.valid(queue, original) {
+            saved.trim_suggestions();
             return saved;
         }
-        let mut entries = Self::default();
+        // A repaired mapping cannot reuse markers belonging to the old keys.
+        // Keep the distinction between "no markers" and an older ID-only save.
+        let mut entries = Self {
+            suggested: self.suggested.as_ref().map(|_| BTreeSet::new()),
+            ..Self::default()
+        };
         let Some(original) = original else {
-            entries.replace(queue.len());
+            entries.current = entries.allocate(queue.len()).collect();
             return entries;
         };
         // Older saves have no occurrence IDs. Match copies of each song in
@@ -158,6 +184,7 @@ impl Entries {
         let original = std::mem::take(&mut self.original);
         if index.is_some() {
             self.current = original;
+            self.refresh_tail();
         }
         index
     }
@@ -172,11 +199,13 @@ impl Entries {
             queue.swap(i, j);
             self.current.swap(i, j);
         }
+        self.refresh_tail();
     }
 
     pub(super) fn move_to(&mut self, from: usize, to: usize) {
         let key = self.current.remove(from);
         self.current.insert(to, key);
+        self.refresh_tail();
     }
 
     pub(super) fn insert(&mut self, at: usize, original_at: Option<usize>, count: usize) {
@@ -185,9 +214,13 @@ impl Entries {
             self.original.splice(index..index, keys.clone());
         }
         self.current.splice(at..at, keys);
+        self.refresh_tail();
     }
 
     pub(super) fn remove(&mut self, index: usize, original: Option<&mut Vec<Track>>) {
+        if let Some(keys) = &mut self.suggested {
+            keys.remove(&self.current[index]);
+        }
         if let Some(original) = original {
             if let Some(at) = self.original_index(index) {
                 self.original.remove(at);
@@ -195,9 +228,17 @@ impl Entries {
             }
         }
         self.current.remove(index);
+        self.refresh_tail();
     }
 
     pub(super) fn prune(&mut self, count: usize, original: Option<&mut Vec<Track>>) {
+        if let Some(keys) = &mut self.suggested {
+            for key in &self.current[..count] {
+                keys.remove(key);
+            }
+        }
+        // Removing a history prefix can only shorten the existing suffix.
+        self.suggested_tail = self.suggested_tail.min(self.current.len() - count);
         let gone = self.current.drain(..count);
         if let Some(original) = original {
             let gone: HashSet<_> = gone.collect();
@@ -210,17 +251,25 @@ impl Entries {
         queue: &mut Vec<Track>,
         original: Option<&mut Vec<Track>>,
         first: usize,
-        gone: impl Fn(&Track) -> bool,
+        gone: impl Fn(&Track, bool) -> bool,
     ) {
-        retain(queue, &mut self.current, |i, _, song| {
-            i < first || !gone(song)
+        let suggested = &self.suggested;
+        let remove = |id, song: &Track| {
+            gone(
+                song,
+                suggested.as_ref().is_some_and(|keys| keys.contains(&id)),
+            )
+        };
+        retain(queue, &mut self.current, |i, id, song| {
+            i < first || !remove(id, song)
         });
         if let Some(original) = original {
             let past: HashSet<_> = self.current.iter().take(first).copied().collect();
             retain(original, &mut self.original, |_, id, song| {
-                past.contains(&id) || !gone(song)
+                past.contains(&id) || !remove(id, song)
             });
         }
+        self.trim_suggestions();
     }
 }
 

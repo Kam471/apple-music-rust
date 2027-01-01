@@ -810,10 +810,9 @@ impl App {
                 station.source = ContinuationSource::Station;
                 let mut tracks = self.unheard(tracks);
                 self.without_blocked(&mut tracks);
-                // Added while none is marked yet, so they go last.
-                self.enqueue(tracks.clone());
-                station.similar = tracks.into_iter().map(|track| track.id.0).collect();
-                let emptied = station.similar.is_empty();
+                let before = self.queue.len();
+                self.append_tracks(tracks, true);
+                let emptied = self.queue.len() == before;
                 self.station = Some(station);
                 if emptied {
                     // All of them are blocked: the station has others.
@@ -1094,17 +1093,7 @@ impl App {
                         Some(_) => self.unheard(tracks),
                         None => tracks,
                     };
-                    if !station.similar.is_empty() {
-                        // Only the ones still in the queue matter.
-                        let queue = &self.queue;
-                        station
-                            .similar
-                            .retain(|id| queue.iter().any(|t| t.id.0 == *id));
-                        station
-                            .similar
-                            .extend(tracks.iter().map(|track| track.id.0.clone()));
-                    }
-                    self.enqueue(tracks);
+                    self.append_tracks(tracks, station.seed.is_some());
                     station.play_when_loaded = false;
                     self.station = Some(station);
                     self.queue_index = start;

@@ -154,7 +154,7 @@ fn radio_activity_container(
     station.and_then(|station| {
         // The songs that go on by themselves count for their own albums: their
         // station is not one the user opened.
-        let opened = station.similar.is_empty();
+        let opened = station.seed.is_none();
         if opened && matches!(&station.source, crate::ContinuationSource::Station) {
             Some(am_applemusic::activity::ActivityContainer::Radio {
                 id: station.id.clone(),
