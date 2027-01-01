@@ -2416,6 +2416,7 @@ pub fn run_android_ui(session: &AndroidSession, link: Option<String>) -> Result<
             smart_page: None,
             open_folders: Default::default(),
             big_player: Default::default(),
+            full_screen: Default::default(),
             card_motion: Default::default(),
             drag_reorder: None,
             track_drag: None,
