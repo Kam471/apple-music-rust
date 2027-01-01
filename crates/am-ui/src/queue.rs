@@ -715,6 +715,7 @@ mod tests {
     #[tokio::test]
     async fn play_next_keeps_a_whole_collection_in_order_even_from_empty() {
         let (mut app, _) = App::new(crate::glass::preview_tests::services().await);
+        app.set_queue_first(false);
         let mut unavailable = track(9);
         unavailable.info.unavailable = true;
         assert_eq!(app.enqueue_next_batch(vec![unavailable.clone()]), 0);
