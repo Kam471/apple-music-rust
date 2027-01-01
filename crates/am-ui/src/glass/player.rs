@@ -349,7 +349,15 @@ impl GlassApp {
         let style = TextStyle::new(size).weight(Weight::Semibold);
         let color = crate::song_tone::text(ui.surface.text_color());
         let segments = [marquee::Segment::plain(title)];
-        marquee::line(ui, "player-title", area, &segments, &style, color, centred);
+        marquee::line(
+            ui,
+            "player-title",
+            area,
+            &segments,
+            (&style, color),
+            centred,
+            app.transport,
+        );
         if let Some(track) = app.now.clone() {
             let response = ui.interact(ui.make_id("player-track-menu"), area, Sense::Click);
             if response.secondary_clicked || ui.ctx.popup_open(response.id.with("ctx")) {
@@ -376,9 +384,20 @@ impl GlassApp {
         } else {
             caption(ui)
         };
+        let draw = |ui: &mut Ui, segments: &[marquee::Segment]| {
+            marquee::line(
+                ui,
+                key,
+                area,
+                segments,
+                (&style, color),
+                centred,
+                app.transport,
+            )
+        };
         let Some(track) = app.now.as_ref() else {
             let segments = [marquee::Segment::plain(tr("Choose a song to start"))];
-            marquee::line(ui, key, area, &segments, &style, color, centred);
+            draw(ui, &segments);
             return;
         };
         if app.is_mixing() {
@@ -401,7 +420,7 @@ impl GlassApp {
         if app.on_radio() {
             // What the show is about, which leads to no artist.
             let segments = [marquee::Segment::plain(&track.artist)];
-            marquee::line(ui, key, area, &segments, &style, color, centred);
+            draw(ui, &segments);
             return;
         }
         let mut segments = Vec::new();
@@ -432,7 +451,7 @@ impl GlassApp {
             });
             targets.push(album.map(Message::OpenAlbum));
         }
-        if let Some(index) = marquee::line(ui, key, area, &segments, &style, color, centred) {
+        if let Some(index) = draw(ui, &segments) {
             if let Some(message) = targets.swap_remove(index) {
                 self.send(message);
             }
