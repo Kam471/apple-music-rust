@@ -1269,6 +1269,7 @@ pub struct App {
     /// The song the link of the open album was about.
     linked_song: Option<String>,
     upcoming_song: Option<transition::Upcoming>,
+    handoffs: transition::handoff::Handoffs,
     /// How long the end of a song and the beginning of the next have been heard
     /// together.
     mixing: Option<Duration>,
@@ -1630,6 +1631,7 @@ impl App {
             sound: Default::default(),
             linked_song: None,
             upcoming_song: None,
+            handoffs: Default::default(),
             download_progress: HashMap::new(),
             download_pending: HashSet::new(),
             download_removing: HashSet::new(),
@@ -4095,7 +4097,7 @@ impl App {
                 }
                 tasks.extend(self.follow_lastfm());
                 tasks.push(self.poll_connect());
-                self.sync_preloader();
+                self.sync_preload_window();
                 self.follow_diagnostics();
                 tasks.extend(self.follow_library_rules());
                 tasks.extend(self.keep_reached());
@@ -4780,8 +4782,11 @@ impl App {
             }
             Event::NextStarted { id } => return self.next_song_started(&id),
             Event::NextMissing { id } => {
-                let track = self.now.clone().filter(|now| now.id.0 == id);
-                return track.map_or_else(Task::none, |track| self.load_song(track));
+                if self.handoffs.missing(&id) {
+                    if let Some(track) = self.now.clone() {
+                        return self.load_song(track);
+                    }
+                }
             }
             Event::Mixing(since) => self.mixing = since,
             Event::Prepared {
@@ -4789,6 +4794,9 @@ impl App {
                 quality,
                 path,
             } => {
+                if !self.handoffs.prepared(&label) {
+                    return Task::none();
+                }
                 self.listening_time.prepared(&label);
                 self.lastfm.deck_ready(&label);
                 self.path = path;
@@ -4826,9 +4834,15 @@ impl App {
                 self.lastfm.new_song();
                 self.skipped = 0;
                 let end = self.finish_activity(7);
-                if self.ends_with_song() {
-                    // Play begins the next one.
-                    let next = self.advance();
+                let stop = self.ends_with_song();
+                if stop || self.transport == Transport::Paused {
+                    // An end that raced with Pause, including a cancelled
+                    // handoff, must not start playing again on its own.
+                    let next = if !stop && self.repeat == Repeat::One {
+                        self.now.clone()
+                    } else {
+                        self.advance()
+                    };
                     let shown = next.map_or_else(Task::none, |next| self.show_song(&next));
                     self.transport = Transport::Ended;
                     return Task::batch([end, shown]);
@@ -4922,6 +4936,9 @@ impl App {
         self.lastfm.new_song();
         self.cancel_restore();
         self.loading.leave();
+        self.upcoming_song = None;
+        self.handoffs.leave();
+        self.mixing = None;
         self.station = None;
         self.services.engine.stop();
         self.transport = Transport::Idle;

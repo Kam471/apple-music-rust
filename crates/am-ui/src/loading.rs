@@ -245,6 +245,7 @@ impl App {
     pub(crate) fn leave_song(&mut self) {
         self.loading.begin();
         self.upcoming_song = None;
+        self.handoffs.leave();
         self.mixing = None;
         self.drop_old_events();
     }

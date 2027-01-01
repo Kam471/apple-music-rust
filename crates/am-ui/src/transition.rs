@@ -1,6 +1,8 @@
 //! The passage from a song to the next one: which song follows, and having it
 //! ready in time to begin over the end of the current one.
 
+pub(crate) mod handoff;
+
 use crate::lang::tr;
 use crate::loading::Wanted;
 use std::sync::Arc;
@@ -274,8 +276,15 @@ impl App {
         }
     }
 
+    /// Edits can change the next song before the next position update.
+    /// Cancel the old preparation immediately, even with preloading off.
+    pub(crate) fn sync_preloader(&mut self) {
+        self.discard_changed_transition();
+        self.sync_preload_window();
+    }
+
     /// Synchronizes the 2-tier background preloader with the upcoming queue window.
-    pub(crate) fn sync_preloader(&self) {
+    pub(crate) fn sync_preload_window(&self) {
         let (preload_count, format) = {
             let config = self.services.config.lock();
             (
@@ -392,18 +401,27 @@ impl App {
         Some((index, self.passage(now, next)?))
     }
 
+    fn matches_queue(&self, target: Option<(usize, Passage)>) -> bool {
+        self.upcoming_song.as_ref().is_none_or(|song| {
+            target.is_some_and(|(index, passage)| {
+                song.id == self.queue[index].id.0 && song.passage == passage
+            })
+        })
+    }
+
+    fn discard_changed_transition(&mut self) -> bool {
+        if self.upcoming_song.is_none() || self.matches_queue(self.passes_to()) {
+            return false;
+        }
+        self.forget_transition();
+        true
+    }
+
     /// Keeps the engine ready for the song that follows, whatever happens to
     /// the queue. Called while the current one plays.
     pub(crate) fn prepare_transition(&mut self) -> Task<Message> {
         let wanted = self.passes_to();
-        let same = match (&self.upcoming_song, wanted) {
-            (Some(known), Some((index, passage))) => {
-                known.id == self.queue[index].id.0 && known.passage == passage
-            }
-            (None, _) => true,
-            (Some(_), None) => false,
-        };
-        if !same {
+        if !self.matches_queue(wanted) {
             self.forget_transition();
         }
         let (Some((index, passage)), Some(duration)) = (wanted, self.duration_ms()) else {
@@ -510,15 +528,13 @@ impl App {
     pub(crate) fn begin_prepared(&mut self, track: &Track) -> Task<Message> {
         let engine = &self.services.engine;
         engine.set_effect(self.effect_for(Some(track)));
-        self.lastfm.expect_deck(track.id.0.clone());
-        engine.play_next(track.id.0.clone());
+        let label = self.handoffs.request();
+        self.lastfm.expect_deck(label.clone());
+        engine.play_next(label.clone());
         self.loading.leave();
         self.transport = Transport::Playing;
         self.status = None;
-        Task::batch([
-            self.record_play(track, track.id.0.clone()),
-            self.expect_similar(track),
-        ])
+        Task::batch([self.record_play(track, label), self.expect_similar(track)])
     }
 
     /// The song prepared so far is not the next one any more.
@@ -774,6 +790,9 @@ impl App {
         result: Result<(), String>,
         mix: &MixSlot,
     ) -> Task<Message> {
+        if self.discard_changed_transition() {
+            return self.prepare_transition();
+        }
         let position = self.position_ms;
         let song = self.mixed_with(from, &id);
         let Some(song) = song.filter(|song| matches!(song.stage, Stage::Preparing)) else {
@@ -791,7 +810,9 @@ impl App {
         song.stage = Stage::Ready;
         song.request = None;
         self.mix = Some(blend.mix);
-        self.services.engine.queue_blend(id, blend);
+        self.services
+            .engine
+            .queue_blend(self.handoffs.issue(), blend);
         Task::none()
     }
 
@@ -801,6 +822,9 @@ impl App {
         result: Result<(), String>,
         source: SourceSlot,
     ) {
+        if self.discard_changed_transition() {
+            return;
+        }
         let direct = self.is_direct();
         let sink_format = self.path.sink_format;
         let Some(song) = self.upcoming_song.as_mut().filter(|song| {
@@ -829,7 +853,9 @@ impl App {
                     Passage::Fade(fade) => fade,
                     Passage::AutoMix(_) => PLAIN,
                 };
-                self.services.engine.queue_next(id, source, fade);
+                self.services
+                    .engine
+                    .queue_next(self.handoffs.issue(), source, fade);
             }
             // The end of the current song tries again, and says what is wrong.
             (result, _) => tracing::warn!(?result, "next song not ready for the fade"),
@@ -838,8 +864,25 @@ impl App {
 
     /// The engine began the prepared song: the player moves on to it.
     pub(crate) fn next_song_started(&mut self, id: &str) -> Task<Message> {
-        if self.upcoming_song.take().is_none_or(|song| song.id != id) {
-            return Task::none();
+        let still_next = self.upcoming_song.as_ref().is_some_and(|song| {
+            matches!(song.stage, Stage::Ready)
+                && self.repeat != Repeat::One
+                && !self.stops_after_song()
+                && self
+                    .following_index()
+                    .is_some_and(|index| self.queue[index].id.0 == song.id)
+        });
+        match self.handoffs.arrive(id, still_next) {
+            handoff::Arrival::Ignore => return Task::none(),
+            handoff::Arrival::Reopen => {
+                // This deck has already started. Don't credit its label to a
+                // different song. Take the ordinary end-of-track path instead.
+                self.upcoming_song = None;
+                self.mixing = None;
+                self.services.engine.silence();
+                return self.apply_engine_event(am_audio::Event::TrackEnded);
+            }
+            handoff::Arrival::Advance => self.upcoming_song = None,
         }
         self.listening_time.finish(true);
         let end = self.finish_activity(7);
@@ -852,7 +895,9 @@ impl App {
         let shown = self.show_song(&track);
         self.lastfm.expect_deck(id.to_owned());
         self.follow_effect();
-        self.transport = Transport::Playing;
+        if self.transport != Transport::Paused {
+            self.transport = Transport::Playing;
+        }
         self.status = None;
         let played = self.record_play(&track, id.to_owned());
         let similar = self.expect_similar(&track);
@@ -863,15 +908,19 @@ impl App {
 #[cfg(test)]
 impl App {
     /// As if AutoMix were to begin a mix `leaves` seconds into the song.
-    pub(crate) fn expect_mix(&mut self, leaves: f64) {
+    pub(crate) fn expect_mix(&mut self, leaves: f64) -> String {
         self.upcoming_song = Some(Upcoming {
-            id: String::new(),
+            id: self
+                .following_index()
+                .map(|i| self.queue[i].id.0.clone())
+                .unwrap_or_default(),
             passage: Passage::AutoMix(MixLength::default()),
             stage: Stage::Ready,
             leaves: Some(leaves),
             again: false,
             request: None,
         });
+        self.handoffs.issue()
     }
 }
 
@@ -947,6 +996,44 @@ mod tests {
 
     fn stage(app: &App) -> &Stage {
         &app.upcoming_song.as_ref().expect("the next song").stage
+    }
+
+    #[tokio::test]
+    async fn a_late_start_does_not_credit_a_replacement_or_resume_after_pause() {
+        for paused in [false, true] {
+            let mut app = mixing().await;
+            app.queue.push(song("c"));
+            let label = app.expect_mix(160.0);
+            if paused {
+                app.transport = Transport::Paused;
+            }
+            assert!(app.remove_upcoming("b"));
+            assert!(app.upcoming_song.is_none());
+            drop(app.next_song_started(&label));
+            assert_eq!(app.now.as_ref().unwrap().id.as_str(), "c");
+            assert_eq!(app.queue_index, 1);
+            assert!(!app.handoffs.prepared(&label));
+            if paused {
+                assert_eq!(app.transport, Transport::Ended);
+                assert!(!app.loading.is_pending());
+            }
+            drop(app.next_song_started(&label));
+            assert_eq!(app.queue_index, 1);
+            app.services.engine.shutdown();
+        }
+    }
+
+    #[tokio::test]
+    async fn a_foreign_start_cannot_take_the_current_preparation() {
+        let mut app = mixing().await;
+        let label = app.expect_mix(160.0);
+        drop(app.next_song_started("unrelated"));
+        assert!(matches!(stage(&app), Stage::Ready));
+        assert_eq!(app.queue_index, 0);
+        drop(app.next_song_started(&label));
+        assert_eq!(app.queue_index, 1);
+        assert!(app.handoffs.prepared(&label));
+        app.services.engine.shutdown();
     }
 
     #[tokio::test]
