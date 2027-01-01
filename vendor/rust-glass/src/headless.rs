@@ -78,7 +78,7 @@ impl Headless {
         self.time += dt;
         let size = self.size_points();
         let t0 = std::time::Instant::now();
-        run_ui(&mut self.ctx, app, &self.info, size, self.ppp, self.time, events);
+        run_ui(&mut self.ctx, app, &self.info, size, self.ppp, self.time, events, false);
         self.info.ui_ms = t0.elapsed().as_secs_f32() * 1000.0;
         for u in self.ctx.uploads.drain(..) {
             self.renderer.add_image(u.id, u.w, u.h, &u.rgba);
