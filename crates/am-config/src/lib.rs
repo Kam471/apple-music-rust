@@ -469,6 +469,28 @@ pub enum InterfaceStyle {
     Golden,
 }
 
+/// Which graphics card draws the window, on computers with two.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum GraphicsCard {
+    /// The integrated one on Windows and macOS, the dedicated one on Linux.
+    #[default]
+    Auto,
+    Integrated,
+    Dedicated,
+}
+
+impl GraphicsCard {
+    /// Whether the card that uses less power is asked for.
+    pub fn low_power(self) -> bool {
+        match self {
+            Self::Auto => !cfg!(target_os = "linux"),
+            Self::Integrated => true,
+            Self::Dedicated => false,
+        }
+    }
+}
+
 /// The buttons that close, minimise and maximise the window.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
@@ -841,6 +863,9 @@ pub struct UiConfig {
     pub glass: GlassClarity,
     #[serde(skip_serializing_if = "is_default")]
     pub window_buttons: WindowButtons,
+    /// Applied when the app starts.
+    #[serde(skip_serializing_if = "is_default")]
+    pub graphics: GraphicsCard,
     #[serde(skip_serializing_if = "is_default")]
     pub corners: Corners,
     /// Show artwork beside album and playlist titles in wide windows.
@@ -916,6 +941,7 @@ impl Default for UiConfig {
             design: DesignStyle::default(),
             glass: GlassClarity::default(),
             window_buttons: WindowButtons::default(),
+            graphics: GraphicsCard::default(),
             corners: Corners::default(),
             square_covers: false,
             queue_sidebar: false,

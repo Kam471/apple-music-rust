@@ -18,7 +18,7 @@ pub(super) use sidebar::Sidebar;
 
 /// The sidebar lays out only the visible rows. Include the rows above
 /// them, except the one already picked up.
-fn queue_insertion(
+pub(super) fn queue_insertion(
     rows: &[(usize, Rect)],
     from: usize,
     pointer: Vec2,
@@ -72,7 +72,7 @@ pub(super) fn row_id(ui: &Ui, app: &App, list: &str, index: usize) -> Id {
 }
 
 /// A drag uses relative positions. Cancel it if its origin has changed.
-fn page_key(app: &App, from: usize) -> String {
+pub(super) fn page_key(app: &App, from: usize) -> String {
     let key = app.queue_key(app.queue_index + 1 + from);
     format!("queue:{}:{key:?}", app.queue_index)
 }

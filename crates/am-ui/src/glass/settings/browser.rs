@@ -141,6 +141,7 @@ fn find(query: &str) -> Vec<Hit> {
                 "Updates",
                 "Keep Running When Closed",
                 "Hide When Minimised",
+                "Graphics Card",
                 "Open links in this app",
             ],
             Appearance => &[

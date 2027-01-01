@@ -915,6 +915,9 @@ pub enum Message {
         minimised: bool,
     },
     SetCorners(am_config::Corners),
+    SetGraphicsCard(am_config::GraphicsCard),
+    /// Closes the app and starts it again.
+    Restart,
     SetSquareCovers(bool),
     SetQueueSidebar(bool),
     SetImmersive(am_config::ImmersiveConfig),
@@ -1311,6 +1314,8 @@ pub(crate) struct PlaylistDownloadState {
 }
 
 pub struct App {
+    /// The card asked for when the window was made.
+    graphics_at_start: am_config::GraphicsCard,
     home: home::Home,
     stations: Vec<stations::StationDefinition>,
     station_create_pending: bool,
@@ -1395,6 +1400,8 @@ pub struct App {
     library_cache: library_cache::LibraryCache,
     /// Counts the changes of the library, for what is worked out from it.
     library_revision: u64,
+    /// Counts the changes of `favourites`, for what is worked out from them.
+    favourites_revision: u64,
     /// Station pages in a row that held only blocked songs.
     blocked_pages: u8,
     /// When the pin list was last downloaded: it needs a full DAAP session.
@@ -1750,6 +1757,7 @@ impl App {
             account_songs_read: false,
             library_cache,
             library_revision: 0,
+            favourites_revision: 0,
             blocked_pages: 0,
             last_pins_sync: None,
             daap_watcher: Some(am_cloudsync::daap::DaapWatcher::new()),
@@ -1911,6 +1919,7 @@ impl App {
             connect: Default::default(),
             control: Default::default(),
             data_move: None,
+            graphics_at_start: config.ui.graphics,
             discord_status: discord::Status::default(),
             saved_config: config,
             preferences: Default::default(),
@@ -2319,6 +2328,7 @@ impl App {
     /// consistent whichever row is being drawn.
     fn rebuild_favourites(&mut self) {
         self.smart.library_changed();
+        self.favourites_revision = self.favourites_revision.wrapping_add(1);
         (self.favourites, self.favourite_ids) = merge_favourites(
             &self.local_favourites,
             self.account_favourites.as_deref().unwrap_or_default(),
@@ -4118,6 +4128,11 @@ impl App {
             }
             Message::SetCorners(corners) => self.services.config.lock().ui.corners = corners,
             Message::SetSquareCovers(on) => self.services.config.lock().ui.square_covers = on,
+            Message::SetGraphicsCard(card) => self.services.config.lock().ui.graphics = card,
+            Message::Restart => match std::env::current_exe() {
+                Ok(program) => self.restart_into(program),
+                Err(error) => tracing::warn!(%error, "the app can't restart itself"),
+            },
             Message::SetQueueSidebar(on) => self.services.config.lock().ui.queue_sidebar = on,
             Message::SetImmersive(shown) => self.services.config.lock().ui.immersive = shown,
             Message::SetMiniPlayer(shown) => self.services.config.lock().ui.mini_player = shown,

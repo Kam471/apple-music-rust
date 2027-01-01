@@ -1114,6 +1114,7 @@ impl GlassApp {
                 audio,
                 upload: app.upload_badge(&track.id.0),
                 downloaded: app.is_downloaded(&track.id.0),
+                favourite: app.favourite_ids.contains(&track.id.0),
                 playing: active && app.transport == am_audio::Transport::Playing,
             };
             // The row stays in its place, faded, while its copy is carried.
@@ -1373,6 +1374,7 @@ impl GlassApp {
             audio,
             upload: app.upload_badge(&track.id.0),
             downloaded: app.is_downloaded(&track.id.0),
+            favourite: app.favourite_ids.contains(&track.id.0),
             playing: false,
         };
         let image = self.listed_artwork(track.artwork.as_ref());
@@ -2257,7 +2259,10 @@ impl AppTrait for GlassApp {
         let left = left.max(phone::back_inset(&app, metrics, self.window_buttons));
         chrome::set_title_bar_insets(left, right);
         // A carried row keeps the hand closed wherever the pointer goes.
-        if self.track_drag.is_some() || self.queue_sidebar.carrying() {
+        if self.track_drag.is_some()
+            || self.queue_sidebar.carrying()
+            || self.big_player.immersive.reorder.carrying()
+        {
             ctx.cursor = rust_glass::context::Cursor::Grab;
         }
         if self.draw_saved_queues(ctx, &app) {
@@ -2384,9 +2389,9 @@ pub fn run(services: Arc<Services>, link: Option<String>) -> Result<(), String> 
         shrink_to_fit,
         min_size: Some(min_size),
         icon: crate::app_icon::load(),
-        // On Linux use the high-performance adapter. There is no frame cap: the
-        // window follows the refresh rate of the monitor it is on.
-        low_power: !cfg!(target_os = "linux"),
+        // There is no frame cap: the window follows the refresh rate of the
+        // monitor it is on.
+        low_power: shared_app.lock().config().ui.graphics.low_power(),
         // Linux draws its own frame, so the corners need a transparent window.
         transparent: cfg!(target_os = "linux"),
         ..Options::default()
@@ -2671,6 +2676,7 @@ pub(crate) mod preview_tests {
     mod closing_glass;
     mod full_screen;
     mod golden_look;
+    mod immersive_queue;
     mod lyrics_still;
     #[cfg(windows)]
     mod memory;
