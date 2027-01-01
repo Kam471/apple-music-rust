@@ -184,6 +184,13 @@ fn silence(lines: &[LyricLine], position: f64) -> bool {
     to - from >= INTERLUDE - LINGER && (from..to - LEAVE).contains(&position)
 }
 
+/// Whether the covers take the middle: for a moment after the song changes,
+/// and then while nobody sings, unless a film is playing behind them. The
+/// film stays in sight through the instrumental parts.
+fn covers_due(recent: bool, film: bool, lines: &[LyricLine], position: f64) -> bool {
+    recent || (!film && silence(lines, position))
+}
+
 /// The look of a group of words.
 #[derive(Clone, Copy, PartialEq)]
 enum Dress {
@@ -393,7 +400,8 @@ impl GlassApp {
             ui.ctx
                 .request_repaint_after(Duration::from_secs_f64(left.max(0.01)));
         }
-        let covers = parts.covers && (recent || silence(app.lyrics(), position));
+        let film = self.big_player.motion.image.is_some();
+        let covers = parts.covers && covers_due(recent, film, app.lyrics(), position);
         let covers_shown =
             ui.ctx
                 .animate_bool(Id::new("immersive-covers"), covers, Tuning::new(0.45, 1.0));
@@ -1696,6 +1704,12 @@ mod tests {
         assert!(!silence(&lines, 23.6));
         assert!(silence(&lines, 40.0));
         assert!(silence(&[], 1.0));
+
+        // A film keeps the middle once the covers of the new song have gone.
+        assert!(covers_due(false, false, &lines, 16.0));
+        assert!(!covers_due(false, true, &lines, 16.0));
+        assert!(!covers_due(false, true, &[], 1.0));
+        assert!(covers_due(true, true, &lines, 16.0));
     }
 
     #[test]
