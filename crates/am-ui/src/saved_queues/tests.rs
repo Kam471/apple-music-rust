@@ -142,6 +142,8 @@ async fn loading_a_queue_does_not_start_or_replace_the_current_song() {
     app.transport = am_audio::Transport::Paused;
     app.position_ms = 12_000;
     app.append_tracks(vec![song("40")], true);
+    // Without the preference, a saved queue goes at the end of the chosen songs.
+    app.set_queue_first(false);
     let before = Before::capture(&app);
     app.add_saved_queue(vec![song("30")]);
     assert!(!before.matches(&app));
@@ -152,5 +154,9 @@ async fn loading_a_queue_does_not_start_or_replace_the_current_song() {
         app.upcoming(),
         &[song("20"), song("10"), song("30"), song("40")]
     );
+    // With it, it is a request like any other added song.
+    app.set_queue_first(true);
+    app.add_saved_queue(vec![song("50")]);
+    assert_eq!(app.upcoming()[0], song("50"));
     app.services.engine.shutdown();
 }
