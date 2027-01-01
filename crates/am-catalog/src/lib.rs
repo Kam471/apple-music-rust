@@ -750,6 +750,17 @@ impl Catalog {
         Ok(apple.artist_page(id).await?)
     }
 
+    /// More cards of one shelf of that page, and where the ones after them are.
+    pub async fn apple_artist_cards(
+        &self,
+        view: &str,
+        shape: am_applemusic::artist::CardShape,
+        next: &str,
+    ) -> Result<(Vec<am_applemusic::artist::ArtistCard>, Option<String>), CatalogError> {
+        let apple = self.apple().ok_or(CatalogError::NotConnected)?;
+        Ok(apple.artist_cards(view, shape, next).await?)
+    }
+
     /// Apple album details as domain albums plus tracks with measured qualities.
     pub async fn apple_album(&self, id: &str) -> Result<(Album, Vec<Track>), CatalogError> {
         let apple = self.apple().ok_or(CatalogError::NotConnected)?;

@@ -1075,6 +1075,8 @@ async fn artist() {
             title: "Albums".into(),
             shape: CardShape::Cover,
             cards: (0..9).map(card).collect(),
+            view: "full-albums",
+            next: None,
         }],
         ..ArtistPage::default()
     };
