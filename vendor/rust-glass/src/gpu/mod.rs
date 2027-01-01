@@ -2714,14 +2714,22 @@ impl Renderer {
 /// Box filtered half size image.
 fn halve(src: &[u8], w: u32, h: u32) -> (u32, u32, Vec<u8>) {
     let (nw, nh) = ((w / 2).max(1), (h / 2).max(1));
-    let mut out = Vec::with_capacity(nw as usize * nh as usize * 4);
-    for y in 0..nh {
-        for x in 0..nw {
-            let (x0, y0) = ((x * 2).min(w - 1), (y * 2).min(h - 1));
-            let (x1, y1) = ((x0 + 1).min(w - 1), (y0 + 1).min(h - 1));
+    let row = w as usize * 4;
+    let mut out = vec![0; nw as usize * nh as usize * 4];
+    for (y, to) in out.chunks_exact_mut(nw as usize * 4).enumerate() {
+        let (y0, y1) = (y * 2, (y * 2 + 1).min(h as usize - 1));
+        let (above, below) = (&src[y0 * row..][..row], &src[y1 * row..][..row]);
+        if w == 1 {
+            for ((to, a), b) in to.iter_mut().zip(above).zip(below) {
+                *to = ((u32::from(*a) * 2 + u32::from(*b) * 2 + 2) / 4) as u8;
+            }
+            continue;
+        }
+        // Two pixels of both rows at a time, in a form the compiler turns into vectors.
+        for ((to, a), b) in to.chunks_exact_mut(4).zip(above.chunks_exact(8)).zip(below.chunks_exact(8)) {
             for c in 0..4 {
-                let at = |x: u32, y: u32| src[(y as usize * w as usize + x as usize) * 4 + c] as u32;
-                out.push(((at(x0, y0) + at(x1, y0) + at(x0, y1) + at(x1, y1) + 2) / 4) as u8);
+                let sum = u16::from(a[c]) + u16::from(a[c + 4]) + u16::from(b[c]) + u16::from(b[c + 4]);
+                to[c] = ((sum + 2) / 4) as u8;
             }
         }
     }
@@ -2731,6 +2739,25 @@ fn halve(src: &[u8], w: u32, h: u32) -> (u32, u32, Vec<u8>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn half_an_image_is_the_mean_of_its_pixels() {
+        for (w, h) in [(1, 1), (1, 7), (6, 1), (2, 2), (5, 3), (64, 31), (33, 64)] {
+            let src: Vec<u8> = (0..w * h * 4).map(|i: u32| (i.wrapping_mul(2_654_435_761) >> 24) as u8).collect();
+            let (nw, nh, half) = halve(&src, w, h);
+            assert_eq!((nw, nh), ((w / 2).max(1), (h / 2).max(1)));
+            assert_eq!(half.len() as u32, nw * nh * 4);
+            for (i, value) in half.iter().enumerate() {
+                let (x, y, c) = (i as u32 / 4 % nw, i as u32 / 4 / nw, i % 4);
+                let at = |x: u32, y: u32| {
+                    u32::from(src[(y.min(h - 1) * w + x.min(w - 1)) as usize * 4 + c])
+                };
+                let (x, y) = (x * 2, y * 2);
+                let mean = (at(x, y) + at(x + 1, y) + at(x, y + 1) + at(x + 1, y + 1) + 2) / 4;
+                assert_eq!(u32::from(*value), mean, "{w}x{h} at {i}");
+            }
+        }
+    }
 
     #[test]
     fn only_old_intel_drivers_leave_vulkan() {
