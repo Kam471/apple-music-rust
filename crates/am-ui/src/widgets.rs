@@ -75,7 +75,7 @@ pub fn cover(ui: &mut Ui, area: Rect, image: Option<ImageId>, radius: f32, dark:
     }
 }
 
-fn accessible(
+pub fn accessible(
     ui: &mut Ui,
     response: &Response,
     label: &str,
@@ -213,8 +213,15 @@ pub const TRACK_ROW: f32 = 48.0;
 const GENRE_FROM: f32 = 680.0;
 const FORMAT_NAME_FROM: f32 = 520.0;
 
-fn date_added(date: &str) -> String {
+pub fn date_added(date: &str) -> String {
     format!("{} · {date}", tr("Date Added"))
+}
+
+/// The day a song was added. The account can give an order without a date.
+pub fn day_added(info: &am_core::TrackInfo) -> Option<String> {
+    let at = chrono::DateTime::from_timestamp_millis(info.added_at?.get())?;
+    let day = at.with_timezone(&chrono::Local).date_naive();
+    Some(day.to_string())
 }
 
 /// Returns the row and whether the artist name was clicked.
@@ -228,15 +235,8 @@ pub fn track_row(
     let width = ui.available_width();
     let response = ui.allocate_response(vec2(width, TRACK_ROW), Sense::Click);
     let visible = response.rect.intersects(&ui.clip);
-    // The account can give us an order without an actual date.
-    let date = if visible && row.show_added {
-        row.info
-            .added_at
-            .and_then(|n| chrono::DateTime::from_timestamp_millis(n.get()))
-            .map(|d| d.with_timezone(&chrono::Local).date_naive().to_string())
-    } else {
-        None
-    };
+    let shown = visible && row.show_added;
+    let date = shown.then(|| day_added(row.info)).flatten();
     let value = date
         .as_deref()
         .filter(|_| ui.ctx.accessibility())

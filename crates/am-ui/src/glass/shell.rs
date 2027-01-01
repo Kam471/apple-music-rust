@@ -29,6 +29,8 @@ const DEEPEST: usize = 4;
 
 enum Entry<'a> {
     Header(SidebarSection, f32),
+    /// What is pinned, shown or hidden.
+    Pins(bool),
     Item {
         icon: Icon,
         label: String,
@@ -64,10 +66,17 @@ impl<'a> Entry<'a> {
         self
     }
 
+    fn inside(mut self, folders: usize) -> Self {
+        if let Self::Item { depth, .. } = &mut self {
+            *depth = folders;
+        }
+        self
+    }
+
     fn height(&self) -> f32 {
         match self {
             Self::Header(..) => header_height(),
-            Self::Item { .. } | Self::Folder { .. } => row_height(),
+            Self::Item { .. } | Self::Folder { .. } | Self::Pins(_) => row_height(),
         }
     }
 }
@@ -217,8 +226,9 @@ fn entries<'a>(ctx: &mut Context, app: &'a App, open: &HashSet<String>) -> Vec<E
         Entry::item(Icon::Flash, tr("My Stations"), Screen::Stations),
         header(SidebarSection::Playlists),
     ];
-    if theme::golden() {
-        golden::arrange(&mut entries);
+    let golden = theme::golden();
+    if golden {
+        golden::arrange(&mut entries, app);
     }
     // A closed section needn't sort playlists, walk folders or request covers.
     if matches!(entries.last(), Some(Entry::Header(_, 0.0))) {
@@ -246,27 +256,21 @@ fn entries<'a>(ctx: &mut Context, app: &'a App, open: &HashSet<String>) -> Vec<E
     // The account's playlists pinned on Apple's servers come first, in pin
     // order; the stable sort keeps every other playlist in its own order.
     let mut account: Vec<_> = app.playlists.iter().collect();
+    let pins: &[_] = if golden { &[] } else { &app.pinned_playlists };
     account.sort_by_key(|playlist| {
-        app.pinned_playlists
-            .iter()
+        pins.iter()
             .position(|(id, _)| *id == playlist.id.0)
             .unwrap_or(usize::MAX)
     });
     let row = |playlist: &'a am_core::Playlist, depth: usize| {
-        let pinned = app
-            .pinned_playlists
-            .iter()
-            .any(|(id, _)| *id == playlist.id.0);
-        let mut entry = Entry::item(
+        let pinned = pins.iter().any(|(id, _)| *id == playlist.id.0);
+        Entry::item(
             if pinned { Icon::Pin } else { Icon::Music },
             &playlist.name,
             Screen::Playlist(playlist.id.0.clone()),
         )
-        .cover(app.listed_playlist_art(playlist));
-        if let Entry::Item { depth: slot, .. } = &mut entry {
-            *slot = depth;
-        }
-        entry
+        .cover(app.listed_playlist_art(playlist))
+        .inside(depth)
     };
     // Pinned playlists stay at the top, also when they are in a folder.
     let filed: HashSet<&str> = app
@@ -274,7 +278,7 @@ fn entries<'a>(ctx: &mut Context, app: &'a App, open: &HashSet<String>) -> Vec<E
         .iter()
         .flat_map(|folder| folder.playlists.iter().map(String::as_str))
         .collect();
-    let is_pinned = |id: &str| app.pinned_playlists.iter().any(|(pin, _)| pin == id);
+    let is_pinned = |id: &str| pins.iter().any(|(pin, _)| pin == id);
     entries.extend(
         account
             .iter()
@@ -288,7 +292,7 @@ fn entries<'a>(ctx: &mut Context, app: &'a App, open: &HashSet<String>) -> Vec<E
             .filter(|p| !is_pinned(&p.id.0) && !filed.contains(p.id.0.as_str()))
             .map(|p| row(p, 0)),
     );
-    if theme::golden() {
+    if golden {
         golden::plain_playlists(&mut entries);
     }
     entries
@@ -580,6 +584,9 @@ impl GlassApp {
                         self.send(Message::ToggleSidebarSection(*section));
                     }
                 }
+                Entry::Pins(open) => {
+                    self.pins_row(ui, row, *open, (label, secondary, selection));
+                }
                 Entry::Folder {
                     id: folder,
                     label: title,
@@ -695,7 +702,7 @@ impl GlassApp {
                                 },
                                 app.dark,
                             );
-                            if *icon == Icon::Pin {
+                            if *icon == Icon::Pin && !golden {
                                 let pin = vec2(left + middle + 9.0, row.center().y - 7.0);
                                 ui.painter().fill(
                                     Rect::from_center_size(pin, Vec2::splat(14.0)),
@@ -1386,6 +1393,33 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn the_pins_are_under_their_own_row_until_it_is_closed() {
+        let services = crate::glass::preview_tests::services().await;
+        theme::set_interface(am_config::InterfaceStyle::Golden);
+        let (mut app, _) = App::new(services.clone());
+        app.playlists = crate::glass::preview_tests::filed_playlists().0;
+        let pins = |app: &App| {
+            let entries = entries(&mut Context::new(), app, &HashSet::new());
+            let row = entries.iter().position(|e| matches!(e, Entry::Pins(_)))?;
+            let under = entries[row + 1..].iter();
+            Some(
+                under
+                    .take_while(|e| matches!(e, Entry::Item { depth: 1, .. }))
+                    .count(),
+            )
+        };
+        assert_eq!(pins(&app), None);
+        app.pinned_playlists = vec![("p.1".into(), None), ("p.gone".into(), None)];
+        assert_eq!(pins(&app), Some(1));
+        drop(app.update(Message::TogglePins));
+        assert_eq!(pins(&app), Some(0));
+        assert!(app.session_state().pins_closed);
+        theme::set_interface(am_config::InterfaceStyle::Classic);
+        assert_eq!(pins(&app), None);
+        services.engine.shutdown();
+    }
+
+    #[tokio::test]
     async fn folders_open_one_inside_the_other() {
         let services = crate::glass::preview_tests::services().await;
         let (mut app, _) = App::new(services.clone());
@@ -1403,7 +1437,7 @@ mod tests {
                     Entry::Item { label, depth, .. } | Entry::Folder { label, depth, .. } => {
                         Some((label, depth))
                     }
-                    Entry::Header(..) => None,
+                    Entry::Header(..) | Entry::Pins(_) => None,
                 })
                 .collect()
         };

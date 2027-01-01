@@ -199,15 +199,21 @@ them. Check them from a second account or ask a friend.
 | Key | Default | Purpose |
 |---|---|---|
 | `enabled` | `false` | Open local IPC only when enabled |
+| `client` | `any` | Which Discord gets the activity when several are open: `stable`, `ptb` or `canary` |
 | `application_id` | empty | Replace the player's public application ID |
 | `display` | `song` | Show the app, first line (`song`) or second line (`artist`) on the status line |
 | `format` | `song` | Show song and artist, add album (`album`) or use your own text (`custom`) |
 | `first_line`, `second_line` | `{song}`, `{artist}` | Custom text accepts `{song}`, `{artist}`, `{album}` and `{quality}`. Leave a line blank to omit it |
 | `quality` | `false` | Append the measured playback format in the song and album presets |
-| `paused` | `hide` | Hide immediately, after 30 seconds (`brief`) or after 5 minutes (`extended`) |
-| `artwork` | `true` | Send the public cover URL and album title when available |
+| `composer` | `true` | Show the composer in place of the artist for classical music |
+| `paused` | `hide` | Hide immediately, after 30 seconds (`brief`), after 5 minutes (`extended`) or never (`always`) |
+| `artwork` | `true` | Send the public cover URL when available |
+| `album_title` | `true` | Add the album title under the two lines, along with the cover |
+| `logo` | `true` | Put the icon of Apple Music on the corner of the cover |
+| `lyrics` | `false` | Show the words being sung in place of the album title, one line every 4 seconds at most |
+| `lyrics_in_breaks` | `false` | Keep the last words until the next ones |
 | `progress` | `true` | Show the listening bar during playback and a fixed time in the pause tooltip |
-| `link`, `album_link` | `true`, `false` | Add song and album buttons for public Apple Music IDs |
+| `link`, `album_link`, `artist_link` | `true`, `false`, `false` | Add song, album and artist buttons for public Apple Music IDs. Discord takes the first two |
 | `public_only` | `false` | Exclude songs without a public catalog ID |
 | `hide_explicit` | `false` | Exclude songs marked explicit |
 | `excluded_songs` | empty | Semicolon-separated exact titles, ignoring case |
