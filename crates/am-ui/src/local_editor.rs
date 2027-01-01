@@ -162,8 +162,8 @@ pub enum EditorMessage {
     /// Whether the song stays on this computer only.
     OnlyHere(bool),
     Save,
-    /// Added, and whether the account has to receive it too.
-    Saved(Result<bool, String>),
+    /// Saved row id, and whether the account has to receive it too.
+    Saved(Result<(i64, bool), String>),
     Remove(i64),
 }
 
@@ -241,14 +241,13 @@ impl App {
                     async move {
                         am_local::save_custom(&db, &covers, &form)
                             .await
-                            .map(|_| share)
+                            .map(|row_id| (row_id, share))
                             .map_err(|e| e.to_string())
                     },
                     |result| Message::Editor(EditorMessage::Saved(result)),
                 );
             }
-            EditorMessage::Saved(Ok(share)) => {
-                let saved_path = self.local_editor.audio.clone();
+            EditorMessage::Saved(Ok((row_id, share))) => {
                 self.local_editor = LocalEditor::default();
                 let status = if share {
                     tr("Song saved in the library")
@@ -259,17 +258,11 @@ impl App {
                 self.status = Some(status.clone());
                 self.notify(Icon::Check, status);
                 let open = self.navigate(Screen::LocalSongs);
-                if share && !saved_path.is_empty() {
-                    let db = self.services.catalog.db().clone();
+                if share {
                     let catalog = self.services.catalog.clone_refs();
+                    let id = format!("local:{row_id}");
                     let find = Task::perform(
                         async move {
-                            let rows = db.list_local_tracks().await.map_err(|e| e.to_string())?;
-                            let row = rows
-                                .into_iter()
-                                .find(|r| r.path == saved_path)
-                                .ok_or_else(|| tr("song not found").to_string())?;
-                            let id = format!("local:{}", row.id);
                             let tracks = catalog.local_tracks().await.map_err(|e| e.to_string())?;
                             tracks
                                 .into_iter()
@@ -545,4 +538,5 @@ mod tests {
         editor.year = "two thousand".into();
         assert!(editor.to_track().is_err());
     }
+
 }
