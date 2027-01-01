@@ -57,7 +57,7 @@ pub(super) fn shown(mut buttons: PlayerButtons, config: &Config) -> PlayerButton
 
 pub(super) fn buttons(app: &App) -> PlayerButtons {
     let config = app.services.config.lock();
-    shown(config.ui.player_buttons, &config)
+    shown(config.ui.bar_buttons(), &config)
 }
 
 impl GlassApp {
