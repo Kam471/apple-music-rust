@@ -66,6 +66,8 @@ pub(super) struct MiniPlayer {
     /// Live drawer state for the current Mini Player session (kept separate from
     /// `config.show_lyrics` / `config.show_queue` so peeking never mutates Settings).
     pub(super) show_lyrics: bool,
+    // Keep the listener's choice through an instrumental or a pending lookup.
+    lyrics_ready: bool,
     pub(super) show_queue: bool,
     pub(super) show_playback: bool,
     pub(super) show_settings: bool,
@@ -101,6 +103,7 @@ impl Default for MiniPlayer {
             open: false,
             config: cfg,
             show_lyrics: cfg.show_lyrics,
+            lyrics_ready: false,
             show_queue: cfg.show_queue,
             show_playback: false,
             show_settings: false,
@@ -163,10 +166,45 @@ impl MiniPlayer {
         self.config
     }
 
+    fn lyrics_toggle(&mut self, ui: &mut Ui, area: Rect, missing: bool, dark: bool) {
+        let key = "mini-toggle-lyrics";
+        if missing && !self.lyrics_ready {
+            let id = ui.make_id(key);
+            let response = ui.interact(id, area, Sense::Hover);
+            let label = tr("No synced lyrics");
+            if let Some(node) = ui.access(id, rust_glass::accessibility::Role::Button, area) {
+                node.label(label).disabled = true;
+            }
+            if response.hovered {
+                tooltip(ui.ctx, id, area, label);
+            }
+            icons::LYRICS.draw(ui, area.center(), colors::label(dark).alpha(0.26));
+        } else if mini_icon_toggle(
+            ui,
+            key,
+            area,
+            tr("Lyrics"),
+            self.show_lyrics,
+            dark,
+            |ui, c, color| icons::LYRICS.draw(ui, c, color),
+        ) {
+            self.show_lyrics = !self.show_lyrics;
+        }
+    }
+
+    fn read_lyrics(&mut self, app: &App) {
+        // User-supplied lines also count, including on a local file.
+        self.lyrics_ready = app.now.is_some() && !app.lyrics().is_empty();
+    }
+
+    fn lyrics_open(&self) -> bool {
+        self.show_lyrics && self.lyrics_ready
+    }
+
     pub(super) fn target_size(&self, max_height: Option<f32>) -> (Vec2, Vec2) {
         let (mut size, mut min) = target_size(
             self.config.layout,
-            self.show_lyrics,
+            self.lyrics_open(),
             self.config.lyrics_style,
             self.show_queue,
             self.show_playback,
@@ -259,7 +297,7 @@ impl MiniPlayer {
             if let Some((w, h)) = card_size {
                 // Only remember card size when no panel is open or shrinking; otherwise
                 // closing a drawer would mistake the expanded window height for a user resize.
-                let no_panels = !self.show_lyrics
+                let no_panels = !self.lyrics_open()
                     && !self.show_queue
                     && !self.show_playback
                     && !self.show_settings
@@ -356,6 +394,7 @@ impl MiniPlayer {
         // nothing clips, and wait for the spring animation to settle before shrinking
         // so the Vulkan/wgpu swapchain never blinks mid-transition!
         let layout_changed = self.active_layout != self.config.layout;
+        let resizing = layout_changed || self.applied_size != Some(size);
         if layout_changed {
             self.active_layout = self.config.layout;
             self.pending_shrink = None;
@@ -379,6 +418,10 @@ impl MiniPlayer {
                 }
                 self.pending_shrink = Some((size, min));
             }
+        } else {
+            // An opening reversed the animation before the window shrank.
+            // The old request would shrink it and grow it again a frame later.
+            self.pending_shrink = None;
         }
         if interior_settled {
             if let Some((shrink_size, shrink_min)) = self.pending_shrink.take() {
@@ -429,9 +472,10 @@ impl MiniPlayer {
         if let Some(handle) = window {
             let pos = handle.outer_position();
             let can_track_size = self.config.layout == MiniLayout::Card
+                && !resizing
                 && interior_settled
                 && self.pending_shrink.is_none()
-                && !self.show_lyrics
+                && !self.lyrics_open()
                 && !self.show_queue
                 && !self.show_playback
                 && !self.show_settings;
@@ -469,7 +513,7 @@ impl MiniPlayer {
                 changed = true;
             }
         }
-        let no_panels = !self.show_lyrics
+        let no_panels = !self.lyrics_open()
             && !self.show_queue
             && !self.show_playback
             && !self.show_settings
@@ -614,6 +658,7 @@ impl GlassApp {
             ctx.request_repaint();
         }
         if chrome::take_hotkey_toggle_mini() {
+            self.mini_player.read_lyrics(app);
             let cfg = app.config().ui.mini_player;
             if let Some(saved) = self.mini_player.toggle(ctx, cfg, self.window) {
                 self.send(Message::SetMiniPlayer(saved));
@@ -624,6 +669,7 @@ impl GlassApp {
 
     /// Draws the Mini Player when active. Returns `true` when it consumed the frame.
     pub(super) fn draw_mini_player(&mut self, ctx: &mut Context, app: &App) -> bool {
+        self.mini_player.read_lyrics(app);
         if std::mem::take(&mut self.mini_player.requested) && !self.mini_player.open {
             let cfg = app.config().ui.mini_player;
             self.mini_player.enter(ctx, cfg, self.window);
@@ -658,7 +704,7 @@ impl GlassApp {
         let prev_cfg = self.mini_player.to_config();
 
         // Pre-compute lyrics spring interpolation so OS shrink waits until settled.
-        let target_lyrics_h = if self.mini_player.show_lyrics {
+        let target_lyrics_h = if self.mini_player.lyrics_open() {
             line_slot_height(self.mini_player.config.lyrics_style)
         } else {
             0.0
@@ -1064,7 +1110,7 @@ impl GlassApp {
 
             let mix = style_mix.clamp(0.0, 1.0);
             let full_alpha = lyrics_alpha * ((mix - 0.18) / 0.82).clamp(0.0, 1.0);
-            if full_alpha > 0.02 {
+            if self.mini_player.lyrics_ready && h > 24.0 && full_alpha > 0.02 {
                 let offset_y = (1.0 - mix) * 6.0;
                 let area_full = rect(
                     card.min.x,
@@ -1078,7 +1124,7 @@ impl GlassApp {
             // Fade Single-Line out smoothly from the card's vertical center so it
             // merges seamlessly into the active centered Synced Lyric line (zero ghosting).
             let single_alpha = lyrics_alpha * (1.0 - mix * 2.1).clamp(0.0, 1.0);
-            if single_alpha > 0.02 {
+            if self.mini_player.lyrics_ready && h > 20.0 && single_alpha > 0.02 {
                 let strip_h = h.min(LYRICS_SINGLE_HEIGHT);
                 let strip_y = card.center().y - strip_h * 0.5;
                 let area_single = rect(card.min.x, strip_y, card.width(), strip_h);
@@ -1132,7 +1178,7 @@ impl GlassApp {
                 self.send(Message::SetMiniPlayer(saved));
             }
             self.send(Message::OpenSettings(Page::MiniPlayer, None));
-        } else if open_lyrics {
+        } else if open_lyrics && self.mini_player.lyrics_open() {
             if let Some(saved) = self.mini_player.exit(ui.ctx, self.window) {
                 self.send(Message::SetMiniPlayer(saved));
             }
@@ -1955,17 +2001,12 @@ impl GlassApp {
         let y = area.center().y - btn * 0.5;
 
         let lyrics_rect = rect(x0, y, btn, btn);
-        if mini_icon_toggle(
+        self.mini_player.lyrics_toggle(
             ui,
-            "mini-toggle-lyrics",
             lyrics_rect,
-            tr("Lyrics"),
-            self.mini_player.show_lyrics,
+            app.now.is_none() || app.lyrics_missing,
             app.dark,
-            |ui, c, color| icons::LYRICS.draw(ui, c, color),
-        ) {
-            self.mini_player.show_lyrics = !self.mini_player.show_lyrics;
-        }
+        );
 
         let queue_rect = rect(lyrics_rect.max.x + gap, y, btn, btn);
         if mini_icon_toggle(
@@ -2141,8 +2182,10 @@ fn mini_icon_toggle(
 ) -> bool {
     let id = ui.make_id(key);
     let resp = ui.interact(id, area, Sense::Click);
-    ui.ctx.focusable(id);
-    ui.ctx.access_label(id, label);
+    ui.focusable(id);
+    if let Some(node) = ui.access(id, rust_glass::accessibility::Role::Button, area) {
+        node.label(label).toggled(active);
+    }
     let ink = colors::label(dark);
     let press = ui
         .ctx
@@ -2491,6 +2534,86 @@ mod tests {
         assert!(mini.pending_shrink.is_none());
         assert_eq!(mini.applied_size.unwrap().y, BASE_SIZE.y);
         assert_eq!(mini.config.saved_height, None);
+    }
+
+    #[test]
+    fn missing_lyrics_are_disabled_and_a_pending_click_never_resizes() {
+        use rust_glass::{accessibility::Action, context::HostCommand, input::Event};
+
+        let mut ctx = Context::new();
+        ctx.set_accessibility(true);
+        let mut mini = MiniPlayer::default();
+        mini.enter(&mut ctx, MiniPlayerConfig::default(), None);
+        mini.show_lyrics = false;
+        ctx.host_commands.clear();
+        let frame = |mini: &mut MiniPlayer, ctx: &mut Context, missing, events: &[Event]| {
+            ctx.begin_frame(BASE_SIZE, 1.25, ctx.time + 0.02, events);
+            let button = rect(16., 16., 30., 30.);
+            region(ctx, "mini-footer", button, |ui| {
+                mini.lyrics_toggle(ui, button, missing, true);
+            });
+            mini.sync_window(ctx, None, true);
+            ctx.end_frame();
+        };
+        frame(&mut mini, &mut ctx, true, &[]);
+        let id = ctx
+            .access_nodes()
+            .iter()
+            .find(|node| node.label == tr("No synced lyrics") && node.disabled)
+            .unwrap()
+            .id;
+        let press = [Event::Access(id, Action::Click)];
+        frame(&mut mini, &mut ctx, true, &press);
+        assert!(!mini.show_lyrics);
+        frame(&mut mini, &mut ctx, false, &[]);
+        frame(&mut mini, &mut ctx, false, &press);
+        assert!(mini.show_lyrics);
+        assert!(!mini.lyrics_open());
+        assert_eq!(mini.applied_size, Some(BASE_SIZE));
+        assert!(!ctx
+            .host_commands
+            .iter()
+            .any(|cmd| matches!(cmd, HostCommand::ResizeMini { .. })));
+    }
+
+    #[test]
+    fn lyrics_can_return_before_the_card_finishes_closing() {
+        use rust_glass::context::HostCommand;
+        for style in [MiniLyricsStyle::Single, MiniLyricsStyle::Full] {
+            let mut mini = MiniPlayer::default();
+            let mut ctx = Context::new();
+            let cfg = MiniPlayerConfig {
+                show_lyrics: true,
+                lyrics_style: style,
+                ..Default::default()
+            };
+            mini.enter(&mut ctx, cfg, None);
+            assert_eq!(mini.applied_size, Some(BASE_SIZE));
+
+            mini.lyrics_ready = true;
+            mini.sync_window(&mut ctx, None, true);
+            let expanded = mini.applied_size.unwrap();
+            assert_eq!(expanded.y, BASE_SIZE.y + line_slot_height(style));
+            ctx.host_commands.clear();
+            mini.lyrics_ready = false;
+            mini.sync_window(&mut ctx, None, false);
+            assert!(mini.pending_shrink.is_some());
+            mini.lyrics_ready = true;
+            mini.sync_window(&mut ctx, None, true);
+            assert!(mini.pending_shrink.is_none());
+            assert_eq!(mini.applied_size, Some(expanded));
+            assert!(!ctx
+                .host_commands
+                .iter()
+                .any(|cmd| matches!(cmd, HostCommand::ResizeMini { .. })));
+
+            mini.lyrics_ready = false;
+            mini.sync_window(&mut ctx, None, true);
+            assert_eq!(mini.applied_size, Some(BASE_SIZE));
+            assert!(mini.to_config().show_lyrics);
+            mini.exit(&mut ctx, None);
+            assert!(!mini.open);
+        }
     }
 
     #[test]
