@@ -24,7 +24,11 @@ impl Reorder {
 }
 
 async fn move_local(db: &am_db::Db, row: i64, from: usize, to: usize) -> Result<(), String> {
-    match db.move_playlist_item(row, from, to).await {
+    move_result(db.move_playlist_item(row, from, to).await)
+}
+
+fn move_result(result: Result<bool, impl std::fmt::Display>) -> Result<(), String> {
+    match result {
         Ok(true) => Ok(()),
         Ok(false) => Err(tr("The playlist changed. The song wasn’t moved.").to_string()),
         Err(error) => Err(error.to_string()),
@@ -211,7 +215,14 @@ impl App {
                 {
                     return Task::none();
                 }
-                if from >= self.detail_tracks.len() || to >= self.detail_tracks.len() {
+                // A partial first load can have both rows but still be missing
+                // most of the playlist. Don't use it to authorize a rewrite.
+                let count = self.detail_tracks.len();
+                let incomplete = local.is_none()
+                    && (self.detail_loading
+                        || self.detail_next.is_some()
+                        || self.detail_total.is_some_and(|n| n as usize != count));
+                if incomplete || from >= count || to >= count {
                     self.notify(
                         Icon::Warning,
                         tr("The playlist changed. The song wasn’t moved."),
@@ -226,6 +237,9 @@ impl App {
                 self.playlist_edit_generation += 1;
                 self.playlist_edit_pending += 1;
                 let rows = Arc::make_mut(&mut self.detail_tracks);
+                // Save the two row IDs before changing the visible order.
+                let source = rows[from].id.clone();
+                let target = rows[to].id.clone();
                 let track = rows.remove(from);
                 rows.insert(to, track);
                 let catalog = self.services.catalog.clone_refs();
@@ -234,10 +248,16 @@ impl App {
                         if let Some(row) = local {
                             return move_local(catalog.db(), row, from, to).await;
                         }
-                        catalog
-                            .reorder_apple_playlist(&playlist, from, to)
-                            .await
-                            .map_err(|e| e.to_string())
+                        move_result(
+                            catalog
+                                .reorder_apple_playlist_from_view(
+                                    &playlist,
+                                    count,
+                                    (from, source.as_str()),
+                                    (to, target.as_str()),
+                                )
+                                .await,
+                        )
                     },
                     move |result| Message::PlaylistEdit(PlaylistEdit::Reordered { edit, result }),
                 );
