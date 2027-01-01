@@ -43,6 +43,11 @@ const FULL_RING_REST: Duration = Duration::from_millis(20);
 
 /// Short fade used on both sides of a seek so the hard splice is not audible.
 const SEEK_FADE_MS: u64 = 8;
+/// How long the sound takes to go away when it is paused, and to come back.
+const PAUSE_FADE_MS: u64 = 300;
+const PLAY_FADE_MS: u64 = 250;
+/// A pause is over after this long, even when the device asks for no more sound.
+const PAUSE_LIMIT: Duration = Duration::from_millis(PAUSE_FADE_MS + 300);
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Transport {
@@ -145,6 +150,7 @@ enum Command {
     ResumeSource(Box<dyn TrackSource>, Duration, Transport),
     Play,
     Pause,
+    PauseNow,
     Stop,
     Seek(Duration),
     SetVolume(f32),
@@ -346,8 +352,15 @@ impl Engine {
         let _ = self.tx.send(Command::Play);
     }
 
+    /// The sound fades away for a moment, while the song already counts as paused.
     pub fn pause(&self) {
         let _ = self.tx.send(Command::Pause);
+    }
+
+    /// Pauses with no fade, for when the sound would go on somewhere else: the
+    /// headphones were unplugged and the loudspeaker takes their place.
+    pub fn pause_now(&self) {
+        let _ = self.tx.send(Command::PauseNow);
     }
 
     pub fn stop(&self) {
@@ -740,6 +753,8 @@ pub struct Mixer {
     seek_step: f32,
     seek_target: f32,
     seek_hold: bool,
+    /// The gain follows a curve, which the ear hears as even in a longer fade.
+    soft: bool,
     levels: Arc<Levels>,
     tone: Tone,
     pub effect: Effect,
@@ -763,6 +778,7 @@ impl Mixer {
             seek_step: 0.0,
             seek_target: 1.0,
             seek_hold: false,
+            soft: false,
             levels: Arc::default(),
             tone: Tone::default(),
             effect: Effect::default(),
@@ -806,8 +822,40 @@ impl Mixer {
         self.fade.is_some() || self.tone.late_night || self.a.as_ref().is_some_and(shaping)
     }
 
+    /// Fades to silence from where the sound is, to pause.
+    fn begin_pause_fade(&mut self, frames: u64) {
+        if !self.soft {
+            self.seek_gain = self.seek_gain.max(0.0).sqrt();
+        }
+        self.begin_fade(0.0, frames);
+    }
+
+    /// Fades in after a pause, from where the fade to it had come.
+    fn begin_play_fade(&mut self, frames: u64, from_silence: bool) {
+        if from_silence {
+            self.seek_gain = 0.0;
+        }
+        self.begin_fade(1.0, frames);
+        self.seek_hold = from_silence;
+    }
+
+    fn begin_fade(&mut self, target: f32, frames: u64) {
+        self.soft = true;
+        self.seek_target = target;
+        self.seek_step = 1.0 / frames.max(1) as f32;
+        self.seek_hold = false;
+    }
+
+    /// Goes on from the gain heard now, without the curve.
+    fn end_soft(&mut self) {
+        if std::mem::take(&mut self.soft) {
+            self.seek_gain *= self.seek_gain;
+        }
+    }
+
     /// Starts a short fade to silence before the queued audio is dropped for a seek.
     pub fn begin_seek_fade_out(&mut self, frames: u64) {
+        self.end_soft();
         self.seek_target = 0.0;
         self.seek_step = 1.0 / frames.max(1) as f32;
         self.seek_hold = false;
@@ -815,6 +863,7 @@ impl Mixer {
 
     /// Holds at silence after the ring is cleared, then fades in once new audio arrives.
     pub fn begin_seek_fade_in(&mut self, frames: u64) {
+        self.end_soft();
         self.seek_gain = 0.0;
         self.seek_target = 1.0;
         self.seek_step = 1.0 / frames.max(1) as f32;
@@ -823,6 +872,7 @@ impl Mixer {
 
     /// Forgets a fade: what comes next is heard as it is.
     fn end_seek_fade(&mut self) {
+        self.soft = false;
         self.seek_gain = 1.0;
         self.seek_target = 1.0;
         self.seek_step = 0.0;
@@ -863,7 +913,8 @@ impl Mixer {
             if self.seek_gain <= 0.0 {
                 frame.fill(0);
             } else if self.seek_gain < 1.0 - f32::EPSILON {
-                crate::gain::apply(frame, kind, self.seek_gain);
+                let curve = if self.soft { self.seek_gain } else { 1.0 };
+                crate::gain::apply(frame, kind, self.seek_gain * curve);
             }
             if self.seek_gain < self.seek_target {
                 self.seek_gain = (self.seek_gain + self.seek_step).min(self.seek_target);
@@ -1405,6 +1456,8 @@ struct Control {
     mixing: Option<Mixing>,
     /// The sound is fading out, to pause.
     resting: bool,
+    /// The song is paused already, and its last sound is fading out since then.
+    pausing: Option<Instant>,
     /// Why the device could not be ours alone the last time it was asked.
     refusal: Option<Limitation>,
     /// When the device was last given back.
@@ -1533,6 +1586,7 @@ fn control_loop(
         next: None,
         mixing: None,
         resting: false,
+        pausing: None,
         refusal: None,
         released: None,
         idle: None,
@@ -1649,16 +1703,11 @@ fn control_loop(
                         let _ = events.send(Event::PathChanged(path));
                     }
                 }
-                if let Some(sink) = ctl.sink.as_mut() {
-                    let _ = sink.start();
-                }
-                set_transport(&mut ctl, Transport::Playing, &events);
+                go_on(&mut ctl, &events);
             }
-            Ok(Command::Pause) => {
-                if let Some(sink) = ctl.sink.as_mut() {
-                    let _ = sink.stop();
-                }
-                ctl.release();
+            Ok(Command::Pause) => pause(&mut ctl, &events),
+            Ok(Command::PauseNow) => {
+                end_pause(&mut ctl);
                 set_transport(&mut ctl, Transport::Paused, &events);
             }
             Ok(Command::Stop) => {
@@ -2306,8 +2355,84 @@ fn needs_device(command: &Command) -> bool {
     )
 }
 
+/// Frames of the song being heard in `millis`.
+fn frames_of(mixer: &Mixer, millis: u64) -> u64 {
+    let rate = mixer
+        .heard()
+        .map_or(48_000, |deck| deck.quality.sample_rate);
+    (u64::from(rate) * millis / 1000).max(1)
+}
+
+/// Plays from the pause, or from the middle of the fade to it.
+fn go_on(ctl: &mut Control, events: &Sender<Event>) {
+    let fading = ctl.pausing.take().is_some();
+    if fading || ctl.transport == Transport::Paused {
+        let mut m = ctl.mixer.lock();
+        let frames = frames_of(&m, PLAY_FADE_MS);
+        m.begin_play_fade(frames, !fading);
+    }
+    if let Some(sink) = ctl.sink.as_mut() {
+        let _ = sink.start();
+    }
+    set_transport(ctl, Transport::Playing, events);
+}
+
+/// Pauses at once for who looks, and lets the sound fade out behind.
+fn pause(ctl: &mut Control, events: &Sender<Event>) {
+    if ctl.pausing.is_some() {
+        return;
+    }
+    let heard = ctl.transport == Transport::Playing && ctl.sink.is_some() && {
+        let mut m = ctl.mixer.lock();
+        let heard = m.heard().is_some_and(|deck| !deck.is_over());
+        if heard {
+            let frames = frames_of(&m, PAUSE_FADE_MS);
+            m.begin_pause_fade(frames);
+        }
+        heard
+    };
+    if heard {
+        ctl.pausing = Some(Instant::now());
+    } else {
+        end_pause(ctl);
+    }
+    set_transport(ctl, Transport::Paused, events);
+}
+
+/// Stops the output. What is heard next starts from silence.
+fn end_pause(ctl: &mut Control) {
+    ctl.pausing = None;
+    if let Some(sink) = ctl.sink.as_mut() {
+        let _ = sink.stop();
+    }
+    ctl.release();
+    bring_back(&mut ctl.mixer.lock());
+}
+
 /// Whatever is asked while the sound fades out brings it back.
 fn wake(ctl: &mut Control, command: Option<&Command>) {
+    if ctl.pausing.is_some() {
+        // The fade goes on under what changes nothing in the song. Anything else finds the
+        // song paused.
+        let goes_on = matches!(
+            command,
+            None | Some(
+                Command::Play
+                    | Command::Pause
+                    | Command::SetVolume(_)
+                    | Command::SetTone(_)
+                    | Command::SetEffect(_)
+                    | Command::SetRules(_)
+                    | Command::SetDebug(_)
+                    | Command::QueueNext { .. }
+                    | Command::QueueBlend { .. }
+            )
+        );
+        if !goes_on {
+            end_pause(ctl);
+        }
+        return;
+    }
     let silent = matches!(
         command,
         None | Some(
@@ -2337,6 +2462,12 @@ fn bring_back(mixer: &mut Mixer) {
 
 /// Pauses once the sound has faded out.
 fn fall_asleep(ctl: &mut Control, events: &Sender<Event>) {
+    if let Some(since) = ctl.pausing {
+        if ctl.mixer.lock().seek_faded_out() || since.elapsed() > PAUSE_LIMIT {
+            end_pause(ctl);
+        }
+        return;
+    }
     if !ctl.resting || !ctl.mixer.lock().seek_faded_out() {
         return;
     }
@@ -2961,6 +3092,7 @@ mod tests {
             last_sink_error: None,
             mixing: None,
             resting: false,
+            pausing: None,
             refusal: None,
             released: None,
             idle: None,
@@ -3465,6 +3597,140 @@ mod tests {
         let paused = Event::TransportChanged(Transport::Paused);
         assert_eq!(seen.try_iter().last(), Some(paused));
         assert_eq!(ctl.transport, Transport::Paused);
+    }
+
+    /// An output that only tells whether it runs.
+    struct Still(Arc<std::sync::atomic::AtomicBool>);
+
+    impl AudioSink for Still {
+        fn format(&self) -> DeviceFormat {
+            DeviceFormat::new(SampleKind::S16, 44_100, 2)
+        }
+        fn caps(&self) -> am_output::SinkCaps {
+            am_output::SinkCaps {
+                format_matches_source: true,
+                path_untouched: true,
+                exclusive: false,
+                open_mode: OpenMode::Shared,
+            }
+        }
+        fn latency_ms(&self) -> f32 {
+            0.0
+        }
+        fn is_running(&self) -> bool {
+            self.0.load(Ordering::Relaxed)
+        }
+        fn start(&mut self) -> std::result::Result<(), am_output::OutputError> {
+            self.0.store(true, Ordering::Relaxed);
+            Ok(())
+        }
+        fn stop(&mut self) -> std::result::Result<(), am_output::OutputError> {
+            self.0.store(false, Ordering::Relaxed);
+            Ok(())
+        }
+        fn frames_written(&self) -> u64 {
+            0
+        }
+        fn underruns(&self) -> u64 {
+            0
+        }
+        fn describe(&self) -> String {
+            "still".into()
+        }
+    }
+
+    /// Plays a second of sound into [`Still`].
+    fn playing() -> (Control, Arc<std::sync::atomic::AtomicBool>) {
+        let mut ctl = control(second(10_000), second(10_000), Duration::ZERO);
+        ctl.next = None;
+        ctl.mixer.lock().b = None;
+        let runs = Arc::new(std::sync::atomic::AtomicBool::new(true));
+        ctl.sink = Some(Box::new(Still(runs.clone())));
+        (ctl, runs)
+    }
+
+    /// The largest step from one frame to the next, from `last` on.
+    fn step(last: i16, heard: &[i16]) -> i32 {
+        let all = std::iter::once(&last).chain(heard);
+        let pairs = all.clone().zip(all.skip(1));
+        pairs
+            .map(|(a, b)| (i32::from(*a) - i32::from(*b)).abs())
+            .max()
+            .unwrap_or(0)
+    }
+
+    #[test]
+    fn a_pause_fades_out_and_playing_fades_in() {
+        let (events, seen) = std::sync::mpsc::channel();
+        let (mut ctl, runs) = playing();
+        let whole = hear(&ctl, 100)[99];
+        pause(&mut ctl, &events);
+        // Paused at once for who looks, with the last sound on its way out.
+        let paused = Event::TransportChanged(Transport::Paused);
+        assert_eq!(seen.try_iter().last(), Some(paused));
+        fall_asleep(&mut ctl, &events);
+        assert!(runs.load(Ordering::Relaxed));
+        let frames = (44_100 * PAUSE_FADE_MS / 1000) as usize;
+        let out = hear(&ctl, frames + 10);
+        assert!(step(whole, &out) <= 4, "{}", step(whole, &out));
+        assert!(out[frames / 2] > 1_000 && out[frames / 2] < 4_000);
+        assert_eq!(out[frames + 9], 0);
+        // Turning the volume meanwhile leaves it alone.
+        wake(&mut ctl, Some(&Command::SetVolume(0.5)));
+        fall_asleep(&mut ctl, &events);
+        assert!(!runs.load(Ordering::Relaxed) && ctl.pausing.is_none());
+
+        go_on(&mut ctl, &events);
+        assert!(runs.load(Ordering::Relaxed));
+        let frames = (44_100 * PLAY_FADE_MS / 1000) as usize;
+        let back = hear(&ctl, frames + 10);
+        assert!(step(0, &back) <= 4, "{}", step(0, &back));
+        assert_eq!(back[frames + 9], whole);
+    }
+
+    #[test]
+    fn playing_again_during_the_fade_goes_on_from_there() {
+        let (events, _seen) = std::sync::mpsc::channel();
+        let (mut ctl, runs) = playing();
+        let mut last = hear(&ctl, 100)[99];
+        let whole = last;
+        // Pressed many times in a row, the sound never jumps.
+        for _ in 0..3 {
+            pause(&mut ctl, &events);
+            let out = hear(&ctl, 3_000);
+            assert!(step(last, &out) <= 4);
+            wake(&mut ctl, Some(&Command::Play));
+            go_on(&mut ctl, &events);
+            let back = hear(&ctl, 1_000);
+            assert!(step(out[2_999], &back) <= 4);
+            last = back[999];
+        }
+        assert!(runs.load(Ordering::Relaxed) && ctl.pausing.is_none());
+        assert_eq!(hear(&ctl, 12_000)[11_999], whole);
+        assert_eq!(ctl.transport, Transport::Playing);
+    }
+
+    #[test]
+    fn what_changes_the_song_ends_the_pause_first() {
+        let (events, _seen) = std::sync::mpsc::channel();
+        for command in [
+            Command::Seek(Duration::ZERO),
+            Command::DropNext,
+            Command::PauseNow,
+        ] {
+            let (mut ctl, runs) = playing();
+            pause(&mut ctl, &events);
+            hear(&ctl, 500);
+            wake(&mut ctl, Some(&command));
+            assert!(!runs.load(Ordering::Relaxed) && ctl.pausing.is_none());
+            assert_eq!(ctl.transport, Transport::Paused);
+        }
+        // A device that asks for no sound any more does not hold it up.
+        let (mut ctl, runs) = playing();
+        pause(&mut ctl, &events);
+        ctl.pausing = Instant::now().checked_sub(PAUSE_LIMIT * 2);
+        fall_asleep(&mut ctl, &events);
+        assert!(!runs.load(Ordering::Relaxed));
     }
 
     #[test]

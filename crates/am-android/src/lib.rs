@@ -217,6 +217,16 @@ pub extern "system" fn Java_dev_applemusicrust_PlaybackService_nativeSetDuck(
 }
 
 #[no_mangle]
+pub extern "system" fn Java_dev_applemusicrust_PlaybackService_nativePauseNow(
+    _env: JNIEnv<'_>,
+    _class: JClass<'_>,
+) {
+    if let Some(state) = STATE.get() {
+        state.session.pause_now();
+    }
+}
+
+#[no_mangle]
 pub extern "system" fn Java_dev_applemusicrust_PlaybackService_nativeAudioRouteChanged(
     _env: JNIEnv<'_>,
     _class: JClass<'_>,

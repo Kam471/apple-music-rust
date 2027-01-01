@@ -600,6 +600,13 @@ pub enum Message {
         row: usize,
         first: usize,
     },
+    /// More cards of that row, from where Apple had cut it.
+    ArtistCardsLoaded {
+        artist: String,
+        row: usize,
+        from: String,
+        result: Result<(Vec<am_applemusic::artist::ArtistCard>, Option<String>), String>,
+    },
     /// Shows or hides what the "i" of an artist page tells.
     ArtistInfo(String),
     /// The star of an artist page.
@@ -894,6 +901,7 @@ pub enum Message {
     SetSquareCovers(bool),
     SetQueueSidebar(bool),
     SetImmersive(am_config::ImmersiveConfig),
+    SetMiniPlayer(am_config::MiniPlayerConfig),
     /// Jumps to a place of the queue, which stays as it is.
     PlayQueued(usize),
     CreatePlaylist,
@@ -3372,8 +3380,14 @@ impl App {
                 return self.look_up_release(&name);
             }
             Message::ArtistRow { artist, row, first } => {
-                self.artists.first.insert((artist, row), first);
+                return self.turn_artist_row(artist, row, first);
             }
+            Message::ArtistCardsLoaded {
+                artist,
+                row,
+                from,
+                result,
+            } => self.artist_cards_loaded(&artist, row, &from, result),
             Message::ArtistInfo(name) => {
                 let open = self.artists.info.as_ref() != Some(&name);
                 self.artists.info = open.then_some(name);
@@ -4061,6 +4075,7 @@ impl App {
             Message::SetSquareCovers(on) => self.services.config.lock().ui.square_covers = on,
             Message::SetQueueSidebar(on) => self.services.config.lock().ui.queue_sidebar = on,
             Message::SetImmersive(shown) => self.services.config.lock().ui.immersive = shown,
+            Message::SetMiniPlayer(shown) => self.services.config.lock().ui.mini_player = shown,
             Message::ToggleSidebarSection(section) => {
                 if !self.collapsed_sections.remove(&section) {
                     self.collapsed_sections.insert(section);
