@@ -570,7 +570,7 @@ impl GlassApp {
                     ui.ctx.access_label(response.id, title.as_str());
                     if response.hovered {
                         ui.painter()
-                            .fill(row, Corner::Radius(8.0), selection.alpha(0.45));
+                            .fill(row, Corner::Radius(8.0), selection.fade(0.45));
                     }
                     let left = row.min.x + INDENT * (*depth).min(DEEPEST) as f32;
                     if golden {
@@ -640,7 +640,7 @@ impl GlassApp {
                         let selected = selected(app, screen);
                         if response.hovered && !selected {
                             ui.painter()
-                                .fill(row, Corner::Radius(8.0), selection.alpha(0.45));
+                                .fill(row, Corner::Radius(8.0), selection.fade(0.45));
                         }
                         let tint = if selected {
                             crate::song_tone::accent(colors::SYSTEM_BLUE)
