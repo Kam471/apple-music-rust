@@ -629,13 +629,17 @@ mod tests {
         }
 
         let client = Connection::session().expect("a session bus");
-        let player = Proxy::new(
-            &client,
-            name.as_str(),
-            PATH,
-            "org.mpris.MediaPlayer2.Player",
-        )
-        .expect("the player");
+        // Not kept by the client, which would answer with the value from before.
+        let player: Proxy<'_> = zbus::blocking::proxy::Builder::new(&client)
+            .destination(name.as_str())
+            .and_then(|player| player.path(PATH))
+            .and_then(|player| player.interface("org.mpris.MediaPlayer2.Player"))
+            .and_then(|player| {
+                player
+                    .cache_properties(zbus::proxy::CacheProperties::No)
+                    .build()
+            })
+            .expect("the player");
         let mut jumps = player.receive_signal("Seeked").expect("signals");
         for change in news.try_iter() {
             tell(&bus, &change).expect("signals sent");
