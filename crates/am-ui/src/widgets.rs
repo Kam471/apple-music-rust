@@ -5,7 +5,7 @@ use rust_glass::accessibility::Role;
 use rust_glass::input::Key;
 use rust_glass::prelude::*;
 
-use crate::theme::{colors, rounded, spacing, typography};
+use crate::theme::{colors, golden, rounded, spacing, typography};
 
 pub fn text(ui: &mut Ui, position: Vec2, value: &str, size: f32, weight: Weight, color: Color) {
     let layout = ui.layout_text(value, &TextStyle::new(size).weight(weight));
@@ -426,13 +426,24 @@ pub fn follow_music(ctx: &mut Context, levels: Option<[f32; am_audio::levels::BA
 
 /// The speaker of the volume, `size` points wide. While music plays its waves
 /// swell with the bass, the outer one just after the inner one; at rest it is
-/// the plain icon, and without volume it has no waves.
+/// the plain icon, and without volume it has no waves. In the macOS 27 look they
+/// tell the volume instead.
 pub fn speaker(ui: &mut Ui, center: Vec2, size: f32, playing: bool, volume: f32, color: Color) {
+    let center = if golden() {
+        // With its three waves it is as far from both ends of its place.
+        center - vec2(2.3, 0.0) * (size / 24.0)
+    } else {
+        center
+    };
     ui.painter().icon(center, size, Icon::Speaker, color);
     speaker_waves(ui, center, size, playing, volume, color);
 }
 
 fn speaker_waves(ui: &mut Ui, center: Vec2, size: f32, playing: bool, volume: f32, color: Color) {
+    if golden() {
+        volume_waves(ui, center, size, volume, color);
+        return;
+    }
     let id = Id::new("speaker-waves");
     let heard = ui
         .ctx
@@ -458,6 +469,26 @@ fn speaker_waves(ui: &mut Ui, center: Vec2, size: f32, playing: bool, volume: f3
         let radius = (radius + swell * bass - 0.5 * moving) * unit + width * 0.5;
         ui.painter()
             .arc(from, radius, width, -SPREAD, SPREAD * 2.0, ink, ink);
+    }
+}
+
+/// One wave for each third of the volume and none without it, as on a Mac.
+fn volume_waves(ui: &mut Ui, center: Vec2, size: f32, volume: f32, color: Color) {
+    /// Half of the angle of a wave, with its round ends.
+    const SPREAD: f32 = 0.59;
+    const LINE: f32 = 1.3;
+    let unit = size / 24.0;
+    let from = center + vec2(0.2, 0.0) * unit;
+    for (wave, radius, least) in [(1, 5.85, 0.001), (2, 9.53, 0.33), (3, 13.5, 0.66)] {
+        let id = ui.make_id(("volume-wave", wave));
+        let heard = ui
+            .ctx
+            .animate_bool(id, volume >= least, Tuning::new(0.14, 1.0));
+        let ink = color.fade(heard.clamp(0.0, 1.0));
+        let spread = SPREAD - LINE * 0.5 / radius;
+        let (radius, width) = (radius * unit, LINE * unit);
+        ui.painter()
+            .arc(from, radius, width, -spread, spread * 2.0, ink, ink);
     }
 }
 
@@ -843,6 +874,32 @@ mod tests {
         assert!(plain.abs_diff(rest) < plain / 20, "{plain} {rest}");
         assert!(still < half && half < full, "{still} {half} {full}");
         assert!(mute < still / 20, "{mute} {still}");
+    }
+
+    #[test]
+    #[ignore = "needs a GPU"]
+    fn on_a_mac_a_speaker_has_one_wave_for_each_third_of_the_volume() {
+        crate::theme::set_interface(am_config::InterfaceStyle::Golden);
+        let waves = [0.0, 0.05, 0.3, 0.36, 0.64, 0.7, 1.0].map(|volume| {
+            let mut app = Speakers {
+                bass: 1.0,
+                playing: true,
+                volume,
+                plain: false,
+            };
+            let mut headless = Headless::new(260, 240, 2.0).expect("GPU headless renderer");
+            for _ in 0..30 {
+                headless.step(&mut app, 1.0 / 60.0, &[]);
+            }
+            // Each wave is a run of light on the line through the middle, after
+            // the speaker itself.
+            let line = &headless.pixels()[120 * 260 * 4..121 * 260 * 4];
+            let light: Vec<bool> = line.chunks_exact(4).map(|pixel| pixel[0] > 128).collect();
+            let runs = light.windows(2).filter(|two| !two[0] && two[1]).count();
+            runs - 2
+        });
+        crate::theme::set_interface(am_config::InterfaceStyle::Classic);
+        assert_eq!(waves, [0, 2, 2, 4, 4, 6, 6], "in two speakers");
     }
 
     #[test]
