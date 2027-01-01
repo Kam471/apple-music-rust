@@ -52,6 +52,7 @@ mod playlist_edit;
 mod playlist_folders;
 mod playlist_load;
 mod playlist_refresh;
+mod playlist_rename;
 mod playlist_view;
 mod preferences;
 mod queue;
@@ -874,6 +875,7 @@ pub enum Message {
     SmartPlaylist(smart_playlists::Change),
     SavedQueue(saved_queues::Change),
     PlaylistCover(CoverMessage),
+    PlaylistRename(playlist_rename::RenameMessage),
     SetPlaylistSort(String, playlist_view::PlaylistSort),
     /// Prefer Shuffle for a playlist without changing the current queue.
     SetPlaylistShuffle(String, bool),
@@ -2870,6 +2872,7 @@ impl App {
             | Message::AddToPlaylistRandom { .. }
             | Message::AddToPlaylist { .. }) => return self.update_collections(message),
             Message::PlaylistCover(message) => return self.update_playlist_cover(message),
+            Message::PlaylistRename(message) => return self.update_playlist_rename(message),
             Message::DismissStatus => {
                 self.status = None;
                 self.error = None;

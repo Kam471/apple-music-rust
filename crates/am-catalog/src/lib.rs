@@ -1069,6 +1069,16 @@ impl Catalog {
         Ok(apple.delete_playlist(playlist).await?)
     }
 
+    /// Gives one of the account's own playlists another name.
+    pub async fn rename_apple_playlist(
+        &self,
+        playlist: &str,
+        name: &str,
+    ) -> Result<(), CatalogError> {
+        let apple = self.apple().ok_or(CatalogError::NotConnected)?;
+        Ok(apple.rename_playlist(playlist, name).await?)
+    }
+
     /// Creates one of the account's own playlists on Apple's servers and
     /// returns the id Apple assigned to it.
     pub async fn create_apple_playlist(

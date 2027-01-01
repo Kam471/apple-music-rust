@@ -14116,6 +14116,19 @@ pt Renomear pasta
 ko 폴더 이름 변경
 tr Klasörü Yeniden Adlandır
 
+Rename Playlist
+it Rinomina playlist
+zh-Hans 重新命名歌单
+zh-Hant 重新命名播放列表
+ja プレイリストの名称を変更
+es Cambiar nombre de la playlist
+fr Renommer la playlist
+de Playlist umbenennen
+ru Переименовать плейлист
+pt Renomear playlist
+ko 플레이리스트 이름 변경
+tr Çalma Listesini Yeniden Adlandır
+
 Delete Folder…
 it Elimina cartella…
 zh-Hans 删除文件夹…
