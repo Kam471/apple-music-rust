@@ -251,12 +251,10 @@ impl GlassApp {
         let art = rect(inner.min.x + 6.0, inner.center().y - 19.0, 38.0, 38.0);
         let turn = self.follow_turn(ui.ctx, app);
         self.player_art(ui, app, art, turn);
-        let phone = inner.width() < 430.0;
+        let phone = inner.width() < controls::MINI_WIDTH;
         let chosen = super::connect::buttons(app);
-        let mini = chosen.mini_player && !phone && super::mini_player::OFFERED;
-        let reserved = if mini { CONTROL + 4.0 } else { 0.0 };
-        let (show, controls) = controls::narrow(chosen, inner.width() - reserved);
-        let controls = controls + reserved;
+        let (show, controls, mini) =
+            controls::compact_bar(chosen, inner.width(), super::mini_player::OFFERED);
         let text_width = (inner.width() - controls - controls::INSETS).max(40.0);
         let titles = vec2(art.max.x + 8.0, art.min.y + 2.0);
         self.player_titles(ui, app, titles, text_width, turn);
