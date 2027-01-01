@@ -294,7 +294,9 @@ async fn every_setting_can_be_reached() {
     use Key::{Down, Left, Right, Up};
     let mut tv = Remote::new().await;
     let mut missed = Vec::new();
-    for page in Page::CATEGORIES {
+    // No TV has a mini player.
+    let pages = Page::CATEGORIES.into_iter();
+    for page in pages.filter(|page| *page != Page::MiniPlayer) {
         tv.host.ctx.enter_zone(2, None);
         drop(
             tv.app
@@ -464,7 +466,9 @@ async fn every_slider_of_the_settings_moves() {
         config.audio.equalizer_on = true;
     }
     let mut moved = std::collections::BTreeSet::new();
-    for page in Page::CATEGORIES {
+    // No TV has a mini player.
+    let pages = Page::CATEGORIES.into_iter();
+    for page in pages.filter(|page| *page != Page::MiniPlayer) {
         drop(
             tv.app
                 .app
