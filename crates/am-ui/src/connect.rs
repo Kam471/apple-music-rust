@@ -770,10 +770,9 @@ impl App {
             remote.offset = snapshot.queue_offset;
         }
         self.queue = snapshot.queue;
-        // The copies of a song are numbered again for the queue that arrived.
-        self.queue_entries = Default::default();
         self.queue_source = snapshot.queue_source;
         self.unshuffled = None;
+        self.number_received_queue();
         self.show_remote_progress(snapshot.progress)
     }
 
@@ -1057,7 +1056,7 @@ impl App {
         self.scrubbing = None;
         self.unshuffled = progress.shuffle.then(|| queue.clone());
         self.queue = queue;
-        self.queue_entries = Default::default();
+        self.number_received_queue();
         self.queue_index = index;
         self.shuffle = progress.shuffle;
         self.repeat = to_repeat(progress.repeat);

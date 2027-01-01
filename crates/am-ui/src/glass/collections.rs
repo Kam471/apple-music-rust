@@ -354,7 +354,7 @@ impl GlassApp {
             }
         } else if playable && ui.add(MenuItem::new(tr("Play")).icon(Icon::Play)).clicked() {
             self.send(if let Some(index) = queued {
-                Message::PlayQueued(index)
+                app.play_queue_row(index)
             } else if app.screen == Screen::Search {
                 Message::PlayFound {
                     tracks: vec![track.clone()],
@@ -378,7 +378,7 @@ impl GlassApp {
             ui.ctx.request_repaint();
         }
         let upcoming = match queued {
-            Some(index) => index > app.queue_index(),
+            Some(index) => app.queue_key(index).is_some() && app.can_remove_queue_row(index),
             None => app
                 .queue()
                 .iter()
@@ -390,7 +390,13 @@ impl GlassApp {
                 .add(MenuItem::new(tr("Remove from Queue")).icon(Icon::Close))
                 .clicked()
         {
-            self.send(Message::QueueRemove(track.id.0.clone()));
+            if let Some(index) = queued {
+                if let Some(row) = app.queue_row(index) {
+                    self.send(Message::RemoveQueueRow(row));
+                }
+            } else {
+                self.send(Message::QueueRemove(track.id.0.clone()));
+            }
             close(ui);
         }
         if playable

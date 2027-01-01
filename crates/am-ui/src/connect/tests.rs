@@ -153,6 +153,8 @@ async fn the_queue_here_comes_back_after_controlling_another_device() {
     assert_eq!(a.ids(), b.ids());
     assert_eq!(a.app.now.as_ref().unwrap().id, track(7).id);
     assert_eq!((a.app.volume, a.app.shuffle), (0.8, false));
+    let old_row = a.app.queue_row(1).unwrap();
+    assert!(a.app.can_remove_queue_row(1));
     assert!((5_000..8_000).contains(&a.app.position_ms));
 
     // What is saved for the next start is what was here.
@@ -170,6 +172,9 @@ async fn the_queue_here_comes_back_after_controlling_another_device() {
     a.send(Message::Seek(90_000.0));
     until(&mut [&mut a, &mut b], |s| s[0].app.queue.len() == 4).await;
     until(&mut [&mut a, &mut b], |s| s[0].app.shuffle).await;
+    assert!(old_row
+        .resolve(&a.app.queue_entries, a.app.queue_index)
+        .is_none());
     assert_eq!(a.ids(), b.ids());
     assert!(b.app.shuffle);
     assert_eq!((b.app.volume, b.app.position_ms), (0.5, 90_000));
