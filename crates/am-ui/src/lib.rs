@@ -1400,6 +1400,8 @@ pub struct App {
     library_cache: library_cache::LibraryCache,
     /// Counts the changes of the library, for what is worked out from it.
     library_revision: u64,
+    /// Counts the changes of `favourites`, for what is worked out from them.
+    favourites_revision: u64,
     /// Station pages in a row that held only blocked songs.
     blocked_pages: u8,
     /// When the pin list was last downloaded: it needs a full DAAP session.
@@ -1755,6 +1757,7 @@ impl App {
             account_songs_read: false,
             library_cache,
             library_revision: 0,
+            favourites_revision: 0,
             blocked_pages: 0,
             last_pins_sync: None,
             daap_watcher: Some(am_cloudsync::daap::DaapWatcher::new()),
@@ -2325,6 +2328,7 @@ impl App {
     /// consistent whichever row is being drawn.
     fn rebuild_favourites(&mut self) {
         self.smart.library_changed();
+        self.favourites_revision = self.favourites_revision.wrapping_add(1);
         (self.favourites, self.favourite_ids) = merge_favourites(
             &self.local_favourites,
             self.account_favourites.as_deref().unwrap_or_default(),
