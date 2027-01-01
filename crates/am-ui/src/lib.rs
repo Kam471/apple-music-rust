@@ -1493,6 +1493,8 @@ pub struct App {
     played: Vec<Track>,
     recent: collections::History,
     local_playlists: Vec<am_db::Playlist>,
+    /// The library generation that supplied the local playlist links.
+    local_playlist_generation: u64,
     smart: smart_playlists::Playlists,
     /// Visible account playlist ID to the local copy made at creation.
     playlist_links: HashMap<String, i64>,
@@ -1801,6 +1803,7 @@ impl App {
             played: Vec::new(),
             recent: Default::default(),
             local_playlists: Vec::new(),
+            local_playlist_generation: 0,
             smart,
             playlist_links: HashMap::new(),
             removal_pending: HashSet::new(),
