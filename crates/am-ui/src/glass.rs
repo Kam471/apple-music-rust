@@ -1114,6 +1114,7 @@ impl GlassApp {
                 audio,
                 upload: app.upload_badge(&track.id.0),
                 downloaded: app.is_downloaded(&track.id.0),
+                favourite: app.favourite_ids.contains(&track.id.0),
                 playing: active && app.transport == am_audio::Transport::Playing,
             };
             // The row stays in its place, faded, while its copy is carried.
@@ -1373,6 +1374,7 @@ impl GlassApp {
             audio,
             upload: app.upload_badge(&track.id.0),
             downloaded: app.is_downloaded(&track.id.0),
+            favourite: app.favourite_ids.contains(&track.id.0),
             playing: false,
         };
         let image = self.listed_artwork(track.artwork.as_ref());
