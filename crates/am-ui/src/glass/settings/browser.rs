@@ -194,6 +194,7 @@ fn find(query: &str) -> Vec<Hit> {
                 "Saved Covers",
                 "Downloaded Songs",
                 "Listening History",
+                "Keep History",
                 "History",
             ],
             Integrations => &["Pause Sharing", "Other Devices", "Last.fm", "Discord"],
@@ -237,6 +238,7 @@ fn find(query: &str) -> Vec<Hit> {
                 "Update Automatically" => "sync interval refresh minutes favorites favourites albums",
                 "Saved Covers" => "storage cache artwork",
                 "Listening History" => "privacy plays time count detailed statistics pause local history",
+                "Keep History" => "privacy retention delete older plays 30 90 365 days forever",
                 "Song Row Button" => "queue play next last track add",
                 "Similar Songs" => "autoplay recommendations",
                 "Other Devices" => "connect remote control handoff pair phone",
@@ -700,6 +702,7 @@ mod tests {
             ),
             ("ricorda libreria", Page::Library, "Remember Library"),
             ("playlist cache", Page::Library, "Remember Library"),
+            ("retention", Page::Library, "Keep History"),
             (
                 "transition between songs",
                 Page::Playback,

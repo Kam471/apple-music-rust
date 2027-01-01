@@ -78,6 +78,34 @@ impl HistoryMode {
     }
 }
 
+/// The number of local calendar days to keep, including today. A missing
+/// or unknown preference never opts anyone into removing history.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum HistoryLimit {
+    Days30,
+    Days90,
+    Days365,
+    #[default]
+    #[serde(other)]
+    Forever,
+}
+
+impl HistoryLimit {
+    pub(crate) fn days(self) -> Option<u16> {
+        match self {
+            Self::Days30 => Some(30),
+            Self::Days90 => Some(90),
+            Self::Days365 => Some(365),
+            Self::Forever => None,
+        }
+    }
+
+    fn forever(&self) -> bool {
+        *self == Self::Forever
+    }
+}
+
 /// What the interface restores on the next start.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -113,6 +141,8 @@ pub struct SessionState {
     pub add_only_here: bool,
     #[serde(skip_serializing_if = "HistoryMode::counts_only")]
     pub history_mode: HistoryMode,
+    #[serde(skip_serializing_if = "HistoryLimit::forever")]
+    pub history_limit: HistoryLimit,
     pub collapsed_sections: std::collections::BTreeSet<SidebarSection>,
 }
 
@@ -135,6 +165,7 @@ impl Default for SessionState {
             queue_source: None,
             add_only_here: false,
             history_mode: HistoryMode::default(),
+            history_limit: HistoryLimit::default(),
             collapsed_sections: Default::default(),
         }
     }
@@ -325,6 +356,29 @@ impl Autosave {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn retention_is_opt_in_and_unknown_choices_do_not_delete_anything() {
+        for raw in ["{}", r#"{"history_limit":"not_supported"}"#] {
+            let saved: SessionState = serde_json::from_str(raw).unwrap();
+            assert_eq!(saved.history_limit, HistoryLimit::Forever);
+            assert!(!serde_json::to_string(&saved)
+                .unwrap()
+                .contains("history_limit"));
+        }
+        for history_limit in [
+            HistoryLimit::Days30,
+            HistoryLimit::Days90,
+            HistoryLimit::Days365,
+        ] {
+            let saved = SessionState {
+                history_limit,
+                ..Default::default()
+            };
+            let raw = serde_json::to_string(&saved).unwrap();
+            assert_eq!(serde_json::from_str::<SessionState>(&raw).unwrap(), saved);
+        }
+    }
 
     #[test]
     fn state_round_trips_and_repairs_the_queue_index() {
