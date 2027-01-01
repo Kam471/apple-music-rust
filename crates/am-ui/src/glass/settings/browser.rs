@@ -704,8 +704,8 @@ mod tests {
             ),
             ("ricorda libreria", Page::Library, "Remember Library"),
             ("playlist cache", Page::Library, "Remember Library"),
-            ("smart shuffle", Page::Playback, "Avoid Artist Repeats"),
             ("retention", Page::Library, "Keep History"),
+            ("smart shuffle", Page::Playback, "Avoid Artist Repeats"),
             (
                 "transition between songs",
                 Page::Playback,
