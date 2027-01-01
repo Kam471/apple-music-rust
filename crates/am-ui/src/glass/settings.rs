@@ -437,7 +437,12 @@ impl GlassApp {
             Page::Immersive => {
                 let config = app.config();
                 group(ui, "", |ui| {
-                    self.choose_buttons(ui, true, config.ui.immersive_buttons);
+                    self.choose_buttons(
+                        ui,
+                        true,
+                        config.ui.immersive_buttons,
+                        config.connect.enabled,
+                    );
                     self.immersive_settings(ui, config.ui.immersive);
                 });
             }
@@ -458,6 +463,7 @@ impl GlassApp {
                         self.send(Message::PauseSharing(!config.paused_sharing));
                     }
                 });
+                self.connect_settings(ui, app);
                 self.lastfm_settings(ui, app);
                 self.discord_settings(ui, app, &config, app.discord_status);
             }
@@ -552,7 +558,7 @@ impl GlassApp {
                 self.send(Message::SetAppearance(looks[index]));
             }
             self.size_setting(ui, config);
-            self.choose_buttons(ui, false, config.ui.player_buttons);
+            self.choose_buttons(ui, false, config.ui.player_buttons, config.connect.enabled);
             self.style_settings(ui, config);
             let text = tr("Show artwork beside the album or playlist title in wide windows.");
             if switch(ui, tr("Square Covers"), text, config.ui.square_covers) {

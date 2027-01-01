@@ -334,7 +334,8 @@ impl GlassApp {
         ui.interact(ui.make_id("ground"), area, Sense::Click);
         let (parts, show) = {
             let config = app.services.config.lock();
-            (config.ui.immersive, config.ui.immersive_buttons)
+            let buttons = super::connect::shown(config.ui.immersive_buttons, &config);
+            (config.ui.immersive, buttons)
         };
         self.immersive_backdrop(ui, app, area, parts);
         if parts.edge_light {
@@ -1219,11 +1220,17 @@ impl GlassApp {
                 self.repeat_button(ui, app);
             }
         });
-        let right = match (wide && show.volume, wide && show.effects) {
-            (true, true) => 156.0,
-            (true, false) => 116.0,
-            (false, true) => 40.0,
-            _ => 0.0,
+        let right = match (
+            wide && show.volume,
+            wide && show.effects,
+            wide && show.connect,
+        ) {
+            (true, true, true) => 192.0,
+            (true, true, false) | (true, false, true) => 156.0,
+            (true, false, false) => 116.0,
+            (false, true, true) => 76.0,
+            (false, true, false) | (false, false, true) => 40.0,
+            (false, false, false) => 0.0,
         };
         let from = transport.max.x + 10.0;
         let well = rect(
@@ -1241,6 +1248,9 @@ impl GlassApp {
                 }
                 if show.effects {
                     self.effects_button(ui, app, "immersive");
+                }
+                if show.connect {
+                    self.connect_button(ui, app, "immersive");
                 }
             });
         }

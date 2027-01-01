@@ -288,6 +288,7 @@ impl App {
             || self.on_radio()
             || self.stops_after_song()
             || self.pending_restore.is_some()
+            || self.is_remote_controlling()
         {
             self.preloader.clear();
             return;
