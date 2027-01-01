@@ -6100,6 +6100,19 @@ pt Ordem da biblioteca
 ko 보관함 순서
 tr Arşiv Sırası
 
+Time
+it Durata
+zh-Hans 时长
+zh-Hant 長度
+ja 再生時間
+es Duración
+fr Durée
+de Dauer
+ru Длительность
+pt Duração
+ko 재생 시간
+tr Süre
+
 Date Added
 it Data di aggiunta
 zh-Hans 添加日期

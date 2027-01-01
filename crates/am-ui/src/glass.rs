@@ -145,6 +145,7 @@ mod sidebar_icons;
 mod smart_playlists;
 mod song_click;
 mod song_order;
+mod song_table;
 mod sound;
 mod tray;
 mod tv;
@@ -2653,6 +2654,7 @@ pub(crate) mod preview_tests {
     mod side_buttons;
     mod smart_playlist_pages;
     mod song_menu;
+    mod song_table;
     mod square_covers;
     mod tv;
     use super::*;

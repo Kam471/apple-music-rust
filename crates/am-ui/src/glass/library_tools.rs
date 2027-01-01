@@ -1,6 +1,6 @@
 //! The search field and the genre chips of the library pages. What they show
 //! is worked out when the library or a choice changes, never at every frame.
-use super::GlassApp;
+use super::{song_table, GlassApp};
 use crate::lang::tr;
 use crate::theme::{colors, spacing, Metrics};
 use crate::{widgets, App, Message};
@@ -435,10 +435,12 @@ impl GlassApp {
         ui.space(spacing::MD);
         self.genre_chips(ui, app);
         match self.library_tools.songs(app.library_revision, tracks) {
+            None if song_table::fits(ui) => self.song_table(ui, tracks, app),
             None => self.draw_tracks(ui, tracks, usize::MAX, app),
             Some(rows) if rows.is_empty() => {
                 widgets::empty_state(ui, tr("No Results"), "", app.dark);
             }
+            Some(rows) if song_table::fits(ui) => self.song_table(ui, &rows, app),
             Some(rows) => self.draw_tracks(ui, &rows, usize::MAX, app),
         }
     }
