@@ -38,7 +38,7 @@ const WORDS: Duration = Duration::from_secs(5);
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 enum Passage {
-    /// Zero-fade handoff right at track EOF (used for `Transition::None` and exclusive mode).
+    /// Zero-fade handoff at track EOF, including consecutive album tracks in AutoMix.
     Gapless,
     Fade(Duration),
     AutoMix(MixLength),
@@ -243,18 +243,22 @@ fn album_goes_on(track: &Track, next: &Track) -> bool {
         _ => !track.album.is_empty() && track.album == next.album && track.artist == next.artist,
     };
     let after = match (track.track_number, next.track_number) {
-        (Some(a), Some(b)) => b == a + 1 && track.disc_number == next.disc_number,
+        (Some(a), Some(b)) => {
+            a > 0 && a.checked_add(1) == Some(b) && track.disc_number == next.disc_number
+        }
         _ => false,
     };
     same_album && after
 }
 
 impl App {
-    fn passage(&self) -> Option<Passage> {
+    fn passage(&self, current: &Track, next: &Track) -> Option<Passage> {
         let audio = &self.services.config.lock().audio;
-        // Exclusive mode never sums or fades two tracks; zero-fade gapless keeps
-        // samples untouched when formats match.
-        if audio.output_mode.is_exclusive() {
+        // AutoMix leaves consecutive album tracks intact. Still prepare the
+        // next song for a gapless handoff, just as in exclusive mode.
+        if audio.output_mode.is_exclusive()
+            || audio.transition == Transition::AutoMix && album_goes_on(current, next)
+        {
             return audio.gapless.then_some(Passage::Gapless);
         }
         match audio.transition {
@@ -372,30 +376,28 @@ impl App {
         Some((leaves * 1000.0) as u64)
     }
 
-    /// The song to pass to, when the current one is of the kind that ends.
-    fn passes_to(&self) -> Option<&Track> {
+    /// Resolve the queue slot and its transition together. The progress
+    /// updates that check this don't need their own copy of the track.
+    fn passes_to(&self) -> Option<(usize, Passage)> {
         let now = self.now.as_ref()?;
         if self.repeat == Repeat::One || self.on_radio() || self.stops_after_song() {
             return None;
         }
-        let next = self.queue.get(self.following_index()?)?;
-        let mixes = self.passage().is_some_and(Passage::mixes);
-        if mixes && album_goes_on(now, next) {
+        let index = self.following_index()?;
+        let next = self.queue.get(index)?;
+        if am_applemusic::radio::is_radio(next.id.as_str()) {
             return None;
         }
-        (!am_applemusic::radio::is_radio(next.id.as_str())).then_some(next)
+        Some((index, self.passage(now, next)?))
     }
 
     /// Keeps the engine ready for the song that follows, whatever happens to
     /// the queue. Called while the current one plays.
     pub(crate) fn prepare_transition(&mut self) -> Task<Message> {
-        let wanted = self.passage().and_then(|passage| {
-            let next = self.passes_to()?;
-            Some((next.clone(), passage))
-        });
-        let same = match (&self.upcoming_song, &wanted) {
-            (Some(known), Some((next, passage))) => {
-                known.id == next.id.0 && known.passage == *passage
+        let wanted = self.passes_to();
+        let same = match (&self.upcoming_song, wanted) {
+            (Some(known), Some((index, passage))) => {
+                known.id == self.queue[index].id.0 && known.passage == passage
             }
             (None, _) => true,
             (Some(_), None) => false,
@@ -403,16 +405,14 @@ impl App {
         if !same {
             self.forget_transition();
         }
-        let (Some((next, passage)), Some(duration)) = (wanted, self.duration_ms()) else {
+        let (Some((index, passage)), Some(duration)) = (wanted, self.duration_ms()) else {
             return Task::none();
         };
         if self.transport != Transport::Playing || self.loading.is_refused(Instant::now()) {
             return Task::none();
         }
+        let next = &self.queue[index];
         let position = self.position_ms;
-        // A mix knows nothing of the points chosen by the user.
-        let now = self.now.as_ref().map_or("", |now| now.id.as_str());
-        let points = self.has_points(now, &next.id.0);
         let left = duration.saturating_sub(position);
         let nears = |fade: Duration| left <= fade.as_millis() as u64 + LEAD_MS;
         let Some(song) = self.upcoming_song.as_mut() else {
@@ -446,6 +446,9 @@ impl App {
                 }
                 Passage::Fade(_) => Stage::Preparing,
                 Passage::AutoMix(_) => {
+                    // Only a mix needs to check for custom cue points.
+                    let now = self.now.as_ref().map_or("", |now| now.id.as_str());
+                    let points = self.has_points(now, &next.id.0);
                     let long = |ms: Option<u64>| ms.is_some_and(|ms| ms > LONGEST_MS);
                     if points || long(Some(duration)) || long(next.duration_ms) {
                         Stage::Plain
@@ -458,16 +461,16 @@ impl App {
             let task = match (&stage, passage) {
                 (Stage::Listening, Passage::AutoMix(length)) => {
                     let wanted = self.loading.wanted().for_request(&mut request);
-                    self.choose_mix(&next, left, length, wanted)
+                    self.choose_mix(next, left, length, wanted)
                 }
                 (Stage::Preparing, _) => {
                     let wanted = self.loading.wanted().for_request(&mut request);
-                    self.open_song(&next, wanted)
+                    self.open_song(next, wanted)
                 }
                 _ => Task::none(),
             };
             self.upcoming_song = Some(Upcoming {
-                id: next.id.0,
+                id: next.id.0.clone(),
                 passage,
                 stage,
                 leaves: None,
@@ -481,11 +484,11 @@ impl App {
         match std::mem::replace(&mut song.stage, Stage::Preparing) {
             Stage::Chosen(chosen) if soon => {
                 let wanted = self.loading.wanted().for_request(&mut song.request);
-                self.make_mix(&next, *chosen, wanted)
+                self.make_mix(next, *chosen, wanted)
             }
             Stage::Plain if nears(PLAIN) => {
                 let wanted = self.loading.wanted().for_request(&mut song.request);
-                self.open_song(&next, wanted)
+                self.open_song(next, wanted)
             }
             stage => {
                 song.stage = stage;
@@ -691,22 +694,28 @@ impl App {
     /// The mix failed, or came too late. Another one is chosen from here on;
     /// the second time, or near the end, a short fade takes its place.
     fn no_mix(&mut self, result: &Result<(), String>) -> Task<Message> {
-        let next = self.passes_to().cloned();
+        let wanted = self.passes_to();
         let left = self.duration_ms().unwrap_or_default();
         let left = left.saturating_sub(self.position_ms);
         let Some(song) = self.upcoming_song.as_mut() else {
             return Task::none();
         };
+        // An edit can put the album back in order while analysis is in flight.
+        // Don't retry the old mix or fall back to a fade for a different pair.
+        let Some((index, Passage::AutoMix(length))) = wanted.filter(|(index, passage)| {
+            self.queue[*index].id.0 == song.id && *passage == song.passage
+        }) else {
+            self.forget_transition();
+            return self.prepare_transition();
+        };
         song.request = None;
         song.leaves = None;
-        if let (Some(next), Passage::AutoMix(length)) = (next, song.passage) {
-            if !song.again && left > AGAIN_MS {
-                tracing::info!(?result, "no mix yet, another one is chosen");
-                song.again = true;
-                song.stage = Stage::Listening;
-                let wanted = self.loading.wanted().for_request(&mut song.request);
-                return self.choose_mix(&next, left, length, wanted);
-            }
+        if !song.again && left > AGAIN_MS {
+            tracing::info!(?result, "no mix yet, another one is chosen");
+            song.again = true;
+            song.stage = Stage::Listening;
+            let wanted = self.loading.wanted().for_request(&mut song.request);
+            return self.choose_mix(&self.queue[index], left, length, wanted);
         }
         tracing::warn!(?result, "no mix for this song, a fade takes its place");
         song.stage = Stage::Plain;
@@ -1007,15 +1016,42 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn automix_prepares_an_ordered_album_without_blending_it() {
+        let mut app = mixing().await;
+        let mut first = song("a");
+        first.album = "Record".into();
+        first.track_number = Some(1);
+        let mut second = song("b");
+        second.album = first.album.clone();
+        second.track_number = Some(2);
+        app.now = Some(first.clone());
+        app.queue = vec![first, second];
+        app.position_ms = 199_000;
+        // A failed blend for the old order arrives before the next progress update.
+        let _ = app.mix_made("a", "b".into(), Ok(()), &MixSlot::default());
+        let next = app.upcoming_song.as_ref().unwrap();
+        assert_eq!(next.passage, Passage::Gapless);
+        assert!(matches!(next.stage, Stage::Preparing));
+        assert!(next.leaves.is_none());
+
+        let _ = app.update_settings(Message::ToggleGapless);
+        assert!(app.passes_to().is_none());
+        app.queue[1].track_number = Some(4);
+        assert!(app.passes_to().is_some_and(|(_, p)| p.mixes()));
+        app.services.engine.shutdown();
+    }
+
+    #[tokio::test]
     async fn gapless_toggle_gates_passage_and_preload_count_clamps() {
         let (mut app, _) = App::new(crate::glass::preview_tests::services().await);
-        assert_eq!(app.passage(), Some(Passage::Gapless));
+        let (current, next) = (song("a"), song("b"));
+        assert_eq!(app.passage(&current, &next), Some(Passage::Gapless));
         let _ = app.update_settings(Message::ToggleGapless);
-        assert_eq!(app.passage(), None);
+        assert_eq!(app.passage(&current, &next), None);
         app.services.config.lock().audio.output_mode = am_config::OutputMode::Exclusive;
-        assert_eq!(app.passage(), None);
+        assert_eq!(app.passage(&current, &next), None);
         let _ = app.update_settings(Message::ToggleGapless);
-        assert_eq!(app.passage(), Some(Passage::Gapless));
+        assert_eq!(app.passage(&current, &next), Some(Passage::Gapless));
 
         let _ = app.update_settings(Message::SetPreloadCount(9));
         assert_eq!(app.config().apple_music.preload_count, 5);

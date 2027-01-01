@@ -227,6 +227,10 @@ impl GlassApp {
                     &[&time, &view.finished],
                 ));
             }
+            if view.skipped > 0 {
+                counts.push_str(" · ");
+                counts.push_str(&fill("Skipped {0}", &[&view.skipped]));
+            }
             let labels = [tr("All Time"), tr("This Year"), tr("This Month")];
             if let Some(index) = choice(
                 ui,

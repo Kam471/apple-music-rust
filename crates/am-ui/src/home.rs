@@ -792,6 +792,7 @@ impl App {
     ) -> Task<Message> {
         // The song may have ended while they were on their way.
         let waiting = std::mem::take(&mut station.play_when_loaded);
+        let generation = station.generation;
         station.loading = false;
         let found = result.and_then(|page| match page.next {
             Some(id) if !page.tracks.is_empty() => Ok((id, page.tracks)),
@@ -823,6 +824,7 @@ impl App {
                 } else if waiting {
                     self.queue_index += 1;
                     if let Some(next) = self.queue.get(self.queue_index).cloned() {
+                        self.listening_time.advanced(generation);
                         return self.play(next);
                     }
                 }
@@ -1103,6 +1105,7 @@ impl App {
                     self.station = Some(station);
                     self.queue_index = start;
                     let next_track = self.queue[start].clone();
+                    self.listening_time.advanced(generation);
                     return self.play(next_track);
                 }
                 // There is no background prefetch: a late, unsolicited page

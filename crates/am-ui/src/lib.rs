@@ -781,7 +781,7 @@ pub enum Message {
         request: u64,
         result: Result<Box<ListeningReport>, String>,
     },
-    HistoryCleared(Result<Box<Collections>, String>),
+    HistoryCleared(Result<(), String>),
     Scanned(Result<String, String>),
     ImportFolder,
     FolderPicked(Option<PathBuf>),
@@ -825,6 +825,11 @@ pub enum Message {
     DismissStatus,
     LoadCollections,
     CollectionsLoaded(Result<Box<Collections>, String>),
+    PlayRecorded(Result<(), String>),
+    RecentLoaded {
+        request: u64,
+        result: Result<Vec<Track>, String>,
+    },
     /// Result of the best-effort MusicKit recent-played telemetry write.
     /// Whether Apple was told of a play, and so has a new "recent" shelf.
     PlayActivitySent(Result<bool, String>),
@@ -870,6 +875,7 @@ pub enum Message {
     },
     SetCorners(am_config::Corners),
     SetSquareCovers(bool),
+    SetQueueSidebar(bool),
     SetImmersive(am_config::ImmersiveConfig),
     /// Jumps to a place of the queue, which stays as it is.
     PlayQueued(usize),
@@ -1380,6 +1386,7 @@ pub struct App {
     /// The open playlist: description and the facts under its tracks.
     detail_playlist: Option<am_core::Playlist>,
     queue: Vec<Track>,
+    queue_entries: queue::Entries,
     queue_index: usize,
     /// The station whose next page should be requested when its queue ends.
     station: Option<StationPlayback>,
@@ -1480,6 +1487,7 @@ pub struct App {
     favourite_ids: HashSet<String>,
     /// Recently played tracks, newest first.
     played: Vec<Track>,
+    recent: collections::History,
     local_playlists: Vec<am_db::Playlist>,
     smart: smart_playlists::Playlists,
     /// Visible account playlist ID to the local copy made at creation.
@@ -1527,7 +1535,7 @@ impl App {
             LibraryLink::default()
         };
         lang::set(lang::selected(config.ui.language.as_deref()));
-        let session = session::load(&services.paths.data_dir);
+        let mut session = session::load(&services.paths.data_dir);
         let (stations, station_error) = match stations::load(&services.paths.data_dir) {
             Ok(stations) => (stations, None),
             Err(error) => {
@@ -1539,6 +1547,11 @@ impl App {
         // Opening the client must never autoplay: keep the saved position and
         // queue, but restore the current track in Paused state.
         let startup_transport = session::SessionTransport::Paused;
+        if resume {
+            session.queue_entries = session
+                .queue_entries
+                .restored(&session.queue, session.unshuffled.as_deref());
+        }
         let pending_restore = if resume {
             session.current_track.as_ref().map(|track| PendingRestore {
                 track_id: track.id.0.clone(),
@@ -1684,6 +1697,11 @@ impl App {
             } else {
                 Vec::new()
             },
+            queue_entries: if resume {
+                session.queue_entries.clone()
+            } else {
+                Default::default()
+            },
             queue_index: if resume { session.queue_index } else { 0 },
             station: restored_station,
             queue_source: session.queue_source.clone().filter(|_| resume),
@@ -1776,6 +1794,7 @@ impl App {
             account_favourites_complete: false,
             favourite_ids: HashSet::new(),
             played: Vec::new(),
+            recent: Default::default(),
             local_playlists: Vec::new(),
             smart,
             playlist_links: HashMap::new(),
@@ -1846,6 +1865,7 @@ impl App {
             window_size: self.window_size,
             screen: self.screen.clone(),
             queue: self.queue.clone(),
+            queue_entries: self.queue_entries.clone(),
             queue_index: self.queue_index,
             current_track: self.now.clone(),
             position_ms: self.position_ms(),
@@ -1892,6 +1912,7 @@ impl App {
             && state.queue_source == self.queue_source
             && state.current_track == self.now
             && state.station == self.station
+            && state.queue_entries == self.queue_entries
             && state.queue == self.queue
             && state.unshuffled == self.unshuffled
     }
@@ -2718,6 +2739,8 @@ impl App {
             }
             message @ (Message::LoadCollections
             | Message::CollectionsLoaded(_)
+            | Message::PlayRecorded(_)
+            | Message::RecentLoaded { .. }
             | Message::PlayActivitySent(_)
             | Message::LocalPlaylistChanged { .. }
             | Message::SyncLocalPlaylist { .. }
@@ -3739,13 +3762,23 @@ impl App {
             Message::Next => {
                 self.cancel_restore();
                 self.skipped = 0;
-                if self.should_refill_station() {
-                    return self.refill_station();
+                let request = if self.should_refill_station() {
+                    self.refill_station()
+                } else {
+                    let previous = self.queue_index;
+                    if let Some(next) = self.advance() {
+                        // Next in a one-song repeat queue just restarts it.
+                        if previous != self.queue_index {
+                            self.listening_time.skip();
+                        }
+                        return self.play(next);
+                    }
+                    self.queue_ended()
+                };
+                if let Some(station) = self.station.as_ref().filter(|s| s.play_when_loaded) {
+                    self.listening_time.wait_for_next(station.generation);
                 }
-                if let Some(next) = self.advance() {
-                    return self.play(next);
-                }
-                return self.queue_ended();
+                return request;
             }
             Message::Previous => {
                 self.skipped = 0;
@@ -3882,6 +3915,7 @@ impl App {
             }
             Message::SetCorners(corners) => self.services.config.lock().ui.corners = corners,
             Message::SetSquareCovers(on) => self.services.config.lock().ui.square_covers = on,
+            Message::SetQueueSidebar(on) => self.services.config.lock().ui.queue_sidebar = on,
             Message::SetImmersive(shown) => self.services.config.lock().ui.immersive = shown,
             Message::ToggleSidebarSection(section) => {
                 if !self.collapsed_sections.remove(&section) {

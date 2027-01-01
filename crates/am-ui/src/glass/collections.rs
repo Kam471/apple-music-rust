@@ -184,6 +184,19 @@ impl GlassApp {
         track: &am_core::Track,
         app: &App,
     ) {
+        self.track_menu_at(ui, target, track, app, None);
+    }
+
+    /// In Up Next the row identifies a particular occurrence, even if the
+    /// same song is already playing or appears elsewhere in the queue.
+    pub(super) fn track_menu_at(
+        &mut self,
+        ui: &mut Ui,
+        target: &Response,
+        track: &am_core::Track,
+        app: &App,
+        queued: Option<usize>,
+    ) {
         #[cfg(windows)]
         let player = !self.big_player.open
             && (target.id == ui.make_id("player-expand")
@@ -225,7 +238,7 @@ impl GlassApp {
                         if player {
                             self.desktop_mini.menu_item(ui, menu);
                         }
-                        self.track_actions(ui, menu, face_id, track, app);
+                        self.track_actions(ui, menu, face_id, track, app, queued)
                     }),
             }
         });
@@ -239,6 +252,7 @@ impl GlassApp {
         face_id: Id,
         track: &am_core::Track,
         app: &App,
+        queued: Option<usize>,
     ) {
         let local_row = am_catalog::local_row(&track.id.0);
         let apple = local_row.is_none();
@@ -324,7 +338,7 @@ impl GlassApp {
             ui.ctx.set(face_id, 1u8);
             ui.ctx.request_repaint();
         }
-        let current = app.now_playing().is_some_and(|now| now.id == track.id);
+        let current = queued.is_none() && app.now_playing().is_some_and(|now| now.id == track.id);
         if current {
             let playing = app.transport_state() == am_audio::Transport::Playing;
             let (label, icon) = if playing {
@@ -339,7 +353,9 @@ impl GlassApp {
                 close(ui);
             }
         } else if playable && ui.add(MenuItem::new(tr("Play")).icon(Icon::Play)).clicked() {
-            self.send(if app.screen == Screen::Search {
+            self.send(if let Some(index) = queued {
+                Message::PlayQueued(index)
+            } else if app.screen == Screen::Search {
                 Message::PlayFound {
                     tracks: vec![track.clone()],
                     start: 0,
@@ -361,11 +377,14 @@ impl GlassApp {
             ui.ctx.set(face_id, 2u8);
             ui.ctx.request_repaint();
         }
-        let upcoming = app
-            .queue()
-            .iter()
-            .skip(app.queue_index() + 1)
-            .any(|queued| queued.id == track.id);
+        let upcoming = match queued {
+            Some(index) => index > app.queue_index(),
+            None => app
+                .queue()
+                .iter()
+                .skip(app.queue_index() + 1)
+                .any(|queued| queued.id == track.id),
+        };
         if upcoming
             && ui
                 .add(MenuItem::new(tr("Remove from Queue")).icon(Icon::Close))

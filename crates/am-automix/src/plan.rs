@@ -216,13 +216,22 @@ fn joined(request: &Request) -> (Mix, Score) {
     (mix, moves::joined(length))
 }
 
+/// Leave room for imprecise line timings right at a bar boundary.
+const LINE_MARGIN: f64 = 0.1;
+
+struct Voice {
+    amount: f32,
+    /// One timed phrase was already in progress when this bar began.
+    continuing: bool,
+}
+
 /// A song as the plan sees it: its bars, with what is sung in each.
 pub(crate) struct View {
     pub grid: Rc<Grid>,
     /// How much of each bar is sung.
-    voice: Rc<[f32]>,
-    /// Distinguish actual line timings from the middle-band estimate.
-    timed: bool,
+    voice: Rc<[Voice]>,
+    /// First timed vocal, even if a piece replaces the opening bars.
+    first_line: Option<f64>,
     /// Music from near its beginning, that can be heard again and again
     /// before the song itself: its first bar and how many bars.
     pub piece: Option<(i64, i64)>,
@@ -260,16 +269,29 @@ impl View {
                     }
                     let lines = words[first..].iter().take_while(|line| line.0 < to);
                     let sung = lines.map(|line| line.1.min(to) - line.0.max(from));
-                    (sung.sum::<f64>() / (to - from) * 1.2).min(1.0) as f32
+                    Voice {
+                        amount: (sung.sum::<f64>() / (to - from) * 1.2).min(1.0) as f32,
+                        continuing: words.get(first).is_some_and(|&(start, end)| {
+                            start < from - LINE_MARGIN && end > from + LINE_MARGIN
+                        }),
+                    }
                 }
                 // Nobody knows: maybe.
-                None if grid.bars[index].middle > -6.0 => 0.4,
-                None => 0.1,
+                None => Voice {
+                    amount: if grid.bars[index].middle > -6.0 {
+                        0.4
+                    } else {
+                        0.1
+                    },
+                    continuing: false,
+                },
             }
         };
         let view = Self {
             voice: (0..grid.bars.len()).map(voice).collect(),
-            timed: words.is_some_and(|lines| !lines.is_empty()),
+            first_line: words
+                .and_then(|lines| lines.iter().find(|line| line.1 > shape.start))
+                .map(|line| line.0.max(shape.start)),
             grid: Rc::new(grid.clone()),
             piece: None,
             begins: 0,
@@ -358,7 +380,10 @@ impl View {
             }),
             voice: self.voice[first.min(self.voice.len())..]
                 .chunks_exact(2)
-                .map(|pair| (pair[0] + pair[1]) * 0.5)
+                .map(|pair| Voice {
+                    amount: (pair[0].amount + pair[1].amount) * 0.5,
+                    continuing: pair[0].continuing,
+                })
                 .collect(),
             ..*self
         };
@@ -387,7 +412,11 @@ impl View {
         let voice = self
             .heard(index)
             .and_then(|bar| self.voice.get(bar as usize));
-        voice.copied().unwrap_or(0.0)
+        voice.map_or(0.0, |v| v.amount)
+    }
+
+    pub(crate) fn has_words(&self, mut bars: std::ops::Range<i64>) -> bool {
+        self.first_line.is_some() && bars.any(|bar| self.voice(bar) > 0.0)
     }
 
     /// The bars of silence before something of it is heard, when it is entered
@@ -629,7 +658,7 @@ fn ideas(request: &Request, old: &View, new: &View, speed: f64) -> Option<Idea> 
             let held = match style {
                 Style::Loop => {
                     let piece = old.alone(current, (current - 16).max(0), current + 8);
-                    if piece.is_none() && old.timed && old.voice(current) > 0.2 {
+                    if piece.is_none() && old.first_line.is_some() && old.voice(current) > 0.2 {
                         continue;
                     }
                     piece.or(Some((current, 1)))
@@ -789,6 +818,16 @@ fn worth(idea: &Idea, old: &View, new: &View, speed: f64) -> Option<f64> {
         _ if idea.held.is_some() => swaps,
         _ => ends,
     };
+    // A loop replaces the original earlier than the end of the blend.
+    // Check the real cut, including the first unmodified incoming bar.
+    let enters = next.max(new.begins);
+    if old.voice.get(held as usize).is_some_and(|v| v.continuing)
+        || new
+            .first_line
+            .is_some_and(|start| new.grid.at(enters as f64) > start + LINE_MARGIN)
+    {
+        return None;
+    }
     let missing = old.mean(current, held.min(swaps).max(current + 1), gone);
     if missing > 0.6 {
         return None;
@@ -815,7 +854,7 @@ fn worth(idea: &Idea, old: &View, new: &View, speed: f64) -> Option<f64> {
                 }
             } else {
                 worth -= 1.2 * f64::from(old.mean(swaps, ends, gone));
-                if old.voice.iter().any(|voice| *voice > 0.5) {
+                if old.voice.iter().any(|voice| voice.amount > 0.5) {
                     worth += 1.8 * over.min(1.0);
                 }
             }
@@ -873,7 +912,7 @@ fn worth(idea: &Idea, old: &View, new: &View, speed: f64) -> Option<f64> {
     }
     // A strong drop must not outweigh an entire bar of competing lines.
     // Only veto on real timings, never on the middle-band approximation.
-    if old.timed && new.timed && both >= 1.0 {
+    if old.first_line.is_some() && new.first_line.is_some() && both >= 1.0 {
         return None;
     }
     worth -= 0.24 * both * bar_long;
@@ -891,7 +930,6 @@ fn worth(idea: &Idea, old: &View, new: &View, speed: f64) -> Option<f64> {
         0.025 * (seconds - free).max(0.0) + 0.08 * (seconds - much).max(0.0)
     };
     worth -= unheard(left, 12.0, 55.0);
-    let enters = next.max(new.begins);
     let skipped = (new.grid.at(enters as f64) - new.start).max(0.0);
     worth -= unheard(skipped, 4.0, 45.0) + 0.05 * new.sung_before(enters);
     if left > 95.0 {
@@ -1325,6 +1363,92 @@ mod tests {
         let (mix, score) = plan(&request).unwrap();
         assert!((mix.length - JOIN).abs() < 1e-9);
         assert_eq!(score.lasts(&mix), mix.length);
+    }
+
+    #[test]
+    fn a_cut_can_separate_two_lines_but_cannot_split_one() {
+        let song = song(120.0, 14, |_| FULL);
+        let grid = song.head.as_ref().unwrap();
+        let music = View::new(grid, &song, Some(&[]));
+        let idea = Idea {
+            style: Style::Swap,
+            swap: 4,
+            bars: 8,
+            current: 80,
+            next: 0,
+            begins: 0,
+            held: None,
+            worth: 0.0,
+        };
+        for (style, held, stop) in [
+            (Style::Swap, None, 88.0),
+            (Style::Swap, Some((72, 4)), 84.0),
+            (Style::Loop, Some((72, 4)), 80.0),
+        ] {
+            let t = grid.at(stop);
+            let through = View::new(grid, &song, Some(&[(t - 0.5, t + 0.5)]));
+            let clean = View::new(grid, &song, Some(&[(t - 0.5, t), (t, t + 0.5)]));
+            let choice = Idea {
+                style,
+                held,
+                ..idea
+            };
+            assert!(worth(&choice, &through, &music, 1.0).is_none());
+            assert!(worth(&choice, &clean, &music, 1.0).is_some());
+        }
+
+        let sung = View::new(grid, &song, Some(&[(0.6, 1.8)]));
+        assert!(worth(&idea, &music, &sung, 1.0).is_some());
+        for start in [0, 4] {
+            let late = Idea {
+                next: start,
+                begins: 4,
+                ..idea
+            };
+            assert!(worth(&late, &music, &sung.from(4), 1.0).is_none());
+        }
+    }
+
+    #[test]
+    fn short_vocals_survive_the_break_before_the_drop() {
+        let song = song(120.0, 14, |part| {
+            if part == 1 {
+                Bar { drop: 1.0, ..FULL }
+            } else {
+                FULL
+            }
+        });
+        let grid = song.head.as_ref().unwrap();
+        let end = grid.at(88.0);
+        let t = |bars: f64| bars * 2.0;
+        for timed in [false, true] {
+            let last = [(end - 0.45, end)];
+            let first = [(1.5, 2.1)];
+            let current = View::new(grid, &song, Some(if timed { &last[..] } else { &[] }));
+            let next = View::new(grid, &song, Some(if timed { &first[..] } else { &[] }));
+            let moment = Moment {
+                old: &current,
+                new: &next,
+                current: 80,
+                next: 0,
+                swap: 8,
+                bars: 12,
+                held: None,
+                time: &t,
+            };
+            let swap = moves::score(Style::Swap, &moment);
+            assert_eq!(swap.knobs[0].volume.at(15.75) > 0.0, timed);
+            assert_eq!(swap.knobs[1].volume.at(1.5) > 0.0, timed);
+            let build = moves::score(
+                Style::Build,
+                &Moment {
+                    swap: 4,
+                    bars: 16,
+                    ..moment
+                },
+            );
+            assert_eq!(build.knobs[1].volume.at(1.5) > 0.0, timed);
+        }
     }
 
     #[test]
