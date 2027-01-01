@@ -1083,6 +1083,16 @@ impl Catalog {
         Ok(apple.delete_playlist(playlist).await?)
     }
 
+    /// Gives one of the account's own playlists another name.
+    pub async fn rename_apple_playlist(
+        &self,
+        playlist: &str,
+        name: &str,
+    ) -> Result<(), CatalogError> {
+        let apple = self.apple().ok_or(CatalogError::NotConnected)?;
+        Ok(apple.rename_playlist(playlist, name).await?)
+    }
+
     /// Creates one of the account's own playlists on Apple's servers and
     /// returns the id Apple assigned to it.
     pub async fn create_apple_playlist(
@@ -1143,7 +1153,7 @@ impl Catalog {
     ) -> Result<(), CatalogError> {
         let apple = self.apple().ok_or(CatalogError::NotConnected)?;
         let before = apple
-            .library_playlist(playlist)
+            .whole_library_playlist(playlist)
             .await?
             .track_list()
             .data
@@ -1224,7 +1234,7 @@ impl Catalog {
             desired.push((entity_id, kind.to_string()));
         }
 
-        let resource = apple.library_playlist(&apple_id).await?;
+        let resource = apple.whole_library_playlist(&apple_id).await?;
         let current = resource.track_list().data.clone();
         let same_song = |song: &am_applemusic::SongResource, id: &str| {
             song.id == id || song.playback_id() == id

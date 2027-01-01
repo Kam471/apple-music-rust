@@ -75,23 +75,26 @@ async fn import_search_and_play() {
 }
 
 #[tokio::test]
-async fn pruning_removes_vanished_files() {
+async fn a_new_scan_keeps_one_of_two_names_that_differ_by_capitals() {
     let dir = tempfile::tempdir().expect("tempdir");
-    let file = dir.path().join("gone.wav");
-    write_wav(&file, 4_410);
+    write_wav(&dir.path().join("small.wav"), 4_410);
+    // A file that can't be read keeps no other song from being forgotten.
+    std::fs::write(dir.path().join("broken.wav"), b"not music").expect("write");
 
     let db = Db::open_memory().await.expect("db");
-    am_local::scan_folder(&db, dir.path(), &ScanConfig::default())
+    let config = ScanConfig::default();
+    am_local::scan_folder(&db, dir.path(), &config)
         .await
         .expect("scan");
-    assert_eq!(db.local_track_count().await.expect("count"), 1);
-
-    std::fs::remove_file(&file).expect("remove");
-    let removed = am_local::prune_missing(&db, dir.path())
+    let before = db.local_track_count().await.expect("count");
+    std::fs::rename(dir.path().join("small.wav"), dir.path().join("SMALL.wav")).expect("rename");
+    let report = am_local::scan_folder(&db, dir.path(), &config)
         .await
-        .expect("prune");
-    assert_eq!(removed, 1);
-    assert_eq!(db.local_track_count().await.expect("count"), 0);
+        .expect("scan");
+    assert_eq!(report.removed, 1);
+    assert_eq!(db.local_track_count().await.expect("count"), before);
+    let rows = db.list_local_tracks().await.expect("rows");
+    assert!(rows.iter().any(|row| row.path.ends_with("SMALL.wav")));
 }
 
 #[tokio::test]

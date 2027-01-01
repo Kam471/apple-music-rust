@@ -404,7 +404,7 @@ impl GlassApp {
         track: &am_core::Track,
         app: &App,
     ) {
-        super::collections::back_item(ui, face);
+        super::collections::back_to(ui, face, super::collections::MORE);
         let service = &app.lastfm;
         let Some(profile) = service
             .profile

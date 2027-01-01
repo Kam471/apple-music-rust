@@ -76,6 +76,7 @@ pub struct AppleClient {
     language: RwLock<String>,
     refresh_lock: tokio::sync::Mutex<()>,
     web_origin: String,
+    pub(crate) web_playback_url: String,
     /// See [`crate::library_pages`].
     pub(crate) library_places: tokio::sync::Semaphore,
 }
@@ -126,6 +127,7 @@ impl AppleClient {
             language: RwLock::new(config.language.clone()),
             refresh_lock: tokio::sync::Mutex::new(()),
             web_origin: auth::WEB_ORIGIN.to_string(),
+            web_playback_url: crate::webplay::WEB_PLAYBACK_URL.to_string(),
             library_places: tokio::sync::Semaphore::new(crate::library_pages::AT_ONCE),
             config,
         })
@@ -134,6 +136,12 @@ impl AppleClient {
     #[cfg(test)]
     fn with_web_origin(mut self, origin: impl Into<String>) -> Self {
         self.web_origin = origin.into();
+        self
+    }
+
+    #[cfg(test)]
+    pub(crate) fn with_web_playback_url(mut self, url: impl Into<String>) -> Self {
+        self.web_playback_url = url.into();
         self
     }
 
@@ -632,19 +640,22 @@ impl AppleClient {
         Ok(resource)
     }
 
-    /// One of the signed-in account's own playlists, including every track page.
+    /// One of the signed-in account's own playlists, including every track
+    /// page Apple serves. Before writing its order back, read it with
+    /// [`Self::whole_library_playlist`].
     pub async fn library_playlist(&self, id: &str) -> Result<PlaylistResource> {
+        let resource = self.library_playlist_first_page(id).await?;
+        self.with_all_playlist_tracks(resource, true).await
+    }
+
+    /// The same playlist, or an error when a part of it is missing.
+    pub async fn whole_library_playlist(&self, id: &str) -> Result<PlaylistResource> {
         let mut resource = self.library_playlist_first_page(id).await?;
         // Edits can send the entire order back to Apple. Never replace it
         // with a readable prefix, even if the two moved rows are both in it.
         let mut tracks = resource.track_list().clone();
         let complete = self.follow_track_pages(&mut tracks, true).await?;
-        if !complete
-            || resource
-                .attributes
-                .track_count
-                .is_some_and(|total| total as usize != tracks.data.len())
-        {
+        if !complete || !is_whole_list(resource.attributes.track_count, tracks.data.len()) {
             return Err(AppleError::IncompleteList);
         }
         resource.relationships.tracks = tracks;
@@ -1083,6 +1094,18 @@ where
         }
     }
     Ok(block)
+}
+
+/// Whether `rows` can be all of a list said to hold `total`. Apple may count
+/// songs it no longer serves, so a few can be missing for good: then the last
+/// page isn't a full one. A list that stops after a full page was cut short.
+/// More rows than the total only mean that the total is late.
+pub fn is_whole_list(total: Option<u32>, rows: usize) -> bool {
+    const PAGE: usize = 100;
+    total.is_none_or(|total| {
+        let missing = (total as usize).saturating_sub(rows);
+        missing == 0 || (missing < PAGE && !rows.is_multiple_of(PAGE))
+    })
 }
 
 /// Predict the next offsets, keeping the query and any explicit page size.

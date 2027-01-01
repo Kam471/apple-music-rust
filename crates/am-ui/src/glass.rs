@@ -105,6 +105,7 @@ mod clock;
 mod collaborators;
 mod collection_menu;
 mod collections;
+mod community;
 mod connect;
 mod discord;
 mod downloads;
@@ -1251,13 +1252,17 @@ impl GlassApp {
             return;
         };
         // The page itself: under the title bar, over the player bar.
-        let view = rect(
+        let mut view = rect(
             metrics.content_x,
             TITLE_BAR,
             metrics.content_width,
             height - TITLE_BAR,
         )
         .shrink2(vec2(0.0, metrics.bottom_inset));
+        // Or the songs of the queue alone, where they scroll by themselves.
+        if let Some(songs) = queue::songs_view(ui.ctx).filter(|_| app.screen == Screen::Queue) {
+            view.min.y = songs.min.y;
+        }
         let delta = drag.auto_scroll(view, pointer.y, ui.ctx.dt);
         if delta == 0.0 {
             return;
@@ -1524,13 +1529,14 @@ impl GlassApp {
                 // One button under the other: side by side, "later" doesn't fit
                 // in every language.
                 let mut choice = None;
+                let mut join = false;
                 let id = Id::new(("update", release.version.as_str()));
                 let notes = &release.notes;
                 let screen = ctx.screen;
                 let width: f32 = if notes.is_empty() { 300.0 } else { 400.0 };
                 let width = width.min(screen.width() - 24.0);
                 // What is left of the window after the title and the buttons.
-                let room = (screen.height() - 300.0).clamp(80.0, 280.0);
+                let room = (screen.height() - 470.0).clamp(80.0, 280.0);
                 modal(ctx, id, &mut open, width, |ui| {
                     ui.align = Align::Center;
                     ui.subheading(tr("Update Available"));
@@ -1541,6 +1547,8 @@ impl GlassApp {
                         &[&release.version, &env!("CARGO_PKG_VERSION")],
                     );
                     ui.styled_text(&text, style, soft);
+                    ui.space(8.0);
+                    join = community::card(ui);
                     if !notes.is_empty() {
                         ui.space(8.0);
                         ScrollArea::new()
@@ -1558,6 +1566,9 @@ impl GlassApp {
                         choice = Some(UpdateMessage::Later);
                     }
                 });
+                if join {
+                    self.send(Message::OpenLink(community::SERVER.into()));
+                }
                 // Escape is "later" too.
                 if let Some(choice) = choice.or((!open).then_some(UpdateMessage::Later)) {
                     self.send(Message::Update(choice));
@@ -2179,6 +2190,10 @@ impl AppTrait for GlassApp {
                     }
                     search::back_to_top(ui, &app);
                     let content_width = ui.available_width().min(1280.0);
+                    if queue::stands_beside(&app, content_width) {
+                        self.queue_beside(ui, &app, metrics, content_width);
+                        return;
+                    }
                     ScrollArea::new()
                         .id("apple-music-page")
                         .content_width(content_width)
@@ -2255,6 +2270,7 @@ impl AppTrait for GlassApp {
         let confirming_track_delete = self.draw_track_deletion_confirmation(ctx);
         let showing_properties = self.draw_properties(ctx);
         let showing_update = self.draw_update(ctx, &shared.lock());
+        let showing_invite = self.draw_invite(ctx, &shared.lock());
         let asking_about_data = self.draw_data_move(ctx, &shared.lock());
         let asking_about_folder = self.draw_folder_question(ctx, &shared.lock());
         let pairing_connect = self.draw_connect_pairing(ctx, &shared.lock());
@@ -2265,6 +2281,7 @@ impl AppTrait for GlassApp {
             && !confirming_track_delete
             && !showing_properties
             && !showing_update
+            && !showing_invite
             && !asking_about_data
             && !asking_about_folder
             && !pairing_connect
@@ -2302,6 +2319,7 @@ use rust_glass::App as AppTrait;
 pub fn run(services: Arc<Services>, link: Option<String>) -> Result<(), String> {
     let (mut app, initial_task) = App::new(services);
     app.data_move = crate::data_move::question(&app.services.paths);
+    app.updater.invite = crate::update::invite_due(&app.services.paths.data_dir);
     let saved_window_size = app.window_size;
     let window_size = saved_window_size.unwrap_or((1440.0, 900.0));
     // A saved size is a preference, not a reason to open off-screen or with
@@ -2645,16 +2663,23 @@ pub fn run_android_ui(session: &AndroidSession, link: Option<String>) -> Result<
 
 #[cfg(test)]
 pub(crate) mod preview_tests {
+    mod arabic;
     mod artists;
     mod artwork_contrast;
+    mod bar_hover;
+    mod calendar;
+    mod closing_glass;
     mod full_screen;
     mod golden_look;
     mod lyrics_still;
+    #[cfg(windows)]
+    mod memory;
     mod mini;
     mod mixing_pace;
     mod narrow_player;
     mod page_turns;
     mod preferences;
+    mod queue_page;
     mod selected_label;
     mod side_buttons;
     mod smart_playlist_pages;
@@ -5228,24 +5253,26 @@ pub(crate) mod preview_tests {
                 host.step(&mut app, 1.0 / 60.0, &[Event::SecondaryDown]);
                 host.settle(&mut app, 0.8);
                 // The page heading can have the same name as the menu.
-                let submenu = host
-                    .ctx
-                    .access_nodes()
-                    .iter()
-                    .find(|n| {
-                        n.role == rust_glass::accessibility::Role::MenuItem && n.label == "Last.fm"
-                    })
-                    .expect("Last.fm submenu")
-                    .rect
-                    .center();
-                for event in [
-                    Event::PointerMoved(submenu),
-                    Event::PointerDown,
-                    Event::PointerUp,
-                ] {
-                    host.step(&mut app, 1.0 / 60.0, &[event]);
+                for label in [tr("More Actions"), "Last.fm"] {
+                    let submenu = host
+                        .ctx
+                        .access_nodes()
+                        .iter()
+                        .find(|n| {
+                            n.role == rust_glass::accessibility::Role::MenuItem && n.label == label
+                        })
+                        .unwrap_or_else(|| panic!("no {label}"))
+                        .rect
+                        .center();
+                    for event in [
+                        Event::PointerMoved(submenu),
+                        Event::PointerDown,
+                        Event::PointerUp,
+                    ] {
+                        host.step(&mut app, 1.0 / 60.0, &[event]);
+                    }
+                    host.settle(&mut app, 0.5);
                 }
-                host.settle(&mut app, 0.5);
                 save_preview(&host, width, height, &format!("{name}-menu"));
                 find(&host, tr("Open on Last.fm"));
                 find(&host, tr("Skip This Scrobble"));

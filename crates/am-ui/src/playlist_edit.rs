@@ -250,7 +250,7 @@ impl App {
                 let incomplete = local.is_none()
                     && (self.detail_loading
                         || self.detail_next.is_some()
-                        || self.detail_total.is_some_and(|n| n as usize != count));
+                        || !am_applemusic::is_whole_list(self.detail_total, count));
                 if incomplete || from >= count || to >= count {
                     self.notify(
                         Icon::Warning,
@@ -742,6 +742,12 @@ mod tests {
         drop(app.update_playlist_edit(drag()));
         assert_eq!(app.detail_tracks[0].id, rows[1].id);
         assert_eq!(app.playlist_edit_pending, 1);
+
+        // Apple may count a song it no longer serves.
+        app.detail_total = Some(3);
+        drop(app.update_playlist_edit(drag()));
+        assert_eq!(app.detail_tracks[0].id, rows[0].id);
+        assert_eq!(app.playlist_edit_pending, 2);
         services.engine.shutdown();
     }
 

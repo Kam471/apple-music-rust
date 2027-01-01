@@ -224,6 +224,14 @@ fn find(query: &str) -> Vec<Hit> {
                 "Keep History",
                 "History",
             ],
+            Integrations if crate::control::AVAILABLE => &[
+                "Pause Sharing",
+                "Other Devices",
+                super::super::connect::CONTROL_SECTION,
+                "Last.fm",
+                "Discord",
+                "Synced Lyrics",
+            ],
             Integrations => &[
                 "Pause Sharing",
                 "Other Devices",
@@ -253,7 +261,7 @@ fn find(query: &str) -> Vec<Hit> {
                 "Back",
             ],
             Advanced => &["Audio Diagnostics", "Log File"],
-            About => &["Version", "GitHub"],
+            About => &["Version", "Discord Server", "GitHub"],
         };
         for &key in fields {
             let synonyms = match key {
@@ -279,6 +287,7 @@ fn find(query: &str) -> Vec<Hit> {
                 "Play Queued Songs First" => "manual queue before playlist album up next later separate",
                 "Similar Songs" => "autoplay recommendations",
                 "Other Devices" => "connect remote control handoff pair phone",
+                "Programs on This Computer" => "widget api control channel pipe socket favourite",
                 "Pause Sharing" => "private privacy stop sharing",
                 "Open Settings" => "keyboard shortcuts ctrl command",
                 "App Size" => "scale zoom dpi",

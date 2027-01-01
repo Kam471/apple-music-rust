@@ -14,6 +14,7 @@
 //! use the native liquid tab bar and keep the mini player above it.
 
 mod app_icon;
+mod arabic;
 mod artist;
 mod artist_pictures;
 mod artwork_disk;
@@ -22,6 +23,7 @@ mod chrome;
 mod collection_menu;
 mod collections;
 mod connect;
+mod control;
 mod data_move;
 mod discord;
 mod download_groups;
@@ -30,6 +32,8 @@ mod fonts;
 mod glass;
 mod glyphs;
 mod home;
+#[cfg(windows)]
+mod installed;
 mod lang;
 mod lastfm;
 mod library_artists;
@@ -51,6 +55,7 @@ mod playlist_edit;
 mod playlist_folders;
 mod playlist_load;
 mod playlist_refresh;
+mod playlist_rename;
 mod playlist_view;
 mod preferences;
 mod queue;
@@ -882,6 +887,7 @@ pub enum Message {
     SmartPlaylist(smart_playlists::Change),
     SavedQueue(saved_queues::Change),
     PlaylistCover(CoverMessage),
+    PlaylistRename(playlist_rename::RenameMessage),
     SetPlaylistSort(String, playlist_view::PlaylistSort),
     /// Prefer Shuffle for a playlist without changing the current queue.
     SetPlaylistShuffle(String, bool),
@@ -1586,6 +1592,7 @@ pub struct App {
     updater: update::Updater,
     lastfm: lastfm::LastFm,
     connect: connect::ConnectState,
+    control: control::Control,
     /// Asked after the program was moved to another disk.
     data_move: Option<data_move::Ask>,
 }
@@ -1902,6 +1909,7 @@ impl App {
             calendar: Default::default(),
             updater: Default::default(),
             connect: Default::default(),
+            control: Default::default(),
             data_move: None,
             discord_status: discord::Status::default(),
             saved_config: config,
@@ -2890,6 +2898,7 @@ impl App {
             | Message::AddToPlaylistRandom { .. }
             | Message::AddToPlaylist { .. }) => return self.update_collections(message),
             Message::PlaylistCover(message) => return self.update_playlist_cover(message),
+            Message::PlaylistRename(message) => return self.update_playlist_rename(message),
             Message::DismissStatus => {
                 self.status = None;
                 self.error = None;
@@ -4269,6 +4278,7 @@ impl App {
                 }
                 tasks.extend(self.follow_lastfm());
                 tasks.push(self.poll_connect());
+                tasks.push(self.poll_control());
                 self.sync_preload_window();
                 self.follow_diagnostics();
                 tasks.extend(self.follow_library_rules());

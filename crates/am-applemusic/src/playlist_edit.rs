@@ -32,6 +32,17 @@ impl AppleClient {
             .ok_or_else(|| AppleError::Manifest("playlist created without id".to_string()))
     }
 
+    /// Gives one of the account's own playlists another name, like the web player
+    /// does: `PATCH /v1/me/library/playlists/{id}`.
+    pub async fn rename_playlist(&self, playlist: &str, name: &str) -> Result<()> {
+        let body = serde_json::json!({ "attributes": { "name": name } });
+        let path = format!("/v1/me/library/playlists/{playlist}");
+        let _: serde_json::Value = self
+            .request(Method::PATCH, &path, &[], true, Some(body))
+            .await?;
+        Ok(())
+    }
+
     /// Links a library playlist to its catalog counterpart:
     /// `POST /v1/me/library/playlists/{id}/catalog`, like the web player does
     /// after creating a playlist. Without this call the playlist has no
@@ -135,7 +146,7 @@ impl AppleClient {
     /// dedicated prepend call, so the existing order is read, the song is
     /// appended, and the complete order is put back with the new song first.
     pub async fn prepend_playlist_track(&self, playlist: &str, id: &str) -> Result<()> {
-        let resource = self.library_playlist(playlist).await?;
+        let resource = self.whole_library_playlist(playlist).await?;
         let count = resource.track_list().data.len();
         self.add_playlist_track(playlist, id).await?;
         if count == 0 {
@@ -177,7 +188,7 @@ impl AppleClient {
     /// taken out and put back at its new place, and every track is sent back
     /// in order with a `PUT`.
     pub async fn reorder_playlist(&self, playlist: &str, from: usize, to: usize) -> Result<()> {
-        let resource = self.library_playlist(playlist).await?;
+        let resource = self.whole_library_playlist(playlist).await?;
         self.save_move(playlist, &resource.track_list().data, from, to)
             .await
     }
@@ -192,7 +203,7 @@ impl AppleClient {
         from: (usize, &str),
         to: (usize, &str),
     ) -> Result<bool> {
-        let resource = self.library_playlist(playlist).await?;
+        let resource = self.whole_library_playlist(playlist).await?;
         let songs = &resource.track_list().data;
         let matches = |(i, id): (usize, &str)| {
             songs
@@ -295,6 +306,15 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_playlist_gets_another_name() {
+        let (client, handle) = server(vec![("204 No Content", String::new())]).await;
+        client.rename_playlist("p.1", "Trip").await.expect("rename");
+        let requests = handle.await.expect("server task");
+        assert!(requests[0].starts_with("PATCH /v1/me/library/playlists/p.1 "));
+        assert!(requests[0].ends_with(r#"{"attributes":{"name":"Trip"}}"#));
+    }
+
+    #[tokio::test]
     async fn adding_accepts_apples_empty_answer() {
         let (client, handle) = server(vec![("204 No Content", String::new())]).await;
         client.add_playlist_track("p.1", "101").await.expect("add");
@@ -362,6 +382,24 @@ mod tests {
                 let requests = handle.await.expect("server task");
                 assert!(requests.iter().all(|request| request.starts_with("GET ")));
             }
+        }
+    }
+
+    #[test]
+    fn a_few_songs_apple_no_longer_serves_do_not_block_an_edit() {
+        use crate::client::is_whole_list;
+        for (total, rows) in [
+            (None, 100),
+            (Some(0), 0),
+            (Some(53), 50),
+            (Some(1852), 1849),
+        ] {
+            assert!(is_whole_list(total, rows), "{total:?} {rows}");
+        }
+        // The total can still be the one from before the last song.
+        assert!(is_whole_list(Some(100), 101));
+        for (total, rows) in [(1852, 100), (1852, 1800), (1852, 1750), (150, 100), (3, 0)] {
+            assert!(!is_whole_list(Some(total), rows), "{total} {rows}");
         }
     }
 
