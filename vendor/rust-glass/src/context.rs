@@ -1247,6 +1247,7 @@ impl Context {
             || (sense != Sense::Hover && self.access_requested(id, &Action::Click));
         let pointer_click = match sense {
             Sense::Hover => false,
+            Sense::Press if self.by_touch() => held && self.input.released && hovered,
             Sense::Press => held && self.input.pressed,
             Sense::Click | Sense::Drag => held && self.input.released && hovered,
         };

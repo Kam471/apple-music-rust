@@ -96,8 +96,8 @@ struct Known {
 pub(crate) struct Heard(Vec<(String, Known)>);
 
 impl Heard {
-    /// A few hours of music, some megabytes.
-    const MOST: usize = 40;
+    /// A few hours of music, some megabytes (tighter on Android to bound RAM).
+    const MOST: usize = if cfg!(target_os = "android") { 16 } else { 40 };
 
     fn get(&self, id: &str) -> Option<Known> {
         let known = self.0.iter().find(|song| song.0 == id);
@@ -112,6 +112,13 @@ impl Heard {
         self.0.push((id.to_owned(), known));
     }
 }
+
+/// Bounds concurrent offline AutoMix analysis / blend work so background
+/// threads do not starve real-time audio decoding on mobile CPUs.
+static ANALYSIS_GATE: std::sync::LazyLock<tokio::sync::Semaphore> =
+    std::sync::LazyLock::new(|| {
+        tokio::sync::Semaphore::new(if cfg!(target_os = "android") { 1 } else { 2 })
+    });
 
 /// What is needed to open a song without playing it.
 #[derive(Clone)]
@@ -135,6 +142,7 @@ impl Opener {
         };
         let (source, words) = tokio::join!(small.open(id, downloaded), self.words(id));
         let source = wanted.guard(source?);
+        let _permit = ANALYSIS_GATE.acquire().await.map_err(|e| e.to_string())?;
         let shape = tokio::task::spawn_blocking(move || am_audio::study(source)).await;
         let shape = shape.map_err(|e| e.to_string())?;
         Ok(Known {
@@ -733,6 +741,7 @@ impl App {
                     mix,
                     score,
                 };
+                let _permit = ANALYSIS_GATE.acquire().await.map_err(|e| e.to_string())?;
                 let blend = tokio::task::spawn_blocking(move || am_audio::blend(request)).await;
                 let blend = blend.map_err(|e| e.to_string())?;
                 *slot.0.lock() = blend.map_err(|e| e.to_string())?;

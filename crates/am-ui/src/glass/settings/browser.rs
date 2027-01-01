@@ -79,9 +79,16 @@ fn results(ui: &mut Ui, query: &str, app: &App) -> Vec<Hit> {
 
 impl Hit {
     fn available(self, app: &App, config: &am_config::Config) -> bool {
+        if cfg!(target_os = "android")
+            && (self.page == Page::Shortcuts
+                || matches!(self.key, Some("Volume Step" | "Open in Full Screen")))
+        {
+            return false;
+        }
         let Some(key) = self.key else { return true };
         match key {
             "Open links in this app" => cfg!(windows),
+            "Window Buttons" => !cfg!(any(target_os = "android", target_os = "tvos")),
             "Window Corners" => {
                 cfg!(windows) && config.ui.window_buttons != am_config::WindowButtons::System
             }
@@ -540,6 +547,11 @@ impl GlassApp {
                                         ui.spacing = 0.;
                                         group(ui, "", |ui| {
                                             for &entry in section {
+                                                if cfg!(target_os = "android")
+                                                    && entry == Page::Shortcuts
+                                                {
+                                                    continue;
+                                                }
                                                 let hit = Hit {
                                                     page: entry,
                                                     key: None,

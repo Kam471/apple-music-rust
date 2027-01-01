@@ -37,9 +37,17 @@ struct VOut {
     @location(2) @interpolate(flat) i: u32,
 };
 
+struct ShapeVIn {
+    @location(0) rect: vec4f,
+    @location(1) uv: vec4f,
+    @location(2) stroke: f32,
+    @location(3) soft: f32,
+    @location(4) kind: u32,
+    @location(5) tilt: vec4f,
+};
+
 @vertex
-fn vs(@builtin(vertex_index) vi: u32, @builtin(instance_index) ii: u32) -> VOut {
-    let s = shapes[ii];
+fn vs(@builtin(vertex_index) vi: u32, @builtin(instance_index) ii: u32, s: ShapeVIn) -> VOut {
     let c = quad_corner(vi);
     var lo = s.rect.xy;
     var hi = s.rect.zw;
