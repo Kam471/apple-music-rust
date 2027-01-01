@@ -3,7 +3,6 @@
 //! This is the local-library counterpart of the Apple path, and it exercises the same
 //! engine contract the streaming path uses. If this breaks, playback breaks everywhere.
 
-use std::path::Path;
 use std::time::Duration;
 
 use am_audio::{Engine, EngineConfig, Event};
@@ -75,52 +74,89 @@ async fn import_search_and_play() {
     );
 }
 
-/// The names of the songs in the library.
-async fn songs(db: &Db) -> Vec<String> {
-    let tracks = db.list_local_tracks().await.expect("tracks");
-    let mut names: Vec<String> = tracks
-        .iter()
-        .filter_map(|track| Path::new(&track.path).file_name())
-        .map(|name| name.to_string_lossy().into_owned())
-        .collect();
-    names.sort();
-    names
+#[tokio::test]
+async fn a_new_scan_keeps_one_of_two_names_that_differ_by_capitals() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    write_wav(&dir.path().join("small.wav"), 4_410);
+    // A file that can't be read keeps no other song from being forgotten.
+    std::fs::write(dir.path().join("broken.wav"), b"not music").expect("write");
+
+    let db = Db::open_memory().await.expect("db");
+    let config = ScanConfig::default();
+    am_local::scan_folder(&db, dir.path(), &config)
+        .await
+        .expect("scan");
+    let before = db.local_track_count().await.expect("count");
+    std::fs::rename(dir.path().join("small.wav"), dir.path().join("SMALL.wav")).expect("rename");
+    let report = am_local::scan_folder(&db, dir.path(), &config)
+        .await
+        .expect("scan");
+    assert_eq!(report.removed, 1);
+    assert_eq!(db.local_track_count().await.expect("count"), before);
+    let rows = db.list_local_tracks().await.expect("rows");
+    assert!(rows.iter().any(|row| row.path.ends_with("SMALL.wav")));
 }
 
 #[tokio::test]
-async fn a_new_scan_forgets_the_files_that_are_gone() {
-    let (dir, other) = (
-        tempfile::tempdir().expect("tempdir"),
-        tempfile::tempdir().expect("tempdir"),
-    );
-    for name in ["gone.wav", "before.wav", "stays.wav", "small.wav"] {
+async fn a_new_scan_forgets_only_the_missing_songs_of_its_folder() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let other = tempfile::tempdir().expect("tempdir");
+    for name in ["keep.wav", "deleted.wav", "old name.wav"] {
         write_wav(&dir.path().join(name), 4_410);
     }
     write_wav(&other.path().join("elsewhere.wav"), 4_410);
 
     let db = Db::open_memory().await.expect("db");
-    let scan = |folder: &Path| {
-        let (db, folder) = (db.clone(), folder.to_path_buf());
-        async move {
-            am_local::scan_folder(&db, &folder, &ScanConfig::default())
-                .await
-                .expect("scan")
-        }
-    };
-    scan(dir.path()).await;
-    scan(other.path()).await;
+    let config = ScanConfig::default();
+    for folder in [dir.path(), other.path()] {
+        am_local::scan_folder(&db, folder, &config)
+            .await
+            .expect("scan");
+    }
+
+    std::fs::remove_file(dir.path().join("deleted.wav")).expect("remove");
+    std::fs::rename(
+        dir.path().join("old name.wav"),
+        dir.path().join("new name.wav"),
+    )
+    .expect("rename");
     std::fs::remove_file(other.path().join("elsewhere.wav")).expect("remove");
-    std::fs::remove_file(dir.path().join("gone.wav")).expect("remove");
-    std::fs::rename(dir.path().join("before.wav"), dir.path().join("after.wav")).expect("rename");
-    std::fs::rename(dir.path().join("small.wav"), dir.path().join("SMALL.wav")).expect("rename");
+    let report = am_local::scan_folder(&db, dir.path(), &config)
+        .await
+        .expect("scan");
+    assert_eq!(report.removed, 2);
 
-    assert_eq!(scan(dir.path()).await.removed, 3);
-    let left = ["SMALL.wav", "after.wav", "elsewhere.wav", "stays.wav"];
-    assert_eq!(songs(&db).await, left);
+    let mut names: Vec<_> = db
+        .list_local_tracks()
+        .await
+        .expect("rows")
+        .iter()
+        .map(|row| {
+            let name = std::path::Path::new(&row.path).file_name();
+            name.expect("name").to_string_lossy().into_owned()
+        })
+        .collect();
+    names.sort();
+    assert_eq!(names, ["elsewhere.wav", "keep.wav", "new name.wav"]);
+}
 
-    // Without any music, as a disk that is not there, nothing is forgotten.
-    assert_eq!(scan(other.path()).await.removed, 0);
-    assert_eq!(songs(&db).await, left);
+#[tokio::test]
+async fn a_folder_without_music_keeps_its_songs() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let file = dir.path().join("on a drive.wav");
+    write_wav(&file, 4_410);
+
+    let db = Db::open_memory().await.expect("db");
+    let config = ScanConfig::default();
+    am_local::scan_folder(&db, dir.path(), &config)
+        .await
+        .expect("scan");
+    std::fs::remove_file(&file).expect("remove");
+    let report = am_local::scan_folder(&db, dir.path(), &config)
+        .await
+        .expect("scan");
+    assert_eq!(report.removed, 0);
+    assert_eq!(db.local_track_count().await.expect("count"), 1);
 }
 
 #[tokio::test]
