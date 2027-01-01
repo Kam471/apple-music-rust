@@ -32,8 +32,8 @@ const WAVE_FORMAT_PCM_16: u16 = WAVE_FORMAT_PCM as u16;
 use windows::Win32::Devices::FunctionDiscovery::PKEY_Device_FriendlyName;
 use windows::Win32::System::Com::STGM_READ;
 use windows::Win32::System::Com::{
-    CoCreateInstance, CoIncrementMTAUsage, CoInitializeEx, CoUninitialize, CLSCTX_ALL, COINIT,
-    COINIT_APARTMENTTHREADED, COINIT_MULTITHREADED,
+    CoCreateInstance, CoIncrementMTAUsage, CoInitializeEx, CoTaskMemFree, CoUninitialize,
+    CLSCTX_ALL, COINIT, COINIT_APARTMENTTHREADED, COINIT_MULTITHREADED,
 };
 use windows::Win32::System::Threading::{
     AvRevertMmThreadCharacteristics, AvSetMmThreadCharacteristicsW, CreateEventW,
@@ -509,7 +509,10 @@ pub fn endpoint_id(device: &IMMDevice) -> Result<String, OutputError> {
         backend: "wasapi",
         message: format!("{e}"),
     })?;
-    Ok(unsafe { id.to_string() }.unwrap_or_default())
+    let text = unsafe { id.to_string() }.unwrap_or_default();
+    // SAFETY: `IMMDevice::GetId` allocates the string with `CoTaskMemAlloc`.
+    unsafe { CoTaskMemFree(Some(id.0.cast())) };
+    Ok(text)
 }
 
 /// Human name of an endpoint, from its property store.
