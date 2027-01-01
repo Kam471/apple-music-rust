@@ -171,6 +171,10 @@ struct Hit {
     scroll: u8,
 }
 
+pub(crate) fn background_id() -> Id {
+    Id::new("background")
+}
+
 struct Layer {
     id: Id,
     order: Order,
@@ -1280,6 +1284,11 @@ impl Context {
         self.layers[i].z = self.z_top;
     }
 
+    /// Puts layer `i` behind the others of its order, until the next click on it.
+    pub(crate) fn lower_layer(&mut self, i: usize) {
+        self.layers[i].z = 0;
+    }
+
     /// Returns the index of the layer `id`, created on first use. Layers draw in
     /// [`Order`], and within an order the one used or clicked last is on top.
     pub fn layer(&mut self, id: Id, order: Order) -> usize {
@@ -1335,9 +1344,15 @@ impl Context {
         }
     }
 
+    /// The layer of `id`, if something was painted there in this frame or the
+    /// one before.
+    pub(crate) fn layer_of(&self, id: Id) -> Option<usize> {
+        self.layers.iter().position(|l| l.id == id && l.used + 1 >= self.frame)
+    }
+
     /// Returns a painter for the whole window, behind all widgets.
     pub fn background(&mut self) -> Painter<'_> {
-        let l = self.layer(Id::new("background"), Order::Background);
+        let l = self.layer(background_id(), Order::Background);
         // The scene texture is padded; cover that too.
         let r = self.screen.expand(64.0);
         self.painter(l, r)
