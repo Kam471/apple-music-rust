@@ -15533,3 +15533,81 @@ ru Ещё действия
 pt Mais ações
 ko 추가 동작
 tr Diğer İşlemler
+
+Join our Discord server
+it Entra nel nostro server Discord
+zh-Hans 加入我们的 Discord 服务器
+zh-Hant 加入我們的 Discord 伺服器
+ja Discordサーバーに参加
+es Únete a nuestro servidor de Discord
+fr Rejoignez notre serveur Discord
+de Komm auf unseren Discord-Server
+ru Заходите на наш сервер Discord
+pt Entre no nosso servidor do Discord
+ko Discord 서버에 참여하세요
+tr Discord sunucumuza katılın
+
+News, help and ideas, together with those who make the app.
+it Novità, aiuto e idee, insieme a chi crea l’app.
+zh-Hans 与应用的开发者一起获取新闻、帮助并分享想法。
+zh-Hant 與 App 的開發者一起掌握消息、取得協助並分享想法。
+ja アプリの開発者と一緒に、ニュース、サポート、アイデアを。
+es Novedades, ayuda e ideas, junto a quienes hacen la app.
+fr Nouveautés, aide et idées, avec celles et ceux qui créent l’app.
+de Neuigkeiten, Hilfe und Ideen, zusammen mit denen, die die App machen.
+ru Новости, помощь и идеи вместе с теми, кто делает приложение.
+pt Novidades, ajuda e ideias, com quem faz o app.
+ko 앱을 만드는 사람들과 함께하는 소식, 도움말, 아이디어.
+tr Uygulamayı yapanlarla birlikte haberler, yardım ve fikirler.
+
+We’re on Discord!
+it Siamo su Discord!
+zh-Hans 我们在 Discord 上啦！
+zh-Hant 我們在 Discord 上囉！
+ja Discordを始めました！
+es ¡Estamos en Discord!
+fr Nous sommes sur Discord !
+de Wir sind auf Discord!
+ru Мы в Discord!
+pt Estamos no Discord!
+ko Discord에서 만나요!
+tr Discord’dayız!
+
+Discord Server
+it Server Discord
+zh-Hans Discord 服务器
+zh-Hant Discord 伺服器
+ja Discordサーバー
+es Servidor de Discord
+fr Serveur Discord
+de Discord-Server
+ru Сервер Discord
+pt Servidor do Discord
+ko Discord 서버
+tr Discord Sunucusu
+
+Join
+it Entra
+zh-Hans 加入
+zh-Hant 加入
+ja 参加
+es Unirse
+fr Rejoindre
+de Beitreten
+ru Войти
+pt Entrar
+ko 참여
+tr Katıl
+
+Not Now
+it Non ora
+zh-Hans 以后再说
+zh-Hant 稍後再說
+ja あとで
+es Ahora no
+fr Pas maintenant
+de Nicht jetzt
+ru Не сейчас
+pt Agora não
+ko 나중에
+tr Şimdi Değil

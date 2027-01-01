@@ -548,6 +548,10 @@ impl GlassApp {
                     let at = place + vec2(width - layout.size.x, (CONTROL - layout.size.y) * 0.5);
                     ui.painter().text(at, &layout, soft);
                 });
+                let text = tr("News, help and ideas, together with those who make the app.");
+                if button(ui, tr("Discord Server"), text, tr("Join")) {
+                    self.send(Message::OpenLink(super::community::SERVER.into()));
+                }
                 if button(ui, "GitHub", "cheditx/apple-music-rust", tr("Open")) {
                     self.send(Message::OpenLink(env!("CARGO_PKG_REPOSITORY").into()));
                 }
