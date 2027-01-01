@@ -12,7 +12,9 @@ const HISTORY: &str = "side-history-rows";
 
 const MAX_WIDTH: f32 = 360.0;
 // Leave 620 points for the bar, including its two 10-point insets.
-const MIN_PAGE: f32 = crate::theme::SIDEBAR_WIDTH + 28.0 + crate::theme::spacing::XL + 620.0;
+fn min_page() -> f32 {
+    crate::theme::sidebar_width() + 28.0 + crate::theme::spacing::XL + 620.0
+}
 const MIN_PANE: f32 = 292.0;
 // Critical damping keeps the boundary on its side of each layout threshold.
 const SETTLE: Tuning = Tuning::new(0.148, 1.0);
@@ -54,8 +56,8 @@ impl Sidebar {
         let width = ctx.screen.width();
         let scale = ctx.pixels_per_point.max(0.5);
         let snap = |v: f32| (v * scale).round() / scale;
-        let room = width >= MIN_PAGE + MIN_PANE && ctx.screen.height() >= 320.0;
-        let pane = (width - MIN_PAGE).clamp(0.0, MAX_WIDTH);
+        let room = width >= min_page() + MIN_PANE && ctx.screen.height() >= 320.0;
+        let pane = (width - min_page()).clamp(0.0, MAX_WIDTH);
         self.available = enabled && room && !full_page;
         if !enabled || full_page {
             self.open = false;
