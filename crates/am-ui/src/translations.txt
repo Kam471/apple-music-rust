@@ -15980,6 +15980,20 @@ ko 앨범에서 검색
 tr Albümlerde Ara
 ar بحث في الألبومات
 
+Sidebar Width
+it Larghezza della barra laterale
+zh-Hans 边栏宽度
+zh-Hant 側邊欄寬度
+ja サイドバーの幅
+es Anchura de la barra lateral
+fr Largeur de la barre latérale
+de Breite der Seitenleiste
+ru Ширина боковой панели
+pt Largura da barra lateral
+ko 사이드바 너비
+tr Kenar Çubuğu Genişliği
+ar عرض الشريط الجانبي
+
 Sidebar
 it Barra laterale
 zh-Hans 边栏
