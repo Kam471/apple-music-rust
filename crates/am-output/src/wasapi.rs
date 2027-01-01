@@ -562,6 +562,9 @@ impl AudioSink for WasapiSink {
     }
 
     fn latency_ms(&self) -> f32 {
+        if self.format.sample_rate == 0 {
+            return f32::NAN;
+        }
         self.buffer_frames as f32 / self.format.sample_rate as f32 * 1000.0
     }
 
