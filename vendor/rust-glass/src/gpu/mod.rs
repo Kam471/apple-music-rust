@@ -57,6 +57,14 @@ const NO_IMAGE: ImageId = ImageId(u32::MAX - 1);
 const HALF_SHAPE: u32 = 6;
 
 /// Device and queue, shared by all windows.
+/// Name of the graphics card of the last device that was made.
+static CARD: std::sync::Mutex<String> = std::sync::Mutex::new(String::new());
+
+/// The graphics card in use. Empty before there is a window.
+pub fn card_name() -> String {
+    CARD.lock().map(|name| name.clone()).unwrap_or_default()
+}
+
 pub struct Gpu {
     pub instance: wgpu::Instance,
     pub adapter: wgpu::Adapter,
@@ -316,6 +324,11 @@ impl Gpu {
             assert!(flag.load(Ordering::Acquire), "wgpu error: {e}");
             log::debug!("on a lost device: {e}");
         }));
+        let info = adapter.get_info();
+        log::info!("drawing with {} ({:?})", info.name, info.backend);
+        if let Ok(mut name) = CARD.lock() {
+            *name = info.name;
+        }
         Self {
             instance,
             adapter,

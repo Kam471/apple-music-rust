@@ -17394,3 +17394,129 @@ pt Agora não
 ko 나중에
 tr Şimdi Değil
 ar ليس الآن
+
+Graphics Card
+it Scheda grafica
+zh-Hans 显卡
+zh-Hant 顯示卡
+ja グラフィックカード
+es Tarjeta gráfica
+fr Carte graphique
+de Grafikkarte
+ru Видеокарта
+pt Placa gráfica
+ko 그래픽 카드
+tr Ekran kartı
+ar بطاقة الرسومات
+
+Graphics Card Changed
+it Scheda grafica cambiata
+zh-Hans 显卡已更改
+zh-Hant 顯示卡已更改
+ja グラフィックカードを変更しました
+es Tarjeta gráfica cambiada
+fr Carte graphique modifiée
+de Grafikkarte geändert
+ru Видеокарта изменена
+pt Placa gráfica alterada
+ko 그래픽 카드 변경됨
+tr Ekran kartı değiştirildi
+ar تم تغيير بطاقة الرسومات
+
+Integrated
+it Integrata
+zh-Hans 集成显卡
+zh-Hant 內建
+ja 内蔵
+es Integrada
+fr Intégrée
+de Integriert
+ru Встроенная
+pt Integrada
+ko 내장
+tr Tümleşik
+ar المدمجة
+
+Dedicated
+it Dedicata
+zh-Hans 独立显卡
+zh-Hant 獨立
+ja 専用
+es Dedicada
+fr Dédiée
+de Dediziert
+ru Дискретная
+pt Dedicada
+ko 외장
+tr Harici
+ar المنفصلة
+
+In use: {0}.
+it In uso: {0}.
+zh-Hans 正在使用：{0}。
+zh-Hant 使用中：{0}。
+ja 使用中：{0}。
+es En uso: {0}.
+fr Utilisée : {0}.
+de Verwendet: {0}.
+ru Используется: {0}.
+pt Em uso: {0}.
+ko 사용 중: {0}.
+tr Kullanılan: {0}.
+ar قيد الاستخدام: {0}.
+
+Auto picks the integrated one, which uses less power.
+it Automatico sceglie quella integrata, che consuma meno.
+zh-Hans “自动”会选择更省电的集成显卡。
+zh-Hant 「自動」會選擇較省電的內建顯示卡。
+ja 「自動」では消費電力の少ない内蔵カードを使います。
+es Automático elige la integrada, que consume menos.
+fr Auto choisit la carte intégrée, qui consomme moins.
+de Automatisch wählt die integrierte, die weniger Strom braucht.
+ru В режиме «Авто» выбирается встроенная: она потребляет меньше энергии.
+pt Automático escolhe a integrada, que consome menos energia.
+ko 자동은 전력을 덜 쓰는 내장 그래픽을 선택합니다.
+tr Otomatik, daha az güç harcayan tümleşik kartı seçer.
+ar يختار الوضع التلقائي البطاقة المدمجة الأقل استهلاكًا للطاقة.
+
+Auto picks the dedicated one.
+it Automatico sceglie quella dedicata.
+zh-Hans “自动”会选择独立显卡。
+zh-Hant 「自動」會選擇獨立顯示卡。
+ja 「自動」では専用カードを使います。
+es Automático elige la dedicada.
+fr Auto choisit la carte dédiée.
+de Automatisch wählt die dedizierte.
+ru В режиме «Авто» выбирается дискретная.
+pt Automático escolhe a dedicada.
+ko 자동은 외장 그래픽을 선택합니다.
+tr Otomatik, harici kartı seçer.
+ar يختار الوضع التلقائي البطاقة المنفصلة.
+
+The choice applies when the app starts again.
+it La scelta vale dal prossimo avvio dell’app.
+zh-Hans 重新启动应用后生效。
+zh-Hant 重新啟動應用程式後生效。
+ja アプリを再起動すると適用されます。
+es El cambio se aplica al reiniciar la app.
+fr Le choix s’applique au redémarrage de l’app.
+de Die Auswahl gilt ab dem nächsten Start der App.
+ru Выбор вступит в силу после перезапуска приложения.
+pt A escolha se aplica quando o app for reiniciado.
+ko 앱을 다시 시작하면 적용됩니다.
+tr Seçim, uygulama yeniden başlatıldığında uygulanır.
+ar يسري الاختيار عند إعادة تشغيل التطبيق.
+
+Restart Now
+it Riavvia ora
+zh-Hans 立即重新启动
+zh-Hant 立即重新啟動
+ja 今すぐ再起動
+es Reiniciar ahora
+fr Redémarrer maintenant
+de Jetzt neu starten
+ru Перезапустить
+pt Reiniciar agora
+ko 지금 다시 시작
+tr Şimdi Yeniden Başlat
+ar أعد التشغيل الآن
