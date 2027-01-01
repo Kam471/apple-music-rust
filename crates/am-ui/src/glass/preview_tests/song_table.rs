@@ -18,6 +18,9 @@ async fn the_songs_of_the_library_are_a_table() {
             state.dark = dark;
             state.screen = Screen::Songs;
             state.library.tracks = (0..1852).map(track).collect();
+            for (day, track) in (1..).zip(&mut state.library.tracks) {
+                track.info.added_at = std::num::NonZeroI64::new(day * 86_400_000);
+            }
             state.now = Some(state.library.tracks[3].clone());
         }
         host.settle(&mut app, 0.5);
@@ -29,7 +32,7 @@ async fn the_songs_of_the_library_are_a_table() {
             node.expect("a part of the table").rect
         };
         let head = at(&host, "Sort by Artist");
-        let title = app.app.lock().library.tracks[6].title.clone();
+        let title = app.app.lock().library.tracks[2].title.clone();
         let row = at(&host, &title).min + vec2(60.0, 12.0);
         let artist = vec2(head.min.x + 10.0, row.y);
         host.ctx.set_accessibility(false);
@@ -56,6 +59,8 @@ async fn the_songs_of_the_library_are_a_table() {
         assert!(sent
             .iter()
             .any(|message| matches!(message, Message::PlayTracks { .. })));
+        // The song that was clicked stays lit where another order puts it.
+        app.app.lock().library.tracks.swap(2, 9);
         host.settle(&mut app, 0.4);
         save_preview(&host, width, 760, &format!("song-table-{name}"));
         host.step(

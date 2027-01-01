@@ -9,54 +9,23 @@ use am_core::Track;
 use rust_glass::accessibility::Role;
 use rust_glass::prelude::*;
 
+mod columns;
+use columns::{Columns, LEAD};
+
 /// Width from which the columns fit.
 const FROM: f32 = 560.0;
-/// Width from which the date of addition has its column.
-const DATE_FROM: f32 = 860.0;
 const ROW: f32 = 24.0;
 const HEAD: f32 = 26.0;
-/// Before the titles: the star of a favourite, or the bars of the song playing.
-const LEAD: f32 = 34.0;
 const GAP: f32 = 8.0;
 /// The row clicked last, and the bars of the song that plays.
 const ACTIVE: Color = Color::hex(0x3478F6);
 const STAR: Color = Color::hex(0xFFCC00);
 
-/// Only in the macOS 27 look, and where there is room for the columns.
+/// Only in the macOS 27 look, where there is room for the columns, and with a
+/// pointer: the rows are too low for a finger or a remote control.
 pub(super) fn fits(ui: &Ui) -> bool {
-    golden() && ui.available_width() >= FROM && !ui.ctx.input.touch
-}
-
-/// Where each column starts and how wide it is.
-struct Columns {
-    title: (f32, f32),
-    artist: (f32, f32),
-    album: (f32, f32),
-    time: (f32, f32),
-    date: Option<(f32, f32)>,
-}
-
-impl Columns {
-    fn of(left: f32, width: f32) -> Self {
-        let date = if width >= DATE_FROM { 104.0 } else { 0.0 };
-        let time = 58.0;
-        let names = width - LEAD - time - date;
-        let (title, artist) = (names * 0.4, names * 0.25);
-        let album = names - title - artist;
-        let mut at = left + LEAD;
-        let mut next = |width: f32| {
-            let column = (at, width);
-            at += width;
-            column
-        };
-        Self {
-            title: next(title),
-            artist: next(artist),
-            album: next(album),
-            time: next(time),
-            date: (date > 0.0).then(|| next(date)),
-        }
-    }
+    let pointer = !ui.ctx.input.touch && !ui.ctx.remote;
+    golden() && pointer && ui.available_width() >= FROM
 }
 
 /// A click on the name of a column sorts by it, and a second one turns it over.
@@ -83,7 +52,25 @@ impl GlassApp {
         let from = clip.min.y.max(top + HEAD);
         ui.clip = rect(clip.min.x, from, clip.width(), (clip.max.y - from).max(0.0));
         let reveal = locate::target(ui.ctx, app, tracks);
+        // No page here can reorder: a drag in flight ends without a move.
+        self.track_drag = None;
         for (index, track) in tracks.iter().enumerate() {
+            // A row far from the screen only takes its space. The margin keeps
+            // the next rows reachable with the keyboard.
+            let row = Rect::from_min_size(ui.next_pos(), vec2(width, ROW));
+            if !row.expand(192.0).intersects(&ui.clip) && !ui.ctx.accessibility() {
+                let response = ui.allocate_response(row.size(), Sense::Hover);
+                if reveal == Some(index) {
+                    locate::found(ui.ctx, response.id);
+                }
+                if response.focused {
+                    ui.focusable(response.id);
+                }
+                if ui.ctx.popup_open(response.id.with("ctx")) {
+                    self.track_menu(ui, &response, track, app);
+                }
+                continue;
+            }
             let response = self.table_row(ui, app, track, index, &columns);
             if reveal == Some(index) {
                 locate::found(ui.ctx, response.id);
@@ -163,13 +150,9 @@ impl GlassApp {
         let size = vec2(ui.available_width(), ROW);
         let mut response = ui.allocate_response(size, Sense::Click);
         let area = response.rect;
-        let length = match track.info.unavailable {
-            true => String::new(),
-            false => am_platform::format_duration(track.duration_ms),
-        };
         let visible = area.intersects(&ui.clip);
         let date = columns.date.filter(|_| visible);
-        let date = date.zip(widgets::day_added(&track.info));
+        let date = date.and_then(|place| Some((place, widgets::day_added(&track.info)?)));
         let spoken = date.as_ref().filter(|_| ui.ctx.accessibility());
         let spoken = spoken.map(|(_, day)| widgets::date_added(day));
         widgets::accessible(ui, &response, &track.title, spoken, Corner::Radius(4.0));
@@ -177,11 +160,13 @@ impl GlassApp {
             return response;
         }
         // The row clicked last stays lit, as a selection does on a Mac.
+        // It is the song that does, wherever the next sort puts it.
         let key = Id::new("song-table-row");
+        let song = Some(Id::new(&track.id.0));
         if response.pressed || response.secondary_clicked {
-            ui.ctx.set(key, Some(response.id));
+            ui.ctx.set(key, song);
         }
-        let lit = ui.ctx.get::<Option<Id>>(key) == Some(response.id);
+        let lit = ui.ctx.get::<Option<Id>>(key) == song;
         let label = colors::label(app.dark);
         if lit {
             ui.painter().fill(area, 0.0, ACTIVE);
@@ -262,6 +247,10 @@ impl GlassApp {
         }
         let (x, width) = columns.album;
         cell(ui, &style, &track.album, (x, width - GAP), middle, ink);
+        let length = match track.info.unavailable {
+            true => String::new(),
+            false => am_platform::format_duration(track.duration_ms),
+        };
         let (x, width) = columns.time;
         let time = ui.layout_text(&length, &style);
         let at = vec2(x + width - GAP - time.size.x, middle - time.size.y * 0.5);
