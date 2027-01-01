@@ -283,6 +283,7 @@ impl Presence {
 pub(crate) fn eligible(app: &App) -> Option<(&Track, &SourceQuality)> {
     let track = app.now.as_ref()?;
     if app.library_link.blocked()
+        || app.is_remote_controlling()
         || app.services.apple.read().is_none()
         || app.video.open.is_some()
         || app.pending_restore.is_some()
