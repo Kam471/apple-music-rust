@@ -890,6 +890,19 @@ pt Finalizar a sessão?
 ko 로그아웃하겠습니까?
 tr Çıkış Yapılsın mı?
 
+Apple no longer accepts your saved sign-in. Sign out in Settings, then sign in again.
+it Apple non accetta più l’accesso salvato. Esci dalle Impostazioni, poi accedi di nuovo.
+zh-Hans Apple 不再接受已保存的登录信息。请在设置中退出登录，然后重新登录。
+zh-Hant Apple 不再接受已儲存的登入資訊。請在設定中登出，然後重新登入。
+ja 保存されているサインイン情報がAppleに認められなくなりました。設定でサインアウトしてから、もう一度サインインしてください。
+es Apple ya no acepta la sesión guardada. Ciérrala en Ajustes y vuelve a iniciar sesión.
+fr Apple n’accepte plus la session enregistrée. Déconnectez-vous dans les réglages, puis reconnectez-vous.
+de Apple akzeptiert die gespeicherte Anmeldung nicht mehr. Melde dich in den Einstellungen ab und dann erneut an.
+ru Apple больше не принимает сохранённый вход. Выйдите из аккаунта в настройках, затем войдите снова.
+pt A Apple não aceita mais a sessão salva. Finalize a sessão nos Ajustes e inicie-a novamente.
+ko Apple이 저장된 로그인 정보를 더 이상 인정하지 않습니다. 설정에서 로그아웃한 다음 다시 로그인하세요.
+tr Apple kayıtlı oturumunuzu artık kabul etmiyor. Ayarlar’dan çıkış yapın, ardından yeniden giriş yapın.
+
 To listen to Apple Music you will have to sign in again. The music on this PC stays here.
 it Per ascoltare Apple Music dovrai accedere di nuovo. La musica di questo PC resta qui.
 zh-Hans 再次收听 Apple Music 需要重新登录。这台电脑上的音乐会保留。

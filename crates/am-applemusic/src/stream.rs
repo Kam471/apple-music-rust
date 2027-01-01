@@ -784,9 +784,11 @@ async fn prime_keys(
             Ok(key) => {
                 ready.insert(uri.clone(), key);
             }
-            Err(refused @ (AppleError::KeyRefused(_) | AppleError::Busy { .. })) => {
-                return Err(refused)
-            }
+            Err(
+                refused @ (AppleError::KeyRefused(_)
+                | AppleError::SessionExpired
+                | AppleError::Busy { .. }),
+            ) => return Err(refused),
             Err(_) => {}
         }
     }
