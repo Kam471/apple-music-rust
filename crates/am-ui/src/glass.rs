@@ -1841,7 +1841,11 @@ impl AppTrait for GlassApp {
         crate::taskbar::install(window, move |button| {
             let message = match button {
                 crate::taskbar::Button::Favourite => {
-                    let state = app.lock();
+                    // Windows can deliver a click while this thread already holds the
+                    // app: waiting for it forever would freeze the window.
+                    let Some(state) = app.try_lock_for(Duration::from_millis(100)) else {
+                        return;
+                    };
                     let Some(track) = state.now.as_ref().filter(|_| !state.on_radio()) else {
                         return;
                     };
