@@ -10,7 +10,7 @@ use super::GlassApp;
 
 /// How long the system takes to bring the window back. Hiding it before leaves an
 /// empty black space in its place.
-const LEAVING: Duration = Duration::from_millis(1200);
+pub(super) const LEAVING: Duration = Duration::from_millis(1200);
 
 #[derive(Default)]
 pub(super) struct FullScreen {
@@ -29,6 +29,7 @@ impl GlassApp {
     }
 
     pub(super) fn enter_full_screen(&mut self, ctx: &mut Context) {
+        self.close_mini(ctx);
         self.full_screen.chosen = true;
         self.full_screen.hides_at = None;
         ctx.request_repaint();

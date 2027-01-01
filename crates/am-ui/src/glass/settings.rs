@@ -297,6 +297,7 @@ fn keyboard_shortcuts(ui: &mut Ui) {
         shortcut(ui, tr("Open Settings"), &format!("{command} + ,"));
         if cfg!(target_os = "macos") {
             shortcut(ui, tr("Full Screen"), "⌃ + ⌘ + F");
+            shortcut(ui, tr("Mini Player"), "⇧ + ⌘ + M");
         }
         shortcut(ui, tr("Back"), "Esc");
     });
