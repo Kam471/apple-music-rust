@@ -7,9 +7,12 @@ use serde::{Deserialize, Serialize};
 use std::collections::{BTreeSet, HashMap, HashSet};
 
 pub(super) mod history;
+mod playlist;
 mod suggestions;
 
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) use playlist::QueuedPlaylist;
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub(crate) struct Entries {
     #[serde(default)]
     current: Vec<u64>,
@@ -22,6 +25,9 @@ pub(crate) struct Entries {
     /// Length of the uninterrupted run at the end of the visible order.
     #[serde(skip)]
     suggested_tail: usize,
+    /// The playlist the queue was started from, and which entries are its own.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    playlist: Option<QueuedPlaylist>,
 }
 
 impl Entries {
@@ -38,6 +44,9 @@ impl Entries {
         if let Some(suggested) = &self.suggested {
             map.serialize_entry("suggested", suggested)?;
         }
+        if let Some(playlist) = &self.playlist {
+            map.serialize_entry("playlist", playlist)?;
+        }
         for (name, keys) in [("current", &self.current), ("original", &self.original)] {
             let first = self.next.saturating_sub(keys.len() as u64);
             if !keys.iter().copied().eq(first..self.next) {
@@ -51,11 +60,11 @@ impl Entries {
         #[derive(Deserialize)]
         #[serde(untagged)]
         enum Saved {
-            Entries(Entries),
+            Entries(Box<Entries>),
             Unknown(serde::de::IgnoredAny),
         }
         Ok(match Saved::deserialize(input)? {
-            Saved::Entries(entries) => entries,
+            Saved::Entries(entries) => *entries,
             Saved::Unknown(_) => Self::default(),
         })
     }
@@ -69,6 +78,7 @@ impl Entries {
     pub(super) fn replace(&mut self, count: usize) {
         self.original.clear();
         self.forget_suggestions();
+        self.playlist = None;
         self.current = self.allocate(count).collect();
     }
 
@@ -103,6 +113,7 @@ impl Entries {
                 next,
                 suggested,
                 suggested_tail: 0,
+                playlist: self.playlist.clone().filter(|_| next == self.next),
             };
             restored.refresh_tail();
             return restored;
