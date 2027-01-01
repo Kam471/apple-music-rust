@@ -945,4 +945,125 @@ mod tests {
         assert_eq!(app.preloader.stats().entries, 0);
         app.services.engine.shutdown();
     }
+
+    #[tokio::test]
+    async fn format_mode_and_device_changes_invalidate_preloader_even_while_loading() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+            .await
+            .expect("listener");
+        let addr = listener.local_addr().expect("addr");
+        let server = tokio::spawn(async move {
+            loop {
+                let Ok((mut socket, _)) = listener.accept().await else {
+                    break;
+                };
+                tokio::spawn(async move {
+                    let mut buf = [0u8; 4096];
+                    let Ok(n) = socket.read(&mut buf).await else {
+                        return;
+                    };
+                    let req = String::from_utf8_lossy(&buf[..n]);
+                    let raw_path = req.split_whitespace().nth(1).unwrap_or_default();
+                    let path = raw_path.split('?').next().unwrap_or(raw_path).to_string();
+                    let (status, ctype, body) = if path.starts_with("/v1/catalog/") {
+                        let id = path.split('/').next_back().unwrap_or("1");
+                        let body = serde_json::json!({"data": [{
+                            "id": id,
+                            "type": "songs",
+                            "attributes": {"extendedAssetUrls": {
+                                "enhancedHls": format!("http://{addr}/master-{id}.m3u8")
+                            }}
+                        }]})
+                        .to_string()
+                        .into_bytes();
+                        ("200 OK", "application/json", body)
+                    } else if path.starts_with("/master-") {
+                        let body = b"#EXTM3U\n#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID=\"audio-alac-stereo-48000-16\"\n#EXT-X-STREAM-INF:BANDWIDTH=128000,AUDIO=\"audio-alac-stereo-48000-16\"\nmedia.m3u8\n".to_vec();
+                        ("200 OK", "application/vnd.apple.mpegurl", body)
+                    } else if path == "/media.m3u8" {
+                        let body = b"#EXTM3U\n#EXTINF:6.0,\nseg0.mp4\n".to_vec();
+                        ("200 OK", "application/vnd.apple.mpegurl", body)
+                    } else if path == "/seg0.mp4" {
+                        ("200 OK", "application/octet-stream", b"seg".to_vec())
+                    } else {
+                        ("404 Not Found", "text/plain", b"missing".to_vec())
+                    };
+                    let header = format!(
+                        "HTTP/1.1 {status}\r\nContent-Type: {ctype}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                        body.len()
+                    );
+                    let _ = socket.write_all(header.as_bytes()).await;
+                    let _ = socket.write_all(&body).await;
+                });
+            }
+        });
+
+        let (mut app, _) = App::new(crate::glass::preview_tests::services().await);
+        let client = Arc::new(
+            am_applemusic::AppleClient::new(am_applemusic::ClientConfig {
+                host: format!("http://{addr}"),
+                ..Default::default()
+            })
+            .expect("client"),
+        );
+        app.services.config.lock().audio.device = Some("dac-a".into());
+        app.services.config.lock().apple_music.format = am_core::AudioFormat::HiRes;
+        let populate = |app: &App| {
+            let ctx = app.preload_context();
+            app.preloader.sync_window(
+                &[am_applemusic::PreloadRequest {
+                    song_id: "1".into(),
+                    tier: am_applemusic::PreloadTier::Warm,
+                }],
+                &ctx,
+                client.clone(),
+                app.services.key_source.clone(),
+                None,
+            );
+        };
+        let wait_ready = |app: &App| {
+            let preloader = app.preloader.clone();
+            async move {
+                tokio::time::timeout(Duration::from_secs(5), async {
+                    loop {
+                        let stats = preloader.stats();
+                        if stats.entries == 1 && stats.in_flight == 0 {
+                            break;
+                        }
+                        tokio::time::sleep(Duration::from_millis(15)).await;
+                    }
+                })
+                .await
+                .expect("entry cached");
+            }
+        };
+
+        populate(&app);
+        wait_ready(&app).await;
+        app.loading.begin();
+        drop(app.update_settings(Message::SetFormat(am_core::AudioFormat::Lossless)));
+        assert_eq!(app.preloader.stats().entries, 0);
+
+        populate(&app);
+        wait_ready(&app).await;
+        drop(app.update_settings(Message::ToggleBitPerfect));
+        assert_eq!(app.preloader.stats().entries, 0);
+
+        populate(&app);
+        wait_ready(&app).await;
+        drop(app.update(Message::SelectDevice(Some("dac-b".into()))));
+        assert_eq!(app.preloader.stats().entries, 0);
+
+        // Preload=Off stays untouched with zero entries and zero background work.
+        let _ = app.update_settings(Message::SetPreloadCount(0));
+        app.sync_preloader();
+        assert_eq!(app.preloader.stats().entries, 0);
+        assert_eq!(app.preloader.stats().in_flight, 0);
+        assert_eq!(app.preloader.stats().window, 0);
+
+        app.services.engine.shutdown();
+        server.abort();
+    }
 }

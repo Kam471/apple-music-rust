@@ -1522,4 +1522,445 @@ mod tests {
         manager.clear();
         server.abort();
     }
+
+    struct MockServer {
+        addr: std::net::SocketAddr,
+        catalog_hits: Arc<Mutex<HashMap<String, usize>>>,
+        seg_hits: Arc<AtomicUsize>,
+        gates: Arc<Mutex<HashMap<String, Arc<tokio::sync::Notify>>>>,
+        entered: Arc<Mutex<HashMap<String, Arc<tokio::sync::Notify>>>>,
+        task: tokio::task::JoinHandle<()>,
+    }
+
+    impl MockServer {
+        async fn start() -> Self {
+            let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+                .await
+                .expect("listener");
+            let addr = listener.local_addr().expect("addr");
+            let catalog_hits = Arc::new(Mutex::new(HashMap::new()));
+            let seg_hits = Arc::new(AtomicUsize::new(0));
+            let gates: Arc<Mutex<HashMap<String, Arc<tokio::sync::Notify>>>> =
+                Arc::new(Mutex::new(HashMap::new()));
+            let entered: Arc<Mutex<HashMap<String, Arc<tokio::sync::Notify>>>> =
+                Arc::new(Mutex::new(HashMap::new()));
+
+            let hits_srv = catalog_hits.clone();
+            let seg_srv = seg_hits.clone();
+            let gates_srv = gates.clone();
+            let entered_srv = entered.clone();
+            let task = tokio::spawn(async move {
+                loop {
+                    let Ok((mut socket, _)) = listener.accept().await else {
+                        break;
+                    };
+                    let hits_c = hits_srv.clone();
+                    let seg_c = seg_srv.clone();
+                    let gates_c = gates_srv.clone();
+                    let entered_c = entered_srv.clone();
+                    tokio::spawn(async move {
+                        let mut buf = [0u8; 4096];
+                        let Ok(n) = socket.read(&mut buf).await else {
+                            return;
+                        };
+                        let req = String::from_utf8_lossy(&buf[..n]);
+                        let raw_path = req.split_whitespace().nth(1).unwrap_or_default();
+                        let path = raw_path.split('?').next().unwrap_or(raw_path).to_string();
+
+                        let (status, ctype, body) = if path.starts_with("/v1/catalog/") {
+                            let id = path.split('/').next_back().unwrap_or("1").to_string();
+                            *hits_c.lock().entry(id.clone()).or_insert(0) += 1;
+                            let entered_notify = entered_c.lock().get(&id).cloned();
+                            let gate_notify = gates_c.lock().get(&id).cloned();
+                            if let Some(n) = entered_notify {
+                                n.notify_one();
+                            }
+                            if let Some(gate) = gate_notify {
+                                gate.notified().await;
+                            }
+                            let body = serde_json::json!({"data": [{
+                                "id": id,
+                                "type": "songs",
+                                "attributes": {"extendedAssetUrls": {
+                                    "enhancedHls": format!("http://{addr}/master-{id}.m3u8")
+                                }}
+                            }]})
+                            .to_string()
+                            .into_bytes();
+                            ("200 OK", "application/json", body)
+                        } else if path.starts_with("/master-") {
+                            let id = path
+                                .trim_start_matches("/master-")
+                                .trim_end_matches(".m3u8");
+                            let body = format!(
+                                "#EXTM3U\n#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID=\"audio-alac-stereo-48000-16\"\n#EXT-X-STREAM-INF:BANDWIDTH=128000,AUDIO=\"audio-alac-stereo-48000-16\"\nmedia-{id}.m3u8\n"
+                            )
+                            .into_bytes();
+                            ("200 OK", "application/vnd.apple.mpegurl", body)
+                        } else if path.starts_with("/media-") {
+                            let id = path.trim_start_matches("/media-").trim_end_matches(".m3u8");
+                            let body = format!(
+                                "#EXTM3U\n#EXTINF:6.0,\nseg-{id}-0.mp4\n#EXTINF:6.0,\nseg-{id}-1.mp4\n"
+                            )
+                            .into_bytes();
+                            ("200 OK", "application/vnd.apple.mpegurl", body)
+                        } else if path.starts_with("/seg-") {
+                            seg_c.fetch_add(1, Ordering::SeqCst);
+                            ("200 OK", "application/octet-stream", b"clear-seg".to_vec())
+                        } else {
+                            ("404 Not Found", "text/plain", b"missing".to_vec())
+                        };
+                        let header = format!(
+                            "HTTP/1.1 {status}\r\nContent-Type: {ctype}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                            body.len()
+                        );
+                        let _ = socket.write_all(header.as_bytes()).await;
+                        let _ = socket.write_all(&body).await;
+                    });
+                }
+            });
+
+            Self {
+                addr,
+                catalog_hits,
+                seg_hits,
+                gates,
+                entered,
+                task,
+            }
+        }
+
+        fn client(&self) -> Arc<AppleClient> {
+            Arc::new(
+                AppleClient::new(crate::ClientConfig {
+                    host: format!("http://{}", self.addr),
+                    ..Default::default()
+                })
+                .expect("client"),
+            )
+        }
+
+        fn hits(&self, id: &str) -> usize {
+            self.catalog_hits.lock().get(id).copied().unwrap_or(0)
+        }
+
+        fn total_hits(&self) -> usize {
+            self.catalog_hits.lock().values().sum()
+        }
+
+        fn gate(&self, id: &str) -> (Arc<tokio::sync::Notify>, Arc<tokio::sync::Notify>) {
+            let entered = Arc::new(tokio::sync::Notify::new());
+            let release = Arc::new(tokio::sync::Notify::new());
+            self.entered.lock().insert(id.to_owned(), entered.clone());
+            self.gates.lock().insert(id.to_owned(), release.clone());
+            (entered, release)
+        }
+
+        fn stop(self) {
+            self.task.abort();
+        }
+    }
+
+    fn req(id: &str, tier: PreloadTier) -> PreloadRequest {
+        PreloadRequest {
+            song_id: id.into(),
+            tier,
+        }
+    }
+
+    async fn wait_idle(manager: &PreloadManager, expected_entries: usize) {
+        tokio::time::timeout(Duration::from_secs(5), async {
+            loop {
+                let stats = manager.stats();
+                if stats.entries == expected_entries && stats.in_flight == 0 {
+                    break;
+                }
+                tokio::time::sleep(Duration::from_millis(15)).await;
+            }
+        })
+        .await
+        .expect("preloader settles before timeout");
+    }
+
+    #[tokio::test]
+    async fn shuffle_keeps_surviving_entries_and_promotes_without_refetch() {
+        let srv = MockServer::start().await;
+        let client = srv.client();
+        let ctx = PreloadContext::new(AudioFormat::Lossless, false, None);
+        let manager = PreloadManager::new().with_debounce(Duration::ZERO);
+
+        manager.sync_window(
+            &[
+                req("1", PreloadTier::Hot),
+                req("2", PreloadTier::Warm),
+                req("3", PreloadTier::Warm),
+            ],
+            &ctx,
+            client.clone(),
+            Arc::new(TestKeys),
+            None,
+        );
+        wait_idle(&manager, 3).await;
+        assert_eq!(srv.hits("1"), 1);
+        assert_eq!(srv.hits("2"), 1);
+        assert_eq!(srv.hits("3"), 1);
+        assert_eq!(srv.seg_hits.load(Ordering::SeqCst), 2);
+
+        // Shuffle window: "3" moves to Hot, "2" stays Warm, "1" exits, "4" enters.
+        manager.sync_window(
+            &[
+                req("3", PreloadTier::Hot),
+                req("2", PreloadTier::Warm),
+                req("4", PreloadTier::Warm),
+            ],
+            &ctx,
+            client,
+            Arc::new(TestKeys),
+            None,
+        );
+        wait_idle(&manager, 3).await;
+
+        assert!(manager.peek("1", &ctx).is_none());
+        assert_eq!(manager.peek("3", &ctx).map(|p| p.0), Some(PreloadTier::Hot));
+        assert_eq!(
+            manager.peek("2", &ctx).map(|p| p.0),
+            Some(PreloadTier::Warm)
+        );
+        assert_eq!(
+            manager.peek("4", &ctx).map(|p| p.0),
+            Some(PreloadTier::Warm)
+        );
+        // Surviving tracks "2" and "3" were not re-resolved.
+        assert_eq!(srv.hits("2"), 1);
+        assert_eq!(srv.hits("3"), 1);
+        assert_eq!(srv.hits("4"), 1);
+        assert_eq!(srv.seg_hits.load(Ordering::SeqCst), 4);
+        srv.stop();
+    }
+
+    #[tokio::test]
+    async fn reorder_and_play_next_demote_hot_and_keep_surviving_plans() {
+        let srv = MockServer::start().await;
+        let client = srv.client();
+        let ctx = PreloadContext::new(AudioFormat::Lossless, false, None);
+        let manager = PreloadManager::new().with_debounce(Duration::ZERO);
+
+        manager.sync_window(
+            &[
+                req("a", PreloadTier::Hot),
+                req("b", PreloadTier::Warm),
+                req("c", PreloadTier::Warm),
+            ],
+            &ctx,
+            client.clone(),
+            Arc::new(TestKeys),
+            None,
+        );
+        wait_idle(&manager, 3).await;
+        let bytes_before = manager.stats().total_bytes;
+
+        // Reorder [b, a, c]: "a" demotes Hot->Warm, "b" promotes Warm->Hot, "c" stays Warm.
+        manager.sync_window(
+            &[
+                req("b", PreloadTier::Hot),
+                req("a", PreloadTier::Warm),
+                req("c", PreloadTier::Warm),
+            ],
+            &ctx,
+            client.clone(),
+            Arc::new(TestKeys),
+            None,
+        );
+        wait_idle(&manager, 3).await;
+        assert_eq!(srv.hits("a"), 1);
+        assert_eq!(srv.hits("b"), 1);
+        assert_eq!(srv.hits("c"), 1);
+        assert_eq!(manager.peek("b", &ctx).map(|p| p.0), Some(PreloadTier::Hot));
+        assert_eq!(
+            manager.peek("a", &ctx).map(|p| p.0),
+            Some(PreloadTier::Warm)
+        );
+        assert_eq!(manager.stats().total_bytes, bytes_before);
+
+        // Play Next inserts "x" at N+1, demoting "b" to Warm and dropping "c".
+        manager.sync_window(
+            &[
+                req("x", PreloadTier::Hot),
+                req("b", PreloadTier::Warm),
+                req("a", PreloadTier::Warm),
+            ],
+            &ctx,
+            client,
+            Arc::new(TestKeys),
+            None,
+        );
+        wait_idle(&manager, 3).await;
+        assert!(manager.peek("c", &ctx).is_none());
+        assert_eq!(manager.peek("x", &ctx).map(|p| p.0), Some(PreloadTier::Hot));
+        assert_eq!(
+            manager.peek("b", &ctx).map(|p| p.0),
+            Some(PreloadTier::Warm)
+        );
+        assert_eq!(
+            manager.peek("a", &ctx).map(|p| p.0),
+            Some(PreloadTier::Warm)
+        );
+        assert_eq!(srv.hits("a"), 1);
+        assert_eq!(srv.hits("b"), 1);
+        assert_eq!(srv.hits("x"), 1);
+        srv.stop();
+    }
+
+    #[tokio::test]
+    async fn selective_cancel_keeps_surviving_in_flight_task_and_promotes_to_hot() {
+        let srv = MockServer::start().await;
+        let (entered_1, release_1) = srv.gate("1");
+        let (entered_2, release_2) = srv.gate("2");
+        let client = srv.client();
+        let ctx = PreloadContext::new(AudioFormat::Lossless, false, None);
+        let manager = PreloadManager::new().with_debounce(Duration::ZERO);
+
+        manager.sync_window(
+            &[req("1", PreloadTier::Hot), req("2", PreloadTier::Warm)],
+            &ctx,
+            client.clone(),
+            Arc::new(TestKeys),
+            None,
+        );
+
+        tokio::time::timeout(Duration::from_secs(5), async {
+            entered_1.notified().await;
+            entered_2.notified().await;
+        })
+        .await
+        .expect("both tasks enter catalog fetch");
+
+        // Drop "1" and promote in-flight "2" Warm -> Hot while adding "3".
+        manager.sync_window(
+            &[req("2", PreloadTier::Hot), req("3", PreloadTier::Warm)],
+            &ctx,
+            client,
+            Arc::new(TestKeys),
+            None,
+        );
+        // Release both gates after reconciliation.
+        release_1.notify_waiters();
+        release_2.notify_waiters();
+
+        wait_idle(&manager, 2).await;
+
+        assert!(manager.peek("1", &ctx).is_none(), "dropped task cancelled");
+        assert_eq!(
+            manager.peek("2", &ctx).map(|p| p.0),
+            Some(PreloadTier::Hot),
+            "surviving in-flight task promoted to Hot"
+        );
+        assert_eq!(
+            manager.peek("3", &ctx).map(|p| p.0),
+            Some(PreloadTier::Warm)
+        );
+        assert_eq!(srv.hits("2"), 1, "surviving task must not re-resolve");
+        assert_eq!(srv.hits("3"), 1);
+        srv.stop();
+    }
+
+    #[tokio::test]
+    async fn rapid_skip_debounce_coalesces_burst_and_tick_does_not_starve() {
+        let srv = MockServer::start().await;
+        let client = srv.client();
+        let ctx = PreloadContext::new(AudioFormat::Lossless, false, None);
+        let manager = PreloadManager::new();
+
+        for id in ["1", "2", "3"] {
+            manager.sync_window(
+                &[req(id, PreloadTier::Hot)],
+                &ctx,
+                client.clone(),
+                Arc::new(TestKeys),
+                None,
+            );
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        let final_window = [req("4", PreloadTier::Hot), req("5", PreloadTier::Warm)];
+        manager.sync_window(
+            &final_window,
+            &ctx,
+            client.clone(),
+            Arc::new(TestKeys),
+            None,
+        );
+        assert_eq!(srv.total_hits(), 0, "burst must stay debounced");
+
+        // Repeated identical calls (like Message::Tick) must not starve the timer.
+        for _ in 0..4 {
+            tokio::time::sleep(Duration::from_millis(40)).await;
+            manager.sync_window(
+                &final_window,
+                &ctx,
+                client.clone(),
+                Arc::new(TestKeys),
+                None,
+            );
+        }
+
+        wait_idle(&manager, 2).await;
+        assert_eq!(srv.hits("1"), 0);
+        assert_eq!(srv.hits("2"), 0);
+        assert_eq!(srv.hits("3"), 0);
+        assert_eq!(srv.hits("4"), 1);
+        assert_eq!(srv.hits("5"), 1);
+        srv.stop();
+    }
+
+    #[tokio::test]
+    async fn context_switch_invalidates_format_exclusive_and_device_immediately() {
+        let srv = MockServer::start().await;
+        let client = srv.client();
+        let manager = PreloadManager::new().with_debounce(Duration::ZERO);
+
+        let base = PreloadContext::new(AudioFormat::HiRes, false, Some("dev-a".into()));
+        let same = base.clone();
+        let diff_format = PreloadContext::new(AudioFormat::Lossless, false, Some("dev-a".into()));
+        let diff_mode = PreloadContext::new(AudioFormat::HiRes, true, Some("dev-a".into()));
+        let diff_device = PreloadContext::new(AudioFormat::HiRes, false, Some("dev-b".into()));
+
+        for next_ctx in [diff_format, diff_mode, diff_device] {
+            manager.sync_window(
+                &[req("1", PreloadTier::Hot)],
+                &base,
+                client.clone(),
+                Arc::new(TestKeys),
+                None,
+            );
+            wait_idle(&manager, 1).await;
+            manager.invalidate_mismatched(&same);
+            assert!(
+                manager.peek("1", &base).is_some(),
+                "matching context keeps entry"
+            );
+
+            manager.invalidate_mismatched(&next_ctx);
+            assert_eq!(manager.stats().entries, 0);
+            assert_eq!(manager.stats().window, 0);
+            assert!(manager.peek("1", &base).is_none());
+        }
+        srv.stop();
+    }
+
+    #[tokio::test]
+    async fn empty_window_leaves_preload_off_with_zero_requests() {
+        let srv = MockServer::start().await;
+        let client = srv.client();
+        let ctx = PreloadContext::new(AudioFormat::Lossless, false, None);
+        let manager = PreloadManager::new();
+
+        manager.sync_window(&[], &ctx, client, Arc::new(TestKeys), None);
+        tokio::time::sleep(DEFAULT_DEBOUNCE + Duration::from_millis(60)).await;
+        let stats = manager.stats();
+        assert_eq!(stats.entries, 0);
+        assert_eq!(stats.in_flight, 0);
+        assert_eq!(stats.window, 0);
+        assert_eq!(srv.total_hits(), 0);
+        srv.stop();
+    }
 }
