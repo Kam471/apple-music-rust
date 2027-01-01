@@ -14922,3 +14922,29 @@ ru боковой панели и панели воспроизведения в
 pt Da barra lateral e da barra de reprodução, em janelas largas.
 ko 넓은 윈도우의 사이드바와 재생 막대에 적용됩니다.
 tr Geniş pencerelerde kenar çubuğu ve oynatıcı çubuğu için.
+
+Increase Volume
+it Aumenta volume
+zh-Hans 提高音量
+zh-Hant 提高音量
+ja 音量を上げる
+es Subir volumen
+fr Augmenter le volume
+de Lauter
+ru Увеличить громкость
+pt Aumentar volume
+ko 음량 높이기
+tr Sesi Artır
+
+Decrease Volume
+it Riduci volume
+zh-Hans 降低音量
+zh-Hant 降低音量
+ja 音量を下げる
+es Bajar volumen
+fr Réduire le volume
+de Leiser
+ru Уменьшить громкость
+pt Diminuir volume
+ko 음량 낮추기
+tr Sesi Azalt
