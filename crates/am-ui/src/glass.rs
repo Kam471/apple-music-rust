@@ -1635,9 +1635,11 @@ impl GlassApp {
         let Some(confirmation) = self.playlist_deletion.clone() else {
             return false;
         };
-        let Some(accepted) = form::confirm(
+        let mut open = true;
+        let choice = alert(
             ctx,
             Id::new(("playlist-delete-confirmation", confirmation.id.clone())),
+            &mut open,
             tr("Delete Playlist?"),
             &fill(
                 if self.app.lock().linked_playlist(&confirmation.id) {
@@ -1647,12 +1649,14 @@ impl GlassApp {
                 },
                 &[&confirmation.name],
             ),
-            tr("Delete"),
-        ) else {
-            return true;
-        };
-        self.playlist_deletion = None;
-        if accepted {
+            // Return chooses the final action when nothing has focus.
+            // Removing a linked list needs an explicit choice.
+            &[tr("Delete"), tr("Cancel")],
+        );
+        if choice.is_some() || !open {
+            self.playlist_deletion = None;
+        }
+        if choice == Some(0) {
             let edit = if confirmation.local {
                 crate::playlist_edit::PlaylistEdit::DeleteLocalPlaylist {
                     playlist: confirmation.id,
@@ -1664,7 +1668,7 @@ impl GlassApp {
             };
             self.send(Message::PlaylistEdit(edit));
         }
-        false
+        choice.is_none() && open
     }
 
     /// Draws the confirmation before a track is removed from the library.
