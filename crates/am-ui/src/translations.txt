@@ -6490,6 +6490,45 @@ pt Remover regra
 ko 규칙 제거
 tr Kuralı Kaldır
 
+Add Group
+it Aggiungi gruppo
+zh-Hans 添加组
+zh-Hant 加入群組
+ja グループを追加
+es Añadir grupo
+fr Ajouter un groupe
+de Gruppe hinzufügen
+ru Добавить группу
+pt Adicionar grupo
+ko 그룹 추가
+tr Grup Ekle
+
+Add to Group
+it Aggiungi al gruppo
+zh-Hans 添加到组
+zh-Hant 加入群組中
+ja グループに追加
+es Añadir al grupo
+fr Ajouter au groupe
+de Zur Gruppe hinzufügen
+ru Добавить в группу
+pt Adicionar ao grupo
+ko 그룹에 추가
+tr Gruba Ekle
+
+Remove Group
+it Rimuovi gruppo
+zh-Hans 移除组
+zh-Hant 移除群組
+ja グループを削除
+es Eliminar grupo
+fr Supprimer le groupe
+de Gruppe entfernen
+ru Удалить группу
+pt Remover grupo
+ko 그룹 제거
+tr Grubu Kaldır
+
 Match All
 it Tutte le regole
 zh-Hans 符合所有规则
@@ -6501,7 +6540,7 @@ de Alle Regeln
 ru Все правила
 pt Todas as regras
 ko 모두 일치
-tr Tüm Kurallar Eşleşsin
+tr Tüm Kurallar
 
 Match Any
 it Una qualsiasi
@@ -6514,7 +6553,7 @@ de Beliebige Regel
 ru Любое правило
 pt Qualquer regra
 ko 하나 이상 일치
-tr Herhangi Bir Kural Eşleşsin
+tr Herhangi Bir Kural
 
 Contains
 it Contiene
