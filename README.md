@@ -68,6 +68,8 @@ While a song plays, the line under the switch says **Intact** or **Not intact**,
 
 - The equalizer, effects, even volume and transitions are skipped.
 - Other apps are silent while music plays. The device is given back when you pause.
+- On macOS, Bluetooth headphones and speakers are not taken: Bluetooth compresses the sound anyway, so the song plays
+  through the system mixer.
 - If the device can't be taken, the song plays through the system mixer and the app tells you why. On Windows, check
   that the device's properties, under *Advanced*, allow applications to take exclusive control.
 

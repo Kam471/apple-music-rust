@@ -325,7 +325,12 @@ fn verdict(path: &PathReport, transport: Transport) -> (&'static str, String) {
         return (tr("Intact"), text);
     }
     let has = |limitation| path.limitations.contains(&limitation);
-    let text = if has(Limitation::DeviceBusy) {
+    let text = if has(Limitation::Bluetooth) {
+        tr(
+            "Bluetooth compresses the sound, so it can't arrive intact. Other apps can use \
+             the device too.",
+        )
+    } else if has(Limitation::DeviceBusy) {
         tr("Another app is using the device: close it, then pause and play again.")
     } else if has(Limitation::ExclusiveForbidden) {
         tr(
