@@ -258,12 +258,28 @@ impl App {
         }
     }
 
+    /// Insert an album or playlist once. Repeated single-row inserts would
+    /// rotate an empty queue and re-prepare the next song after every row.
+    pub(crate) fn enqueue_next_batch(&mut self, tracks: Vec<Track>) -> usize {
+        if self.is_remote_controlling() {
+            // The existing PlayNext command carries one song.
+            let mut count = 0;
+            for track in tracks.into_iter().rev().filter(playable) {
+                self.enqueue_first(track);
+                count += 1;
+            }
+            return count;
+        }
+        self.insert_requests(tracks, Placement::Next)
+    }
+
     /// Only explicit additions go here. New playlist pages still extend
     /// the source and automatic suggestions remain at the end.
-    fn insert_requests(&mut self, mut tracks: Vec<Track>, place: Placement) {
+    fn insert_requests(&mut self, mut tracks: Vec<Track>, place: Placement) -> usize {
         tracks.retain(playable);
-        if tracks.is_empty() {
-            return;
+        let count = tracks.len();
+        if count == 0 {
+            return 0;
         }
         self.queue_history.clear();
         if self.queue.is_empty() {
@@ -290,11 +306,13 @@ impl App {
             original.splice(index..index, tracks.iter().cloned());
             index
         });
-        self.queue_entries.insert(at, original_at, tracks.len());
-        self.queue_entries
-            .set_requests(first, pending + tracks.len());
+        self.queue_entries.insert(at, original_at, count);
+        if self.queue_first {
+            self.queue_entries.set_requests(first, pending + count);
+        }
         self.queue.splice(at..at, tracks);
         self.sync_preloader();
+        count
     }
 
     pub(crate) fn append_tracks(&mut self, mut tracks: Vec<Track>, suggested: bool) {
@@ -420,7 +438,8 @@ impl App {
     /// play. The original order is updated too when shuffle is on.
     pub(crate) fn enqueue_first(&mut self, track: Track) {
         if self.queue_first && !self.is_remote_controlling() {
-            return self.insert_requests(vec![track], Placement::Next);
+            self.insert_requests(vec![track], Placement::Next);
+            return;
         }
         if !playable(&track) {
             return;
@@ -451,7 +470,8 @@ impl App {
     /// Inserts at a random upcoming position rather than always at the end.
     pub(crate) fn enqueue_random(&mut self, track: Track) {
         if self.queue_first && !self.is_remote_controlling() {
-            return self.insert_requests(vec![track], Placement::Random);
+            self.insert_requests(vec![track], Placement::Random);
+            return;
         }
         if !playable(&track) {
             return;
@@ -690,6 +710,30 @@ mod tests {
             is_favourite: false,
             info: Default::default(),
         }
+    }
+
+    #[tokio::test]
+    async fn play_next_keeps_a_whole_collection_in_order_even_from_empty() {
+        let (mut app, _) = App::new(crate::glass::preview_tests::services().await);
+        let mut unavailable = track(9);
+        unavailable.info.unavailable = true;
+        assert_eq!(app.enqueue_next_batch(vec![unavailable.clone()]), 0);
+        assert!(app.queue.is_empty());
+        assert_eq!(
+            app.enqueue_next_batch(vec![track(1), unavailable, track(2), track(1)]),
+            3
+        );
+        assert_eq!(app.queue, [1, 2, 1].map(track));
+        assert_eq!(app.requested_upcoming(), 0);
+        app.set_queue_first(true);
+        app.toggle_shuffle();
+        app.enqueue(vec![track(5)]);
+        assert_eq!(app.enqueue_next_batch([6, 7, 6].map(track).into()), 3);
+        assert_eq!(app.requested_upcoming(), 4);
+        assert_eq!(&app.upcoming()[..4], &[6, 7, 6, 5].map(track));
+        app.toggle_shuffle();
+        assert_eq!(app.queue, [1, 6, 7, 6, 5, 2, 1].map(track));
+        app.services.engine.shutdown();
     }
 
     #[tokio::test]
