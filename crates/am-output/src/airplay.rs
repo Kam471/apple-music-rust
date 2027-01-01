@@ -14,10 +14,6 @@ use super::{
 /// What begins the key of a receiver, and no key of a sound card.
 const KEY: &str = "airplay:";
 
-pub(crate) fn is_key(key: &str) -> bool {
-    key.starts_with(KEY)
-}
-
 fn format() -> DeviceFormat {
     DeviceFormat::new(SampleKind::S16, SAMPLE_RATE, 2)
 }
@@ -66,6 +62,13 @@ pub(crate) fn open(
     });
     // The volume is the receiver's own: the samples are sent as they are.
     let stream = Stream::open(receiver.addr, request.volume.clone(), fill).map_err(|error| {
+        // What it announces tells why better than the number does.
+        let error = match error {
+            am_airplay::Error::Refused { status: 470, .. } => {
+                am_airplay::Error::NotAllowed(receiver.access.clone())
+            }
+            other => other,
+        };
         OutputError::Backend {
             backend: "airplay",
             message: error.to_string(),

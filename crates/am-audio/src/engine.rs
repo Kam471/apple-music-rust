@@ -1508,7 +1508,9 @@ impl Control {
     }
 
     fn is_exclusive(&self) -> bool {
-        self.config.mode == OpenMode::Exclusive
+        // An AirPlay speaker is never taken for ourselves, whatever the setting.
+        let airplay = self.config.device.as_deref();
+        self.config.mode == OpenMode::Exclusive && !airplay.is_some_and(am_output::is_airplay)
     }
 
     /// Whether the song has to be moved when the system changes its default output.
@@ -2666,7 +2668,11 @@ fn ensure_sink(ctl: &mut Control, quality: &SourceQuality, events: &Sender<Event
     ctl.broken = None;
 
     let request = OpenRequest {
-        mode: ctl.config.mode,
+        mode: if ctl.is_exclusive() {
+            OpenMode::Exclusive
+        } else {
+            OpenMode::Shared
+        },
         // Always the mode-specific key, even when config stored a device name.
         device: ctl.device.as_ref().map(|d| d.key.clone()),
         format: wanted,

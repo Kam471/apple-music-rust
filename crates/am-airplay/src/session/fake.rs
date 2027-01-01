@@ -102,6 +102,10 @@ pub fn start() -> Fake {
             let request = head.split(' ').take(2).collect::<Vec<_>>().join(" ");
             let method = request.split(' ').next().unwrap_or_default().to_string();
             heard.requests.push(method.clone());
+            if request.ends_with("/pair-pin-start") {
+                answer(&mut socket, &mut seal, &[]);
+                continue;
+            }
             if request.ends_with("/pair-setup") {
                 if tlv::value(body, tlv::STATE) == Some(vec![1]) {
                     let reply = tlv::encode(&[

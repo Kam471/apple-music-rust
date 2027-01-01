@@ -43,6 +43,12 @@ pub const DIRECT_RATES: [u32; 8] = [
     44_100, 48_000, 88_200, 96_000, 176_400, 192_000, 352_800, 384_000,
 ];
 
+/// Whether `key` names a speaker of the network rather than a device of the computer.
+/// Its sound always goes the shared way.
+pub fn is_airplay(key: &str) -> bool {
+    key.starts_with("airplay:")
+}
+
 /// How the stream is opened on the device.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum OpenMode {
@@ -215,7 +221,7 @@ pub fn open(
     packer: Box<dyn Packer>,
 ) -> Result<Box<dyn AudioSink>, OutputError> {
     #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
-    if let Some(key) = request.device.as_deref().filter(|k| airplay::is_key(k)) {
+    if let Some(key) = request.device.as_deref().filter(|k| is_airplay(k)) {
         return airplay::open(key, request, packer);
     }
     match request.mode {
@@ -261,7 +267,7 @@ fn wanted<'a>(devices: &'a [DeviceInfo], key: Option<&str>) -> Option<&'a Device
 /// [`enumerate_for`], it does not wait for the other devices.
 pub fn find_for(mode: OpenMode, key: Option<&str>) -> Result<Option<DeviceInfo>, OutputError> {
     #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
-    if let Some(key) = key.filter(|k| airplay::is_key(k)) {
+    if let Some(key) = key.filter(|k| is_airplay(k)) {
         return Ok(airplay::devices().into_iter().find(|d| d.key == key));
     }
     match mode {
@@ -300,7 +306,7 @@ pub fn enumerate() -> Result<Vec<DeviceInfo>, OutputError> {
 pub fn enumerate_for(mode: OpenMode) -> Result<Vec<DeviceInfo>, OutputError> {
     match mode {
         OpenMode::Shared => shared::enumerate().map(with_airplay),
-        OpenMode::Exclusive => exclusive::enumerate_or(shared::enumerate),
+        OpenMode::Exclusive => exclusive::enumerate_or(shared::enumerate).map(with_airplay),
     }
 }
 

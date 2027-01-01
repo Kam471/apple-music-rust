@@ -198,6 +198,8 @@ fn pair(rtsp: &mut Connection) -> Result<Vec<u8>, Error> {
         ("X-Apple-HKP", "4"),
         ("Content-Type", "application/octet-stream"),
     ];
+    // Senders announce the pairing first; a receiver without this step ignores it.
+    let _ = rtsp.request("pairing", "POST", "/pair-pin-start", &headers, &[]);
     let start = tlv::encode(&[
         (tlv::METHOD, &[0]),
         (tlv::STATE, &[1]),
@@ -486,6 +488,7 @@ mod tests {
         assert_eq!(
             heard.requests,
             [
+                "POST",
                 "POST",
                 "POST",
                 "SETUP",
