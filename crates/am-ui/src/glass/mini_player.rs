@@ -1202,7 +1202,7 @@ impl GlassApp {
         if app.sleeps() {
             let badge_txt = match app.sleeps_in() {
                 Some(m) => format!("{m}m"),
-                None => tr("End").to_string(),
+                None => tr("End|sleep timer").to_string(),
             };
             let style = TextStyle::new(10.5).weight(Weight::Semibold);
             let layout = ui.layout_text(&badge_txt, &style);
