@@ -125,8 +125,9 @@ impl GlassApp {
         let show = super::connect::buttons(app);
         let left = controls::transport_width(show, true);
         // Where there is less room the keyboard opens the mini player.
-        let mini = roomy && super::mini::OFFERED;
+        let mini = true;
         let right = controls::trailing_width(show, roomy);
+        let right = right + CONTROL + 4.0;
         let right = match (mini, right > 0.0) {
             (true, true) => right + CONTROL + 4.0,
             (true, false) => CONTROL,
@@ -179,8 +180,9 @@ impl GlassApp {
             if show.lyrics {
                 self.lyrics_button(ui, app);
             }
+            self.sleep_timer_button(ui, app);
             if mini {
-                self.mini_button(ui);
+                self.mini_player_button(ui, app);
             }
         });
     }
@@ -237,7 +239,10 @@ impl GlassApp {
         self.player_art(ui, app, art, turn);
         let phone = inner.width() < 430.0;
         let chosen = super::connect::buttons(app);
-        let (show, controls) = controls::narrow(chosen, inner.width());
+        let (show, mut controls) = controls::narrow(chosen, inner.width());
+        if !phone {
+            controls += CONTROL + 4.0;
+        }
         let text_width = (inner.width() - controls - controls::INSETS).max(40.0);
         let titles = vec2(art.max.x + 8.0, art.min.y + 2.0);
         self.player_titles(ui, app, titles, text_width, turn);
@@ -279,6 +284,9 @@ impl GlassApp {
             }
             if show.lyrics {
                 self.lyrics_button(ui, app);
+            }
+            if !phone {
+                self.mini_player_button(ui, app);
             }
             if chosen != show {
                 overflow::menu(ui, chosen, show, |ui, id| {
@@ -682,6 +690,38 @@ impl GlassApp {
         }
         popup(ui.ctx, id, response.rect, 180.0, |ui| {
             self.volume_bar(ui, app, 130.0);
+        });
+    }
+
+    /// A compact sleep timer button in the player bar that reuses the shared timer menu.
+    pub(super) fn sleep_timer_button(&mut self, ui: &mut Ui, app: &App) {
+        let menu = Id::new("player-sleep-timer");
+        let active = app.sleeps();
+        let label = match app.sleeps_in() {
+            Some(minutes) => crate::lang::fill("Music stops in {0} minutes", &[&minutes]),
+            None if active => tr("Music stops at the end of this song").to_string(),
+            None => tr("Sleep Timer").to_string(),
+        };
+        let (area, color, clicked) = bare_button(ui, &label, true);
+        let draw_color = if active {
+            crate::song_tone::accent(colors::SYSTEM_BLUE)
+        } else {
+            color
+        };
+        ui.painter()
+            .icon(area.center(), 16.0, Icon::Clock, draw_color);
+        if active {
+            let dot = rect(area.max.x - 9.0, area.min.y + 6.0, 4.5, 4.5);
+            ui.painter().fill(dot, Corner::Capsule, draw_color);
+        }
+        if ui.ctx.input.pointer.is_some_and(|at| area.contains(at)) {
+            tooltip(ui.ctx, ui.make_id("player-sleep-hint"), area, &label);
+        }
+        if clicked {
+            ui.ctx.toggle_popup(menu);
+        }
+        popup(ui.ctx, menu, area, 240.0, |ui| {
+            self.timer_menu(ui, app, menu);
         });
     }
 }

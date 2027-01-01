@@ -29,7 +29,7 @@ fn trailing(area: Rect, show: PlayerButtons) -> Rect {
         show.queue,
         show.volume,
     ];
-    let count = buttons.into_iter().filter(|shown| *shown).count();
+    let count = buttons.into_iter().filter(|shown| *shown).count() + 2;
     let width = ((CONTROL + 4.0) * count as f32 - 4.0).max(0.0);
     let top = area.center().y - CONTROL * 0.5;
     rect(area.max.x - GAP - width, top, width, CONTROL)
@@ -82,6 +82,8 @@ impl GlassApp {
             if show.volume {
                 self.volume_button(ui, app);
             }
+            self.sleep_timer_button(ui, app);
+            self.mini_player_button(ui, app);
         });
     }
 
