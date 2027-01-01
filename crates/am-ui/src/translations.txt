@@ -14948,3 +14948,315 @@ ru Уменьшить громкость
 pt Diminuir volume
 ko 음량 낮추기
 tr Sesi Azalt
+
+Exit Mini Player
+it Esci dal Mini Player
+zh-Hans 退出迷你播放程序
+zh-Hant 退出迷你播放器
+ja ミニプレーヤーを終了
+es Salir del minirreproductor
+fr Quitter le mini-lecteur
+de Miniplayer beenden
+ru Выйти из мини-плеера
+pt Sair do miniplayer
+ko 미니 플레이어 종료
+tr Mini Player’dan Çık
+
+Always on Top
+it Sempre in primo piano
+zh-Hans 始终置顶
+zh-Hant 始終置頂
+ja 常に手前に表示
+es Siempre visible
+fr Toujours au premier plan
+de Immer im Vordergrund
+ru Поверх всех окон
+pt Sempre visível
+ko 항상 위에 표시
+tr Her Zaman Üstte
+
+Single-Line Lyrics
+it Testo su una riga
+zh-Hans 单行歌词
+zh-Hant 單行歌詞
+ja 1行歌詞
+es Letra en una línea
+fr Paroles sur une ligne
+de Einzeiliger Liedtext
+ru Текст в одну строку
+pt Letra em uma linha
+ko 한 줄 가사
+tr Tek Satır Sözler
+
+No synced lyrics
+it Nessun testo sincronizzato
+zh-Hans 暂无同步歌词
+zh-Hant 暫無同步歌詞
+ja 同期歌詞はありません
+es Sin letras sincronizadas
+fr Aucune parole synchronisée
+de Keine synchronisierten Liedtexte
+ru Нет синхронного текста
+pt Sem letras sincronizadas
+ko 실시간 가사 없음
+tr Eşzamanlı söz yok
+
+No upcoming songs
+it Nessun brano in coda
+zh-Hans 暂无待播歌曲
+zh-Hant 暫無待播歌曲
+ja 次の曲はありません
+es No hay canciones próximas
+fr Aucun morceau à suivre
+de Keine nächsten Titel
+ru Нет следующих треков
+pt Nenhuma próxima música
+ko 다음 곡 없음
+tr Sıradaki şarkı yok
+
+Keep the Mini Player above other windows.
+it Mantieni il Mini Player sopra le altre finestre.
+zh-Hans 让迷你播放程序保持在其他窗口上方。
+zh-Hant 讓迷你播放器保持在其他視窗上方。
+ja ミニプレーヤーを他のウィンドウの前面に表示します。
+es Mantén el minirreproductor sobre las demás ventanas.
+fr Garde le mini-lecteur au-dessus des autres fenêtres.
+de Miniplayer über anderen Fenstern halten.
+ru Держать мини-плеер поверх других окон.
+pt Manter o miniplayer acima das outras janelas.
+ko 미니 플레이어를 다른 창 위에 표시합니다.
+tr Mini Player’ı diğer pencerelerin üstünde tut.
+
+Stay Visible on Show Desktop
+it Resta visibile con Mostra desktop
+zh-Hans 显示桌面时保持可见
+zh-Hant 顯示桌面時保持可見
+ja デスクトップ表示中も表示
+es Seguir visible al mostrar escritorio
+fr Rester visible sur le bureau
+de Beim Desktop anzeigen sichtbar bleiben
+ru Не скрывать при показе рабочего стола
+pt Permanecer visível ao mostrar área de trabalho
+ko 바탕 화면 보기 시 유지
+tr Masaüstünü Göster’de Görünür Kal
+
+Prevent Show Desktop (Win+D) from hiding the Mini Player.
+it Impedisce a Mostra desktop (Win+D) di nascondere il Mini Player.
+zh-Hans 防止显示桌面 (Win+D) 隐藏迷你播放程序。
+zh-Hant 防止顯示桌面 (Win+D) 隱藏迷你播放器。
+ja デスクトップの表示 (Win+D) でミニプレーヤーが隠れないようにします。
+es Evita que Mostrar escritorio (Win+D) oculte el minirreproductor.
+fr Empêche Afficher le bureau (Win+D) de masquer le mini-lecteur.
+de Verhindert, dass Desktop anzeigen (Win+D) den Miniplayer ausblendet.
+ru Не даёт показу рабочего стола (Win+D) скрыть мини-плеер.
+pt Impede que Mostrar área de trabalho (Win+D) oculte o miniplayer.
+ko 바탕 화면 보기(Win+D) 시 미니 플레이어가 숨겨지지 않도록 합니다.
+tr Masaüstünü Göster (Win+D) kısayolunun Mini Player’ı gizlemesini engelle.
+
+Artwork Glow Backdrop
+it Sfondo sfocato della copertina
+zh-Hans 封面微光背景
+zh-Hant 封面微光背景
+ja アートワークの背景ブラー
+es Fondo difuminado de portada
+fr Arrière-plan flouté de la pochette
+de Cover-Farbverlauf im Hintergrund
+ru Размытый фон обложки
+pt Fundo desfocado da capa
+ko 앨범 아트 배경 효과
+tr Kapak Işıltısı Arka Planı
+
+Fill the Mini Player with the blurred album cover colors.
+it Riempi il Mini Player con i colori sfocati della copertina.
+zh-Hans 使用模糊的专辑封面颜色填充迷你播放程序背景。
+zh-Hant 使用模糊的專輯封面顏色填充迷你播放器背景。
+ja ぼかしたアルバムアートの色をミニプレーヤーの背景に表示します。
+es Rellena el minirreproductor con los colores difuminados de la portada.
+fr Remplit le mini-lecteur avec les couleurs floutées de la pochette.
+de Füllt den Miniplayer mit den weichgezeichneten Farben des Covers.
+ru Заполняет фон мини-плеера размытыми цветами обложки.
+pt Preenche o miniplayer com as cores desfocadas da capa.
+ko 흐릿한 앨범 커버 색상으로 미니 플레이어 배경을 채웁니다.
+tr Mini Player’ı bulanık albüm kapağı renkleriyle doldur.
+
+Show Lyrics by Default
+it Mostra testi per impostazione predefinita
+zh-Hans 默认显示歌词
+zh-Hant 預設顯示歌詞
+ja 既定で歌詞を表示
+es Mostrar letras por defecto
+fr Afficher les paroles par défaut
+de Liedtexte standardmäßig anzeigen
+ru Показывать тексты по умолчанию
+pt Mostrar letras por padrão
+ko 기본적으로 가사 표시
+tr Sözleri Varsayılan Olarak Göster
+
+Show Queue by Default
+it Mostra coda per impostazione predefinita
+zh-Hans 默认显示队列
+zh-Hant 預設顯示佇列
+ja 既定で再生待ちを表示
+es Mostrar cola por defecto
+fr Afficher la file par défaut
+de Warteliste standardmäßig anzeigen
+ru Показывать очередь по умолчанию
+pt Mostrar fila por padrão
+ko 기본적으로 재생목록 표시
+tr Sırayı Varsayılan Olarak Göster
+
+Synced Lyrics
+it Testi sincronizzati
+zh-Hans 同步歌词
+zh-Hant 同步歌詞
+ja 同期歌詞
+es Letras sincronizadas
+fr Paroles synchronisées
+de Synchronisierte Liedtexte
+ru Синхронный текст
+pt Letras sincronizadas
+ko 실시간 가사
+tr Eşzamanlı Sözler
+
+Lyrics Style
+it Stile testi
+zh-Hans 歌词样式
+zh-Hant 歌詞樣式
+ja 歌詞スタイル
+es Estilo de letras
+fr Style des paroles
+de Liedtext-Stil
+ru Стиль текста
+pt Estilo das letras
+ko 가사 스타일
+tr Söz Stili
+
+Choose between Apple Music scrolling lyrics and a compact strip.
+it Scegli tra i testi scorrevoli in stile Apple Music e una riga compatta.
+zh-Hans 在 Apple Music 滚动歌词和单行歌词之间选择。
+zh-Hant 在 Apple Music 捲動歌詞和單行歌詞之間選擇。
+ja Apple Music 風のスクロール歌詞とコンパクトな1行表示を選択します。
+es Elige entre letras con desplazamiento estilo Apple Music y una línea compacta.
+fr Choisissez entre les paroles défilantes style Apple Music et une ligne compacte.
+de Wähle zwischen scrollenden Apple-Music-Liedtexten und einer kompakten Zeile.
+ru Выберите прокручиваемый текст в стиле Apple Music или компактную строку.
+pt Escolha entre letras roláveis estilo Apple Music e uma linha compacta.
+ko Apple Music 스타일 스크롤 가사와 한 줄 표시 중 선택합니다.
+tr Apple Music tarzı kayan sözler ile tek satırlık kompakt görünüm arasında seçim yap.
+
+Backdrop Strength
+it Intensità sfondo
+zh-Hans 背景强度
+zh-Hant 背景強度
+ja 背景の濃さ
+es Intensidad del fondo
+fr Intensité de l’arrière-plan
+de Hintergrundstärke
+ru Насыщенность фона
+pt Intensidade do fundo
+ko 배경 강도
+tr Arka Plan Yoğunluğu
+
+Compact Strip
+it Barra compatta
+zh-Hans 紧凑条
+zh-Hant 精簡列
+ja コンパクトバー
+es Barra compacta
+fr Barre compacte
+de Kompakte Leiste
+ru Компактная полоса
+pt Barra compacta
+ko 컴팩트 바
+tr Kompakt Şerit
+
+Card
+it Scheda
+zh-Hans 卡片
+zh-Hant 卡片
+ja カード
+es Tarjeta
+fr Carte
+de Karte
+ru Карточка
+pt Cartão
+ko 카드
+tr Kart
+
+Layout
+it Layout
+zh-Hans 布局
+zh-Hant 排版
+ja レイアウト
+es Diseño
+fr Disposition
+de Layout
+ru Макет
+pt Layout
+ko 레이아웃
+tr Düzen
+
+Window Opacity
+it Opacità finestra
+zh-Hans 窗口不透明度
+zh-Hant 視窗不透明度
+ja ウィンドウの不透明度
+es Opacidad de la ventana
+fr Opacité de la fenêtre
+de Fensterdeckkraft
+ru Непрозрачность окна
+pt Opacidade da janela
+ko 창 불투명도
+tr Pencere Opaklığı
+
+Global Hotkey (Ctrl+Shift+M)
+it Scorciatoia globale (Ctrl+Shift+M)
+zh-Hans 全局快捷键 (Ctrl+Shift+M)
+zh-Hant 全域快捷鍵 (Ctrl+Shift+M)
+ja グローバルホットキー (Ctrl+Shift+M)
+es Atajo global (Ctrl+Shift+M)
+fr Raccourci global (Ctrl+Shift+M)
+de Globaler Hotkey (Ctrl+Shift+M)
+ru Глобальная клавиша (Ctrl+Shift+M)
+pt Atalho global (Ctrl+Shift+M)
+ko 전역 단축키 (Ctrl+Shift+M)
+tr Genel Kısayol (Ctrl+Shift+M)
+
+Toggle Mini Player anywhere; Ctrl+Shift+L unlocks click-through.
+it Mostra o nascondi il Mini Player ovunque; Ctrl+Shift+L sblocca i clic.
+zh-Hans 随时切换迷你播放程序；Ctrl+Shift+L 解除点击穿透锁定。
+zh-Hant 隨時切換迷你播放器；Ctrl+Shift+L 解除點擊穿透鎖定。
+ja どこからでもミニプレーヤーを開閉。Ctrl+Shift+L でクリック透過を解除。
+es Abre o cierra el minirreproductor desde cualquier lugar; Ctrl+Shift+L desbloquea los clics.
+fr Affiche ou masque le mini-lecteur partout ; Ctrl+Shift+L déverrouille les clics.
+de Miniplayer überall umschalten; Ctrl+Shift+L hebt die Klick-Sperre auf.
+ru Переключение мини-плеера откуда угодно; Ctrl+Shift+L снимает блокировку кликов.
+pt Alternar o miniplayer de qualquer lugar; Ctrl+Shift+L desbloqueia cliques.
+ko 어디서나 미니 플레이어 전환; Ctrl+Shift+L로 클릭 통과 잠금을 해제합니다.
+tr Mini Player’ı her yerden aç/kapat; Ctrl+Shift+L tıklama kilidini açar.
+
+Click-Through Lock
+it Blocco trasparente ai clic
+zh-Hans 点击穿透锁定
+zh-Hant 點擊穿透鎖定
+ja クリック透過ロック
+es Bloqueo de clic transparente
+fr Verrouillage transparent aux clics
+de Durchklick-Sperre
+ru Блокировка (клики сквозь окно)
+pt Bloqueio de clique transparente
+ko 클릭 통과 잠금
+tr Tıklama Geçiş Kilidi
+
+End
+it Fine
+zh-Hans 结尾
+zh-Hant 結尾
+ja 終了
+es Final
+fr Fin
+de Ende
+ru Конец
+pt Fim
+ko 끝
+tr Son
