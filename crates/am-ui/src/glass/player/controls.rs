@@ -138,6 +138,17 @@ impl GlassApp {
                             {
                                 buttons.lyrics = !buttons.lyrics;
                             }
+                            if !immersive
+                                && HAS_MINI
+                                && ui
+                                    .add(
+                                        MenuItem::new(tr("Mini Player"))
+                                            .checked(buttons.mini_player),
+                                    )
+                                    .clicked()
+                            {
+                                buttons.mini_player = !buttons.mini_player;
+                            }
                             widgets::divider(ui);
                             if ui.add(MenuItem::new(tr("Restore"))).clicked() {
                                 buttons = if !immersive && crate::theme::golden() {
@@ -170,7 +181,7 @@ mod tests {
         assert_eq!(transport_width(defaults, true), 176.);
         assert_eq!(trailing_width(defaults, true), 268.);
         assert_eq!(trailing_width(defaults, false), 176.);
-        for mask in 0..2048 {
+        for mask in 0..4096 {
             let on = |i: u32| mask & (1 << i) != 0;
             let show = PlayerButtons {
                 previous: on(0),
@@ -184,6 +195,7 @@ mod tests {
                 queue: on(8),
                 lyrics: on(9),
                 connect: on(10),
+                mini_player: on(11),
             };
             let left = transport_width(show, true);
             assert!((CONTROL..=176.).contains(&left));
@@ -196,6 +208,7 @@ mod tests {
                 264., 320., 334., 335.5, 336., 429., 430., 519., 520., 599., 600., 623., 624.,
             ] {
                 let (visible, controls) = narrow(show, width);
+                assert_eq!(visible.mini_player, show.mini_player);
                 assert_eq!(visible.next, show.next);
                 let count = |b: PlayerButtons| {
                     [
@@ -286,6 +299,15 @@ mod tests {
             };
             let label = tr("Player Controls");
             click(&mut host, &mut app, label, Role::ComboBox);
+            if height >= 844 {
+                assert_eq!(
+                    host.ctx
+                        .access_nodes()
+                        .iter()
+                        .any(|n| { n.role == Role::MenuItem && n.label == tr("Mini Player") }),
+                    !immersive && HAS_MINI
+                );
+            }
             save_preview(
                 &host,
                 width,
