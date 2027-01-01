@@ -258,8 +258,11 @@ impl App {
         self.credits
             .follow(&self.library.tracks, &self.library.account_tracks);
         self.library.artists = artists_of(&self.credits, &self.library.tracks);
-        self.artist_pictures
-            .follow(&self.library.account_tracks, &self.credits);
+        self.artist_pictures.follow(
+            &self.library.account_tracks,
+            &self.credits,
+            self.library_lists.songs_are_fresh(),
+        );
     }
 
     /// The songs of the library by `artist`, alone or with others.
