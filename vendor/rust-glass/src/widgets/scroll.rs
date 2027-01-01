@@ -524,9 +524,11 @@ impl<'a> ScrollArea<'a> {
         // scroll just far enough to show it.
         if revealing && let Some(target) = ui.ctx.reveal_rect {
             const MARGIN: f32 = 12.0;
+            // With a remote the title above a row comes into view with it.
+            let above = if ui.ctx.remote { 60.0_f32.min(view.height() * 0.2) } else { MARGIN };
             let shown = [
                 (view.min.x + MARGIN, view.max.x - MARGIN),
-                (view.min.y + self.inset_top + MARGIN, view.max.y - self.inset_bottom - MARGIN),
+                (view.min.y + self.inset_top + above, view.max.y - self.inset_bottom - MARGIN),
             ];
             let wanted = [(target.min.x, target.max.x), (target.min.y, target.max.y)];
             for a in 0..2 {
@@ -611,7 +613,8 @@ impl<'a> ScrollArea<'a> {
             ui.ctx.request_repaint_after(std::time::Duration::from_secs_f64(left.max(0.001)));
         }
         let c = Color::black(0.38).lerp(Color::white(0.45), ui.surface.darkness());
-        let alpha = s.bar.value;
+        // A remote has nothing to hold it with.
+        let alpha = if ui.ctx.remote { 0.0 } else { s.bar.value };
         for (a, bar_id, hot, start, len) in bars.into_iter().flatten() {
             let wide = ui.ctx.animate_bool(bar_id.with("wide"), hot, Tuning::SNAP);
             let bw = 4.0 + 3.0 * wide;

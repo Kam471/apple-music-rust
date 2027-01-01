@@ -283,6 +283,7 @@ impl Widget for TextEdit<'_> {
             e.cursor = self.text.len();
             e.anchor = e.cursor;
         }
+        ui.ctx.fields.push(id);
         // With a remote, OK on the field brings up the keyboard.
         if ui.ctx.remote && r.focused {
             if !ui.ctx.remote_keyboard_open() && !ui.ctx.keyboard_done && ui.ctx.input.take_key(Key::Enter)

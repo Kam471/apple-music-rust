@@ -123,10 +123,20 @@ impl GlassApp {
                 Tuning::new(0.5, 1.0),
             )
             .clamp(0.0, 1.0);
+        // On a TV it is there at once: every frame of a slide draws the whole screen.
+        let risen = if ctx.remote {
+            f32::from(u8::from(open))
+        } else {
+            risen
+        };
         self.big_player.covers = open && risen > 0.998;
         self.big_player.risen = risen > 0.005;
         if !open && !self.big_player.risen {
             self.stop_motion(ctx);
+            return;
+        }
+        if ctx.remote {
+            self.draw_tv_player(ctx, app);
             return;
         }
         let backdrop = app.services.config.lock().ui.immersive.backdrop;

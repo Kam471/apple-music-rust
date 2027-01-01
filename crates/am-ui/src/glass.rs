@@ -148,6 +148,7 @@ mod song_click;
 mod song_order;
 mod sound;
 mod tray;
+mod tv;
 mod video;
 mod welcome;
 
@@ -498,6 +499,7 @@ struct GlassApp {
     /// The playlist folders open in the sidebar.
     open_folders: HashSet<String>,
     big_player: big_player::BigPlayer,
+    tv: tv::Tv,
     full_screen: full_screen::FullScreen,
     mini: mini::Mini,
     card_motion: card_motion::CardMotion,
@@ -742,12 +744,15 @@ impl GlassApp {
         if metrics.compact {
             self.compact_account(ui, app);
         }
+        if ui.ctx.remote {
+            self.tv_settings(ui, app);
+        }
         match &app.screen {
             Screen::Home => self.draw_home(ui, app, metrics),
             Screen::Stations => self.draw_stations(ui, app, metrics),
             Screen::Browse => self.draw_browse(ui, app, metrics),
             Screen::Search => self.draw_search(ui, app, metrics),
-            Screen::Library if metrics.compact => self.draw_compact_library(ui, app, metrics),
+            Screen::Library if metrics.strips => self.draw_compact_library(ui, app, metrics),
             Screen::Library => self.draw_library(ui, app, metrics),
             Screen::Radio => self.draw_radio(ui, app, metrics),
             Screen::Downloaded => self.draw_downloaded(ui, app, metrics),
@@ -2057,7 +2062,12 @@ impl AppTrait for GlassApp {
             app.screen == Screen::Queue,
             self.big_player.covers || self.welcome.shown,
         );
-        let mut metrics = Metrics::new(width - dock.reserved, height);
+        let tv = ctx.remote;
+        let mut metrics = if tv {
+            Metrics::tv(width, height, app.now.is_some())
+        } else {
+            Metrics::new(width - dock.reserved, height)
+        };
         metrics.grid_width = (metrics.content_width + dock.reserved - dock.grid).max(0.0);
         ctx.theme.dark = app.dark;
         self.draw_glow(ctx, &app);
@@ -2096,6 +2106,10 @@ impl AppTrait for GlassApp {
 
         // Nothing of the page shows below the immersive player.
         let covered = self.big_player.covers;
+        if tv {
+            self.follow_remote(ctx, &app);
+            Self::page_begins(ctx);
+        }
         if covered {
         } else if matches!(app.screen, Screen::Lyrics) {
             self.draw_lyrics(ctx, &app, metrics);
@@ -2105,9 +2119,9 @@ impl AppTrait for GlassApp {
                 "page-content",
                 rect(
                     metrics.content_x + dock.page_offset,
-                    TITLE_BAR,
+                    metrics.top,
                     metrics.content_width,
-                    height - TITLE_BAR,
+                    height - metrics.top - metrics.bottom,
                 ),
                 |ui| {
                     ui.opacity *= dock.opacity;
@@ -2148,7 +2162,13 @@ impl AppTrait for GlassApp {
             );
         }
 
+        if tv {
+            Self::page_done(ctx);
+        }
         if covered {
+        } else if tv {
+            self.draw_tv_bar(ctx, &app, metrics);
+            self.draw_tv_sidebar(ctx, &app, height);
         } else if metrics.sidebar {
             self.draw_sidebar(ctx, &app, height);
         } else {
@@ -2157,7 +2177,7 @@ impl AppTrait for GlassApp {
         if !metrics.sidebar && !covered {
             self.draw_compact_back(ctx, &app);
         }
-        if !covered {
+        if !covered && !tv {
             if dock.reserved > 0.0 {
                 self.draw_queue_sidebar(ctx, &app, &dock);
             }
@@ -2216,6 +2236,9 @@ impl AppTrait for GlassApp {
             #[cfg(windows)]
             if self.enter_desktop_mini(ctx) {
                 return;
+            }
+            if tv {
+                self.remote_back(ctx, &shared.lock());
             }
             self.handle_keyboard(ctx);
         }
@@ -2344,6 +2367,7 @@ pub fn run(services: Arc<Services>, link: Option<String>) -> Result<(), String> 
             smart_page: None,
             open_folders: Default::default(),
             big_player: Default::default(),
+            tv: Default::default(),
             full_screen: Default::default(),
             mini: Default::default(),
             card_motion: Default::default(),
@@ -2537,6 +2561,7 @@ pub fn run_android_ui(session: &AndroidSession, link: Option<String>) -> Result<
             smart_page: None,
             open_folders: Default::default(),
             big_player: Default::default(),
+            tv: Default::default(),
             full_screen: Default::default(),
             mini: Default::default(),
             card_motion: Default::default(),
@@ -2582,6 +2607,7 @@ pub(crate) mod preview_tests {
     mod side_buttons;
     mod smart_playlist_pages;
     mod square_covers;
+    mod tv;
     use super::*;
     use rust_glass::headless::Headless;
 
@@ -2908,6 +2934,7 @@ pub(crate) mod preview_tests {
             smart_page: None,
             open_folders: Default::default(),
             big_player: Default::default(),
+            tv: Default::default(),
             full_screen: Default::default(),
             mini: Default::default(),
             card_motion: Default::default(),
@@ -4570,6 +4597,7 @@ pub(crate) mod preview_tests {
             smart_page: None,
             open_folders: Default::default(),
             big_player: Default::default(),
+            tv: Default::default(),
             full_screen: Default::default(),
             mini: Default::default(),
             card_motion: Default::default(),

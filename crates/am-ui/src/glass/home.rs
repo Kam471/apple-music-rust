@@ -113,7 +113,7 @@ impl GlassApp {
         cards: &[Feature],
         aspect: f32,
     ) {
-        if metrics.compact {
+        if metrics.strips {
             let head = if cards.iter().any(|card| !card.label.is_empty()) {
                 18.0
             } else {
@@ -245,7 +245,7 @@ impl GlassApp {
         section: &HomeSection,
         videos: bool,
     ) {
-        if metrics.compact && !section.items.is_empty() {
+        if metrics.strips && !section.items.is_empty() {
             widgets::section_title(ui, &section.title, app.dark);
             self.draw_strip_shelf(ui, app, index, &section.items, section.hero, videos);
             return;
@@ -352,11 +352,11 @@ impl GlassApp {
             {
                 self.send(Message::Navigate(Screen::Stations));
             }
-            if count > columns && !metrics.compact {
+            if count > columns && !metrics.strips {
                 self.draw_pager(ui, STATIONS_SHELF_PAGE, first, count, columns);
             }
         });
-        if metrics.compact && !stations.is_empty() {
+        if metrics.strips && !stations.is_empty() {
             // The cover, two lines and the button.
             let card = vec2(super::phone::CARD, super::phone::CARD + 122.0);
             self.strip(ui, STATIONS_SHELF_PAGE, count, card, |me, ui, index| {

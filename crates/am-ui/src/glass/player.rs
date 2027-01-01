@@ -122,7 +122,9 @@ impl GlassApp {
 
     fn player_wide(&mut self, ui: &mut Ui, app: &App, inner: Rect) {
         let roomy = inner.width() >= 860.0;
-        let show = super::connect::buttons(app);
+        let mut show = super::connect::buttons(app);
+        // The remote of a TV has buttons for the volume.
+        show.volume &= !ui.ctx.remote;
         let left = controls::transport_width(show, true);
         // Where there is less room the keyboard opens the mini player.
         let mini = roomy && super::mini::OFFERED;
@@ -480,6 +482,11 @@ impl GlassApp {
         } else {
             (&icons::PLAY, tr("Play"))
         };
+        if ui.ctx.remote {
+            // The remote comes to the bar here.
+            let play = ui.make_id(("player-button", name));
+            ui.ctx.zone_home(super::tv::BAR, play);
+        }
         if icon_button(ui, icon, name, enabled) {
             self.send(Message::TogglePlay);
         }
@@ -586,7 +593,10 @@ impl GlassApp {
                         None,
                     );
             }
-            ui.focusable(id);
+            // With a remote the song is moved in the player, where the line has room.
+            if !ui.ctx.remote {
+                ui.focusable(id);
+            }
             ui.focus_ring(id, bar, Corner::Capsule);
             if let Some(seconds) = ui.ctx.take_access_number(id).filter(|s| s.is_finite()) {
                 let target = (seconds as f32 * 1000.0).clamp(0.0, duration - 1.0);
@@ -629,7 +639,9 @@ impl GlassApp {
         };
         let id = ui.make_id("player-duration");
         let response = ui.interact(id, area, Sense::Click);
-        ui.focusable(id);
+        if !ui.ctx.remote {
+            ui.focusable(id);
+        }
         if let Some(node) = ui.access(id, rust_glass::accessibility::Role::Button, area) {
             node.label(label).value(&text);
         }
@@ -746,7 +758,7 @@ pub(super) fn motion_key(track: &am_core::Track) -> Option<String> {
     catalog(&track.id.0).then(|| format!("songs/{}", track.id.0))
 }
 
-fn favourite_action(app: &App) -> (Option<&am_core::Track>, bool, &'static str) {
+pub(super) fn favourite_action(app: &App) -> (Option<&am_core::Track>, bool, &'static str) {
     let track = app.now.as_ref().filter(|_| !app.on_radio());
     let favourite = track.is_some_and(|track| app.favourite_ids.contains(&track.id.0));
     let label = if favourite {
@@ -830,7 +842,8 @@ pub(super) fn bare_button(ui: &mut Ui, name: &str, enabled: bool) -> (Rect, Colo
     let id = ui.make_id(("player-button", name));
     let response = ui.interact(id, area, Sense::Click);
     controls::accessible(ui, &response, name, enabled);
-    if enabled && response.hovered {
+    let chosen = ui.ctx.remote && ui.ctx.shows_focus(response.id);
+    if enabled && (response.hovered || chosen) {
         let fill = ui.surface.fill_color();
         ui.painter().fill(area, Corner::Capsule, fill);
     }
