@@ -19,6 +19,7 @@ use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 use bytemuck::{Pod, Zeroable};
 
 use crate::paint::{Cmd, DrawData, GShapeInst, GlassInst, ImageId, MaskInst, ShapeInst};
+use crate::paint::{FAST_FILL, FAST_IMAGE, FAST_SOFT, SLOW, look_of};
 use crate::text::{ATLAS_SIZE, SPRITE_ATLAS_SIZE, TextEngine};
 
 const SCENE_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgb10a2Unorm;
@@ -767,6 +768,17 @@ fn shape_extent(s: &ShapeInst) -> Px {
     out
 }
 
+/// Draws with the shaders that can do everything, for the tests that compare them with the others.
+#[cfg(test)]
+pub(crate) static WHOLE: AtomicBool = AtomicBool::new(false);
+
+pub(crate) fn whole_shaders() -> bool {
+    #[cfg(test)]
+    return WHOLE.load(Ordering::Relaxed);
+    #[cfg(not(test))]
+    false
+}
+
 /// FNV-1a over 32 bit words.
 fn hash_bytes(h: u64, bytes: &[u8]) -> u64 {
     let mut h = h;
@@ -879,6 +891,11 @@ struct Damage {
     dirty: Vec<bool>,
     looks: Vec<u64>,
     moved: Vec<Px>,
+    /// Glass may keep what it read for a frame although that changed: at low quality, where
+    /// reading it costs more than half of a frame.
+    thrifty: bool,
+    /// It did so in the last frame, and has to read in the next one.
+    behind: bool,
 }
 
 impl Damage {
@@ -942,6 +959,7 @@ impl Damage {
         let mut moved = std::mem::take(&mut self.moved);
         dirty.clear();
         moved.clear();
+        let hold = self.thrifty && self.valid && !std::mem::take(&mut self.behind);
         for (level, pass) in plan.passes.iter().enumerate() {
             // What the glass of this pass reads: the passes before it.
             looks.clear();
@@ -955,8 +973,16 @@ impl Damage {
                 let again = !self.valid
                     || self.prev_inputs.get(i) != Some(&key)
                     || moved.iter().any(|m| m.intersects(&u.reads));
-                dirty.push(again);
-                self.inputs.push(key);
+                // The same glass in the same place, over something else.
+                let old = self.prev_inputs.get(i).filter(|old| hold && again && (old.0, old.2) == (key.0, key.2));
+                if let Some(old) = old {
+                    self.behind = true;
+                    dirty.push(false);
+                    self.inputs.push(*old);
+                } else {
+                    dirty.push(again);
+                    self.inputs.push(key);
+                }
                 looks.push(look);
             }
             let first = dirty.len() - pass.glass.len();
@@ -1239,7 +1265,11 @@ pub struct Renderer {
     device: wgpu::Device,
     queue: wgpu::Queue,
     shape_pipe: wgpu::RenderPipeline,
+    /// For the shapes of each [`look_of`] but the last.
+    fast_pipes: [wgpu::RenderPipeline; SLOW],
     glass_pipe: wgpu::RenderPipeline,
+    /// For glass of one shape at low quality.
+    low_pipe: wgpu::RenderPipeline,
     half_pipe: wgpu::RenderPipeline,
     blur_pipe: wgpu::RenderPipeline,
     present_pipe: wgpu::RenderPipeline,
@@ -1477,9 +1507,57 @@ impl Renderer {
             step_mode: wgpu::VertexStepMode::Instance,
             attributes: &SHAPE_ATTRS,
         })];
+        let shape_pl = pipe_layout(&[Some(&shape_layout), Some(&atlas_layout), Some(&image_layout)]);
+        // Each has the groups it reads and no other, see `fs_image`.
+        let fast_pls = [
+            pipe_layout(&[Some(&shape_layout)]),
+            pipe_layout(&[Some(&shape_layout), Some(&image_layout)]),
+            pipe_layout(&[Some(&shape_layout), Some(&atlas_layout)]),
+            pipe_layout(&[Some(&shape_layout)]),
+        ];
+        let fast_attrs = {
+            use wgpu::VertexFormat::{Float32, Float32x2, Float32x4, Uint32};
+            let fields = [
+                (Float32x4, std::mem::offset_of!(ShapeInst, rect)),
+                (Float32x4, std::mem::offset_of!(ShapeInst, uv)),
+                (Float32x4, std::mem::offset_of!(ShapeInst, color)),
+                (Float32x4, std::mem::offset_of!(ShapeInst, color2)),
+                (Float32x2, std::mem::offset_of!(ShapeInst, radius)),
+                (Float32x4, std::mem::offset_of!(ShapeInst, clip)),
+                (Uint32, std::mem::offset_of!(ShapeInst, kind)),
+                (Uint32, std::mem::offset_of!(ShapeInst, mask)),
+                (Float32, std::mem::offset_of!(ShapeInst, power)),
+                (Uint32, std::mem::offset_of!(ShapeInst, corners)),
+                (Float32, std::mem::offset_of!(ShapeInst, soft)),
+            ];
+            let mut location = 0;
+            fields.map(|(format, offset)| {
+                location += 1;
+                wgpu::VertexAttribute { format, offset: offset as u64, shader_location: location - 1 }
+            })
+        };
+        let fast_buffers = [Some(wgpu::VertexBufferLayout {
+            array_stride: std::mem::size_of::<ShapeInst>() as u64,
+            step_mode: wgpu::VertexStepMode::Instance,
+            attributes: &fast_attrs,
+        })];
+        let fast_pipes = std::array::from_fn(|look| {
+            let (kind, masked) = (look / 2, look % 2 == 1);
+            pipe_with_buffers(
+                "fast shape",
+                &fast_pls[kind],
+                &shape_mod,
+                ("vs_fast", ["fs_fill", "fs_image", "fs_glyph", "fs_soft"][kind]),
+                TriangleStrip,
+                SCENE_FORMAT,
+                Some(premultiplied),
+                &[("MASKED", f64::from(u8::from(masked)))],
+                &fast_buffers,
+            )
+        });
         let shape_pipe = pipe_with_buffers(
             "shape",
-            &pipe_layout(&[Some(&shape_layout), Some(&atlas_layout), Some(&image_layout)]),
+            &shape_pl,
             &shape_mod,
             ("vs", "fs"),
             TriangleStrip,
@@ -1516,6 +1594,17 @@ impl Renderer {
             &glass_pl,
             &glass_mod,
             ("vs", "fs"),
+            TriangleStrip,
+            SCENE_FORMAT,
+            Some(premultiplied),
+            &[],
+            &glass_buffers,
+        );
+        let low_pipe = pipe_with_buffers(
+            "glass low",
+            &glass_pl,
+            &glass_mod,
+            ("vs", "fs_low"),
             TriangleStrip,
             SCENE_FORMAT,
             Some(premultiplied),
@@ -1611,7 +1700,9 @@ impl Renderer {
             device,
             queue,
             shape_pipe,
+            fast_pipes,
             glass_pipe,
+            low_pipe,
             half_pipe,
             blur_pipe,
             present_pipe,
@@ -2231,6 +2322,11 @@ impl Renderer {
         if self.quality == Quality::Auto { self.auto.step } else { self.quality.step() }
     }
 
+    /// Glass shows what was behind it a frame ago: another frame has to follow.
+    pub(crate) fn glass_behind(&self) -> bool {
+        self.damage.behind
+    }
+
     /// Measurements are still in flight.
     pub fn stats_pending(&self) -> bool {
         self.readbacks.iter().any(|r| r.state.load(Ordering::Acquire) != 0)
@@ -2257,6 +2353,7 @@ impl Renderer {
         if self.full_redraw {
             self.damage.valid = false;
         }
+        self.damage.thrifty = self.quality_step() >= 2;
         let areas = self.damage.find(data, &plan, screen);
         // Around all areas. Everything drawn is cut to each area in turn.
         let area = areas.bounds();
@@ -2411,6 +2508,7 @@ impl Renderer {
             q.write_buffer(&self.probes, 0, bytemuck::cast_slice(rects));
         }
 
+        let quality_step = self.quality_step();
         let passes = if nothing { &[][..] } else { &plan.passes[..] };
         infos.clear();
         infos.resize(passes.len() * INFO_STRIDE as usize, 0);
@@ -2611,7 +2709,34 @@ impl Renderer {
                             let img = self.images.get(&image.0).or_else(|| self.images.get(&NO_IMAGE.0));
                             if let Some((_, g)) = img {
                                 rp.set_bind_group(2, g, &[]);
-                                rp.draw(0..4, start..end);
+                                // Those that look the same one after another go together.
+                                let mut from = start;
+                                let mut drawn = SLOW;
+                                while from < end {
+                                    let look = look_of(&plan.shapes[from as usize]);
+                                    let same = |s: &&ShapeInst| look_of(s) == look;
+                                    let run = plan.shapes[from as usize..end as usize].iter().take_while(same);
+                                    let to = from + run.count() as u32;
+                                    if drawn != look {
+                                        rp.set_pipeline(self.fast_pipes.get(look).unwrap_or(&self.shape_pipe));
+                                        // An image takes the place of the glyphs.
+                                        match look / 2 {
+                                            FAST_FILL | FAST_SOFT => {}
+                                            FAST_IMAGE => rp.set_bind_group(1, g, &[]),
+                                            _ => rp.set_bind_group(1, &self.atlas_group, &[]),
+                                        }
+                                        if look == SLOW {
+                                            rp.set_bind_group(2, g, &[]);
+                                        }
+                                        drawn = look;
+                                    }
+                                    rp.draw(0..4, from..to);
+                                    from = to;
+                                }
+                                if drawn != SLOW {
+                                    rp.set_pipeline(&self.shape_pipe);
+                                    rp.set_bind_group(1, &self.atlas_group, &[]);
+                                }
                             }
                         }
                         Item::Glass(index) => {
@@ -2633,9 +2758,11 @@ impl Renderer {
                                 rp.draw(0..4, half..half + 1);
                                 mode = 1;
                             }
-                            if mode != 2 {
-                                mode = 2;
-                                rp.set_pipeline(&self.glass_pipe);
+                            let low = quality_step >= 2 && g.shape_count == 1 && !whole_shaders();
+                            let wanted = if low { 3 } else { 2 };
+                            if mode != wanted {
+                                mode = wanted;
+                                rp.set_pipeline(if low { &self.low_pipe } else { &self.glass_pipe });
                                 rp.set_vertex_buffer(0, self.glasses.buffer.slice(..));
                                 rp.set_bind_group(0, &self.glass_group, &[]);
                                 rp.set_bind_group(1, &lv.glass_group, &[]);
@@ -3035,6 +3162,27 @@ mod tests {
         let near = find(&frame(570.0)).unwrap();
         assert_eq!(near.dirty, [true]);
         assert!(near.area.x0 <= 570.0 && near.area.x1 >= 620.0, "{:?}", near.area);
+    }
+
+    #[test]
+    fn thrifty_glass_reads_every_other_frame_and_catches_up() {
+        let screen = Px { x0: 0.0, y0: 0.0, x1: 1024.0, y1: 512.0 };
+        let mut damage = Damage { thrifty: true, ..Default::default() };
+        let mut reads = |x: f32| {
+            let mut d = DrawData { ppp: 1.0, ..Default::default() };
+            shape_at(&mut d, x, 10.0);
+            glass_at(&mut d, 600.0, true);
+            damage.find(&d, &Renderer::plan(&d, screen, &mut Grid::default()), screen);
+            (damage.dirty[0], damage.behind)
+        };
+        assert_eq!(reads(570.0), (true, false));
+        // It moves under the glass.
+        assert_eq!(reads(572.0), (false, true));
+        assert_eq!(reads(574.0), (true, false));
+        assert_eq!(reads(576.0), (false, true));
+        // It stopped: the glass reads once more, and then it is at rest.
+        assert_eq!(reads(576.0), (true, false));
+        assert_eq!(reads(576.0), (false, false));
     }
 
     #[test]

@@ -312,6 +312,9 @@ pub struct Context {
     /// start with [`Quality::Auto`](crate::Quality::Auto), which steps down
     /// only on a GPU that cannot keep up.
     pub quality: crate::Quality,
+    /// Bars and panels are plain surfaces. Glass has to draw the page below it first and then
+    /// blur it, which takes the GPU of a TV longer than the page itself.
+    pub solid_glass: bool,
     /// Mouse cursor for this frame. Widgets set it while hovered.
     pub cursor: Cursor,
     /// Requests to the window host, handled after the frame.
@@ -460,6 +463,7 @@ impl Context {
             zoom: 1.0,
             clear_color: Color::gray(0.85),
             quality: crate::Quality::Auto,
+            solid_glass: false,
             cursor: Cursor::Default,
             host_commands: Vec::new(),
             uploads: Vec::new(),
@@ -579,6 +583,7 @@ impl Context {
         }
         self.paint.glass_tint = self.theme.glass_tint;
         self.paint.reduce_transparency = self.theme.reduce_transparency;
+        self.paint.solid_glass = self.solid_glass;
         self.paint.increase_contrast = self.theme.increase_contrast;
         self.paint.dark = self.theme.dark;
 
