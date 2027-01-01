@@ -14,7 +14,6 @@
 //! use the native liquid tab bar and keep the mini player above it.
 
 mod app_icon;
-mod apple_fonts;
 mod artist;
 mod artist_pictures;
 mod artwork_disk;
@@ -102,6 +101,7 @@ use am_audio::{Engine, Event, PathReport, Transport};
 use am_catalog::{Catalog, LibraryAlbum, SearchResults};
 use am_config::{Config, Paths};
 use am_core::{Album, Artwork, Id, Playlist, QualityTier, Track};
+use am_fonts as apple_fonts;
 use am_output::DeviceInfo;
 use am_platform::PlatformInfo;
 use parking_lot::Mutex;
