@@ -770,6 +770,7 @@ impl GlassApp {
             Screen::RecentlyAdded => self.draw_recently_added(ui, app, metrics),
             Screen::Favourites => self.draw_favourites(ui, app),
             Screen::History => self.draw_history(ui, app),
+            Screen::ListeningCalendar => self.draw_listening_calendar(ui, app),
             Screen::Albums => self.draw_album_page(ui, app, metrics),
             Screen::Artists => self.draw_artists(ui, app),
             Screen::Songs => self.draw_songs(ui, app),

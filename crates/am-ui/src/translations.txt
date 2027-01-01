@@ -9548,6 +9548,110 @@ pt Ao usar o app, as reproduções mais antigas e suas estatísticas serão excl
 ko 앱을 사용할 때 이전 재생 기록과 해당 통계가 이 PC에서 영구적으로 삭제됩니다. Apple Music 및 Last.fm의 기록은 변경되지 않습니다.
 tr Uygulamayı kullandıkça eski çalma kayıtları ve istatistikleri bu bilgisayardan kalıcı olarak silinir. Apple Music ve Last.fm geçmişiniz değişmez.
 
+Listening Calendar
+it Calendario di ascolto
+zh-Hans 听歌日历
+zh-Hant 聆聽日曆
+ja 再生カレンダー
+es Calendario de escucha
+fr Calendrier d’écoute
+de Hörkalender
+ru Календарь прослушиваний
+pt Calendário de reprodução
+ko 감상 캘린더
+tr Dinleme Takvimi
+
+{0} {1}|calendar month
+it {0} {1}
+zh-Hans {1}年{0}
+zh-Hant {1}年{0}
+ja {1}年{0}
+es {0} de {1}
+fr {0} {1}
+de {0} {1}
+ru {0} {1}
+pt {0} de {1}
+ko {1}년 {0}
+tr {0} {1}
+
+Previous Month
+it Mese precedente
+zh-Hans 上个月
+zh-Hant 上個月
+ja 前の月
+es Mes anterior
+fr Mois précédent
+de Vorheriger Monat
+ru Предыдущий месяц
+pt Mês anterior
+ko 이전 달
+tr Önceki Ay
+
+Next Month
+it Mese successivo
+zh-Hans 下个月
+zh-Hant 下個月
+ja 次の月
+es Mes siguiente
+fr Mois suivant
+de Nächster Monat
+ru Следующий месяц
+pt Próximo mês
+ko 다음 달
+tr Sonraki Ay
+
+All Days
+it Tutti i giorni
+zh-Hans 所有日期
+zh-Hant 所有日期
+ja すべての日
+es Todos los días
+fr Tous les jours
+de Alle Tage
+ru Все дни
+pt Todos os dias
+ko 전체 날짜
+tr Tüm Günler
+
+Couldn’t load listening history.
+it Impossibile caricare la cronologia di ascolto.
+zh-Hans 无法载入播放历史记录。
+zh-Hant 無法載入聆聽記錄。
+ja 再生履歴を読み込めませんでした。
+es No se ha podido cargar el historial de escucha.
+fr Impossible de charger l’historique d’écoute.
+de Der Hörverlauf konnte nicht geladen werden.
+ru Не удалось загрузить историю прослушиваний.
+pt Não foi possível carregar o histórico de reprodução.
+ko 감상 기록을 불러올 수 없습니다.
+tr Dinleme geçmişi yüklenemedi.
+
+Same days last month · {0}
+it Stessi giorni del mese scorso · {0}
+zh-Hans 上月同期 · {0}
+zh-Hant 上個月同期 · {0}
+ja 先月の同じ期間 · {0}
+es Mismos días del mes pasado · {0}
+fr Mêmes jours le mois dernier · {0}
+de Gleiche Tage im Vormonat · {0}
+ru За те же дни прошлого месяца · {0}
+pt Mesmos dias do mês passado · {0}
+ko 지난달 같은 기간 · {0}
+tr Geçen ayın aynı günleri · {0}
+
+Previous month · {0}
+it Mese precedente · {0}
+zh-Hans 上个月 · {0}
+zh-Hant 上個月 · {0}
+ja 先月 · {0}
+es Mes anterior · {0}
+fr Mois précédent · {0}
+de Vormonat · {0}
+ru Прошлый месяц · {0}
+pt Mês anterior · {0}
+ko 지난달 · {0}
+tr Önceki ay · {0}
+
 Listening History
 it Cronologia ascolti
 zh-Hans 收听历史
