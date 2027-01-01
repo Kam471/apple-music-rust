@@ -699,11 +699,13 @@ pub fn parse_fragment(data: &[u8], start: usize) -> Result<Option<(Fragment, usi
         .ok_or_else(|| AppleError::Manifest("missing mdat".into()))?;
 
     // `data_offset` is relative to `base_data_offset`, or to the start of the `moof`
-    // when the base is absent.
+    // when the base is absent. Per ISO/IEC 14496-12 §8.8.8 it is signed.
     let base = base_data_offset.unwrap_or(moof.start);
-    let payload = base
-        .checked_add(data_offset)
-        .ok_or_else(|| AppleError::Manifest("data offset too large".into()))?;
+    let payload = i128::try_from(base)
+        .ok()
+        .and_then(|base| base.checked_add(i128::from(data_offset)))
+        .and_then(|sum| usize::try_from(sum).ok())
+        .ok_or_else(|| AppleError::Manifest("trun data_offset out of range".into()))?;
     let _ = default_sample_size;
 
     Ok(Some((
@@ -720,8 +722,8 @@ pub fn parse_fragment(data: &[u8], start: usize) -> Result<Option<(Fragment, usi
     )))
 }
 
-/// Reads `sample_count` and `data_offset` from a `trun` body.
-fn parse_trun(body: &[u8]) -> Result<(Vec<u32>, usize)> {
+/// Reads `sample_count` and signed `data_offset` from a `trun` body.
+fn parse_trun(body: &[u8]) -> Result<(Vec<u32>, i32)> {
     if body.len() < 8 {
         return Err(AppleError::Manifest("trun too short".into()));
     }
@@ -738,8 +740,7 @@ fn parse_trun(body: &[u8]) -> Result<(Vec<u32>, usize)> {
         if off + 4 > body.len() {
             return Err(AppleError::Manifest("trun data_offset truncated".into()));
         }
-        let value =
-            u32::from_be_bytes([body[off], body[off + 1], body[off + 2], body[off + 3]]) as usize;
+        let value = i32::from_be_bytes([body[off], body[off + 1], body[off + 2], body[off + 3]]);
         off += 4;
         value
     } else {
@@ -962,4 +963,24 @@ mod tests {
         let (fragment, _) = parse_fragment(&data, 0).expect("parse").expect("fragment");
         assert_eq!(fragment.sample_sizes, [3, 2, 4]);
     }
+
+    #[test]
+    fn trun_data_offset_is_signed_and_checked() {
+        let negative = (-4i32) as u32;
+        let body = words(&[0x201, 1, negative, 3]);
+        let (sizes, offset) = parse_trun(&body).expect("trun");
+        assert_eq!(sizes, [3]);
+        assert_eq!(offset, -4);
+
+        let traf = [
+            mp4_box(b"tfhd", &words(&[0x02_0000, 1])),
+            mp4_box(b"trun", &words(&[0x201, 1, negative, 3])),
+        ]
+        .concat();
+        let moof = mp4_box(b"moof", &mp4_box(b"traf", &traf));
+        let data = [moof, mp4_box(b"mdat", &[1, 2, 3])].concat();
+        // `moof` starts at 0, so a negative `data_offset` must be rejected instead of wrapping.
+        assert!(parse_fragment(&data, 0).is_err());
+    }
+
 }
