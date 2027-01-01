@@ -114,7 +114,7 @@ impl GlassApp {
 
     fn player_wide(&mut self, ui: &mut Ui, app: &App, inner: Rect) {
         let roomy = inner.width() >= 860.0;
-        let show = app.services.config.lock().ui.player_buttons;
+        let show = super::connect::buttons(app);
         let left = controls::transport_width(show, true);
         let right = controls::trailing_width(show, roomy);
         let middle = inner.center().y - CONTROL * 0.5;
@@ -152,6 +152,9 @@ impl GlassApp {
             }
             if show.effects {
                 self.effects_button(ui, app, "bar");
+            }
+            if show.connect {
+                self.connect_button(ui, app, "bar");
             }
             if show.queue && queue_toggle(ui, &mut self.queue_sidebar, app.screen == Screen::Queue)
             {
@@ -215,7 +218,7 @@ impl GlassApp {
         let turn = self.follow_turn(ui.ctx, app);
         self.player_art(ui, app, art, turn);
         let phone = inner.width() < 430.0;
-        let chosen = app.services.config.lock().ui.player_buttons;
+        let chosen = super::connect::buttons(app);
         let (show, controls) = controls::narrow(chosen, inner.width());
         let text_width = (inner.width() - controls - 62.0).max(40.0);
         let titles = vec2(art.max.x + 8.0, art.min.y + 2.0);
@@ -248,6 +251,9 @@ impl GlassApp {
             }
             if show.effects {
                 self.effects_button(ui, app, "bar");
+            }
+            if show.connect {
+                self.connect_button(ui, app, "bar-narrow");
             }
             if show.queue && queue_toggle(ui, &mut self.queue_sidebar, app.screen == Screen::Queue)
             {
@@ -779,7 +785,7 @@ pub(super) fn bare_button(ui: &mut Ui, name: &str, enabled: bool) -> (Rect, Colo
 
 /// The glass of the bar, tinted with the color of the song. As `clear` grows
 /// it gives way to a faint dark glass that keeps the light of the page.
-fn bar_material(dark: bool, clear: f32) -> Material {
+pub(super) fn bar_material(dark: bool, clear: f32) -> Material {
     let mut material = theme::regular(dark);
     // An opaque bar stays so: there is no blur to see through it with.
     let clear = if theme::solid() { 0.0 } else { clear };

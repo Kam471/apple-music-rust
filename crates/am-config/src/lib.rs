@@ -540,6 +540,7 @@ pub struct PlayerButtons {
     pub effects: bool,
     pub queue: bool,
     pub lyrics: bool,
+    pub connect: bool,
 }
 
 impl Default for PlayerButtons {
@@ -555,6 +556,7 @@ impl Default for PlayerButtons {
             effects: true,
             queue: true,
             lyrics: true,
+            connect: true,
         }
     }
 }
@@ -854,6 +856,24 @@ impl Default for DiscordConfig {
     }
 }
 
+fn is_zero_u16(value: &u16) -> bool {
+    *value == 0
+}
+
+/// Control of the playback between devices of the same network.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct ConnectConfig {
+    /// Off, nothing listens and nothing is announced.
+    pub enabled: bool,
+    /// The name of the computer when missing.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub device_name: Option<String>,
+    /// 0 for any free one.
+    #[serde(skip_serializing_if = "is_zero_u16")]
+    pub port: u16,
+}
+
 /// Whole configuration document.
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
@@ -865,6 +885,8 @@ pub struct Config {
     pub ui: UiConfig,
     #[serde(skip_serializing_if = "is_default")]
     pub discord: DiscordConfig,
+    #[serde(skip_serializing_if = "is_default")]
+    pub connect: ConnectConfig,
     /// Pause optional sharing without changing either service's settings.
     #[serde(skip_serializing_if = "is_off")]
     pub paused_sharing: bool,

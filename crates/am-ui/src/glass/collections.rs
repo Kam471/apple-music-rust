@@ -197,8 +197,18 @@ impl GlassApp {
         app: &App,
         queued: Option<usize>,
     ) {
+        #[cfg(windows)]
+        let player = !self.big_player.open
+            && (target.id == ui.make_id("player-expand")
+                || target.id == ui.make_id("player-track-menu"));
         // Nothing a song offers can be done with a stream of the radio.
         if am_applemusic::radio::is_radio(&track.id.0) {
+            #[cfg(windows)]
+            if player {
+                context_menu(ui.ctx, target, 340.0, |ui| {
+                    self.desktop_mini.menu_item(ui, target.id.with("ctx"));
+                });
+            }
             return;
         }
         let menu = target.id.with("ctx");
@@ -224,6 +234,10 @@ impl GlassApp {
                     .id("track-menu")
                     .max_height(limit.min(MAIN_MENU_HEIGHT))
                     .show(ui, |ui| {
+                        #[cfg(windows)]
+                        if player {
+                            self.desktop_mini.menu_item(ui, menu);
+                        }
                         self.track_actions(ui, menu, face_id, track, app, queued)
                     }),
             }
