@@ -15,7 +15,7 @@ of the song, a studio equalizer, DJ-style transitions and sped up / slowed + rev
 ![Linux](https://img.shields.io/badge/Linux-Wayland%20%7C%20X11-FCC624)
 ![Lossless up to 24-bit 192 kHz](https://img.shields.io/badge/Lossless-24--bit%20%2F%20192%20kHz-1DB9A0)
 ![Rust 1.90+](https://img.shields.io/badge/Rust-1.90%2B-B7410E?logo=rust)
-![11 languages](https://img.shields.io/badge/Languages-11-8A2BE2)
+![12 languages](https://img.shields.io/badge/Languages-12-8A2BE2)
 ![Status: alpha](https://img.shields.io/badge/Status-alpha-orange)
 
 [Lossless](#lossless-on-windows-and-linux) · [Bit-perfect](#bit-perfect-output) · [See it](#see-it) · [Always in sync](#always-in-sync-with-apples-apps) · [Why](#why-this-exists) · [Is it safe?](#is-it-safe) · [Install it](#install-it)
@@ -133,7 +133,7 @@ From the first start to the last page, in order.
 <table>
 <tr>
 <td width="55%"><img src="docs/media/01-welcome.webp" alt="Hello screen, language, light or dark, sign in"/></td>
-<td><b>Hello.</b><br/>Swipe up, pick one of 11 languages, light or dark, and sign in with your Apple Account. Two-factor codes are supported.</td>
+<td><b>Hello.</b><br/>Swipe up, pick one of 12 languages, light or dark, and sign in with your Apple Account. Two-factor codes are supported.</td>
 </tr>
 </table>
 

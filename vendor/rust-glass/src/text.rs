@@ -801,9 +801,14 @@ impl TextEngine {
         let px = layout_px(st.size * ppp);
         let line_h = (px * 1.28).round();
         let named = st.family.filter(|name| self.has_family(name));
+        // San Francisco has no Arabic letters: Apple draws them with a font of its own.
+        let arabic = self.sans.starts_with("SF ")
+            && text.chars().any(|c| c.script() == Script::Arabic)
+            && self.has_family("SF Arabic");
         let family = match &self.display {
             _ if named.is_some() => named.unwrap_or_default().to_string(),
             _ if st.mono => self.mono.clone(),
+            _ if arabic => "SF Arabic".to_string(),
             // Apple switches to the display cut from 20 points up.
             Some(display) if st.size >= 20.0 => display.clone(),
             _ => self.sans.clone(),
@@ -1047,6 +1052,20 @@ mod tests {
         assert_eq!(row, column);
         let sum: u32 = out.iter().map(|&v| v as u32).sum();
         assert!((sum as f32 - 255.0 * 9.0).abs() < 60.0, "light lost: {sum}");
+    }
+
+    #[test]
+    fn arabic_with_a_number_keeps_everything_inside_its_box() {
+        let mut t = TextEngine::new();
+        for text in ["65 أغنية", "6 ساعات و10 دقائق", "أغنية", "تعذّر تنزيل «Song» (1/3)", "Song أغنية 3"] {
+            for style in [TextStyle::new(15.0), TextStyle::new(15.0).truncate(400.0), TextStyle::new(15.0).wrap(400.0)] {
+                let l = t.layout(text, &style);
+                assert_eq!(l.glyphs.iter().filter(|g| g.glyph == 0).count(), 0, "{text}");
+                let left = l.glyphs.iter().map(|g| g.pos.x).fold(f32::MAX, f32::min);
+                let right = l.glyphs.iter().map(|g| g.pos.x).fold(f32::MIN, f32::max);
+                assert!(left > -2.0 && right < l.size.x + 1.0, "{text}: {left} to {right} in {}", l.size.x);
+            }
+        }
     }
 
     #[test]

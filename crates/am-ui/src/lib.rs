@@ -15,6 +15,7 @@
 
 mod app_icon;
 mod apple_fonts;
+mod arabic;
 mod artist;
 mod artist_pictures;
 mod artwork_disk;
