@@ -697,6 +697,7 @@ mod tests {
         let (mut app, _) = App::new(crate::glass::preview_tests::services().await);
         app.queue = [0, 1, 2].map(track).into();
         app.queue_entries.replace(app.queue.len());
+        let _ = app.update(Message::SetQueueFirst(false));
         app.enqueue(vec![track(3)]);
         assert_eq!(app.queue, [0, 1, 2, 3].map(track));
 
