@@ -317,6 +317,7 @@ impl GlassApp {
     }
 
     /// The button of the player bar that opens it.
+    #[allow(dead_code)]
     pub(super) fn mini_button(&mut self, ui: &mut Ui) {
         let label = tr("Mini Player");
         let (area, color, clicked) = bare_button(ui, label, true);
