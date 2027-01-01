@@ -84,12 +84,15 @@ impl GlassApp {
     }
 
     pub(super) fn draw_queue(&mut self, ui: &mut Ui, app: &App, metrics: Metrics) {
-        let back = widgets::plain_icon(ui, Icon::ChevronLeft);
-        ui.ctx.access_label(back.id, tr("Back"));
-        if back.clicked() {
-            self.leave_queue(app);
+        // A phone has the arrow above the page.
+        if !(cfg!(target_os = "android") && metrics.compact) {
+            let back = widgets::plain_icon(ui, Icon::ChevronLeft);
+            ui.ctx.access_label(back.id, tr("Back"));
+            if back.clicked() {
+                self.leave_queue(app);
+            }
+            ui.space(spacing::SM);
         }
-        ui.space(spacing::SM);
         if app.now.is_none() && app.queue.is_empty() {
             widgets::page_title(ui, tr("Up Next"), None, app.dark);
             widgets::empty_state(
