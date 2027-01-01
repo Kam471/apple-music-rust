@@ -126,6 +126,7 @@ mod logo;
 mod lyrics;
 mod marquee;
 mod mini;
+mod mini_player;
 mod motion;
 mod new_playlist;
 mod phone;
@@ -388,6 +389,11 @@ async fn dispatch_loop(
             }
         }
         // Here rather than in a frame: a minimised window draws none.
+        if crate::chrome::has_pending_hotkey() {
+            if let Some(waker) = waker.lock().clone() {
+                waker.wake();
+            }
+        }
         let app = app.lock();
         crate::taskbar::sync(
             app.now.is_some(),
@@ -490,6 +496,7 @@ struct GlassApp {
     /// The playlist folders open in the sidebar.
     open_folders: HashSet<String>,
     big_player: big_player::BigPlayer,
+    mini_player: mini_player::MiniPlayer,
     full_screen: full_screen::FullScreen,
     mini: mini::Mini,
     card_motion: card_motion::CardMotion,
@@ -1712,7 +1719,7 @@ impl GlassApp {
         }
     }
 
-    fn handle_keyboard(&self, ctx: &mut Context) {
+    fn handle_keyboard(&mut self, ctx: &mut Context) {
         self.reveal_playing(ctx);
         self.queue_edit_shortcut(ctx);
         use rust_glass::input::Key;
@@ -1720,6 +1727,13 @@ impl GlassApp {
             self.send(Message::Navigate(Screen::Settings));
         }
         if ctx.input.preedit.is_some() {
+            return;
+        }
+        if !self.text_editing && take_command_shift(&mut ctx.input, Key::Char('m')) {
+            let cfg = self.app.lock().config().ui.mini_player;
+            if let Some(saved) = self.mini_player.toggle(ctx, cfg, self.window) {
+                self.send(Message::SetMiniPlayer(saved));
+            }
             return;
         }
         // A modifier can already have been released by the end of the
@@ -1795,6 +1809,20 @@ fn take_command(input: &mut rust_glass::input::Input, key: rust_glass::input::Ke
             .keys
             .iter()
             .any(|(k, m)| *k == key && m.command && !m.alt && !m.shift)
+    {
+        return false;
+    }
+    let fresh = input.key_once(key);
+    input.take_key(key);
+    fresh
+}
+
+fn take_command_shift(input: &mut rust_glass::input::Input, key: rust_glass::input::Key) -> bool {
+    if input.preedit.is_some()
+        || !input
+            .keys
+            .iter()
+            .any(|(k, m)| *k == key && m.command && !m.alt && m.shift)
     {
         return false;
     }
@@ -1972,7 +2000,7 @@ impl AppTrait for GlassApp {
             self.show_desktop_mini(ctx);
             return;
         }
-        self.chosen_zoom = if self.is_mini() {
+        self.chosen_zoom = if self.is_mini() || self.mini_player.open {
             1.0
         } else {
             zoom_in(self.window_points, scale)
@@ -2025,6 +2053,7 @@ impl AppTrait for GlassApp {
         if self.last_window_size != Some(window_size)
             && !self.fills_screen()
             && !self.is_mini()
+            && !self.mini_player.open
             && !self.video.full
         {
             self.last_window_size = Some(window_size);
@@ -2070,6 +2099,18 @@ impl AppTrait for GlassApp {
             self.draw_window_buttons(ctx, app.dark);
             let (left, right) = shell::title_insets(self.window_buttons);
             chrome::set_title_bar_insets(left, right);
+            return;
+        }
+
+        if let Some(handle) = self.window {
+            let hotkeys = app.config().ui.mini_player.global_hotkey;
+            handle.set_global_hotkeys(hotkeys);
+        }
+        self.poll_global_hotkeys(ctx, &app);
+
+        if self.draw_mini_player(ctx, &app) {
+            drop(app);
+            self.handle_keyboard(ctx);
             return;
         }
 
@@ -2323,6 +2364,7 @@ pub fn run(services: Arc<Services>, link: Option<String>) -> Result<(), String> 
             smart_page: None,
             open_folders: Default::default(),
             big_player: Default::default(),
+            mini_player: Default::default(),
             full_screen: Default::default(),
             mini: Default::default(),
             card_motion: Default::default(),
@@ -2511,6 +2553,7 @@ pub fn run_android_ui(session: &AndroidSession, link: Option<String>) -> Result<
             smart_page: None,
             open_folders: Default::default(),
             big_player: Default::default(),
+            mini_player: Default::default(),
             full_screen: Default::default(),
             mini: Default::default(),
             card_motion: Default::default(),
@@ -2882,6 +2925,7 @@ pub(crate) mod preview_tests {
             smart_page: None,
             open_folders: Default::default(),
             big_player: Default::default(),
+            mini_player: Default::default(),
             full_screen: Default::default(),
             mini: Default::default(),
             card_motion: Default::default(),
@@ -4542,6 +4586,7 @@ pub(crate) mod preview_tests {
             smart_page: None,
             open_folders: Default::default(),
             big_player: Default::default(),
+            mini_player: Default::default(),
             full_screen: Default::default(),
             mini: Default::default(),
             card_motion: Default::default(),
