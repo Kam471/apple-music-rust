@@ -745,6 +745,13 @@ fn glass_body(data: &DrawData, g: &GlassInst) -> Px {
     body
 }
 
+/// The id of the image a shape shows, or 0. Plain shapes and text go along in the batch of an
+/// image next to them without reading it, so another image there does not change them.
+fn image_read(s: &ShapeInst, image: ImageId) -> u64 {
+    use crate::paint::{ARC, GLYPH, LINE, RRECT, SPRITE};
+    if matches!(s.kind, RRECT | GLYPH | SPRITE | ARC | LINE) { 0 } else { u64::from(image.0) }
+}
+
 /// Where a shape can draw, before its clip.
 fn shape_extent(s: &ShapeInst) -> Px {
     let e = s.soft * 2.5 + s.stroke + 1.0;
@@ -973,7 +980,7 @@ impl Damage {
                             let r = shape_extent(s).intersect(&Px::new(s.clip)).intersect(&screen);
                             if !r.empty() {
                                 let item = hash_bytes(
-                                    mask(&self.masks, s.mask) ^ image.0 as u64,
+                                    mask(&self.masks, s.mask) ^ image_read(s, image),
                                     bytemuck::bytes_of(s),
                                 );
                                 self.mark(&r, item);
@@ -1275,6 +1282,8 @@ pub struct Renderer {
     timing: Option<Timing>,
     grid: Grid,
     damage: Damage,
+    /// The last frame drew something whose image was not there.
+    image_missing: bool,
     full_redraw: bool,
     /// Draws the inside of large blurred glass at half resolution.
     half: bool,
@@ -1646,6 +1655,7 @@ impl Renderer {
             timing,
             grid: Grid::default(),
             damage: Damage::default(),
+            image_missing: false,
             full_redraw: std::env::var_os("RUST_GLASS_FULL_REDRAW").is_some_and(|v| v != "0"),
             half: !std::env::var_os("RUST_GLASS_NO_HALF").is_some_and(|v| v != "0"),
             glass_scratch: Vec::new(),
@@ -1747,8 +1757,11 @@ impl Renderer {
                 resource: wgpu::BindingResource::TextureView(&t.create_view(&Default::default())),
             }],
         });
-        self.images.insert(id.0, (t, group));
-        self.damage.valid = false;
+        // A new image changes only where it is drawn, which the frame finds by its id. The same
+        // id with another picture looks unchanged to it.
+        if self.images.insert(id.0, (t, group)).is_some() {
+            self.damage.valid = false;
+        }
     }
 
     /// Sends what was uploaded when no frame is drawn. Until then the GPU
@@ -1759,8 +1772,8 @@ impl Renderer {
     }
 
     pub fn remove_image(&mut self, id: ImageId) {
-        if id.0 != 0 && self.images.remove(&id.0).is_some() {
-            self.damage.valid = false;
+        if id.0 != 0 {
+            self.images.remove(&id.0);
         }
     }
 
@@ -2254,6 +2267,14 @@ impl Renderer {
             }
         }
         self.free_levels(&plan);
+        // Something drawn without its image, in this frame or in the last one: the same commands
+        // give another picture once the image comes or goes.
+        let without = plan.passes.iter().flat_map(|pass| &pass.items).any(|item| {
+            matches!(item, Item::Shapes { image, .. } if !self.images.contains_key(&image.0))
+        });
+        if std::mem::replace(&mut self.image_missing, without) || without {
+            self.damage.valid = false;
+        }
         if self.full_redraw {
             self.damage.valid = false;
         }
