@@ -236,6 +236,24 @@ pub enum HostCommand {
     Hide,
     /// Show the window and bring it to the front.
     Show,
+    /// Keep the window above other normal windows, or return it to normal layering.
+    AlwaysOnTop(bool),
+    /// Save the current window geometry and shrink to a compact floating player window.
+    EnterMini {
+        /// Initial mini player window size in logical points.
+        size: Vec2,
+        /// Minimum mini player window size in logical points.
+        min: Vec2,
+    },
+    /// Resize the compact mini player window without overwriting the saved normal geometry.
+    ResizeMini {
+        /// Updated mini player window size in logical points.
+        size: Vec2,
+        /// Updated minimum mini player window size in logical points.
+        min: Vec2,
+    },
+    /// Leave mini player mode and restore the saved window geometry and layering.
+    ExitMini,
 }
 
 /// Wakes the window from another thread, for example when a download
@@ -2257,6 +2275,26 @@ impl Context {
     /// Starts an interactive resize in `direction`.
     pub fn resize_window(&mut self, direction: winit::window::ResizeDirection) {
         self.host_commands.push(HostCommand::Resize(direction));
+    }
+
+    /// Keeps the window above other normal windows when `on` is true.
+    pub fn set_always_on_top(&mut self, on: bool) {
+        self.host_commands.push(HostCommand::AlwaysOnTop(on));
+    }
+
+    /// Saves the current window geometry and shrinks to a floating mini player.
+    pub fn enter_mini_window(&mut self, size: Vec2, min: Vec2) {
+        self.host_commands.push(HostCommand::EnterMini { size, min });
+    }
+
+    /// Updates mini player window bounds without touching saved geometry.
+    pub fn resize_mini_window(&mut self, size: Vec2, min: Vec2) {
+        self.host_commands.push(HostCommand::ResizeMini { size, min });
+    }
+
+    /// Restores normal window geometry and layering after leaving mini player mode.
+    pub fn exit_mini_window(&mut self) {
+        self.host_commands.push(HostCommand::ExitMini);
     }
 
     /// Puts `text` on the clipboard.

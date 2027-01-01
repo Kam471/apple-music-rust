@@ -9,8 +9,8 @@ use crate::preferences::Page;
 use crate::update::{Status, UpdateMessage};
 use am_audio::{Limitation, PathReport, Transport};
 use am_config::{
-    Backdrop, Corners, DesignStyle, GlassClarity, ImmersiveConfig, InterfaceStyle, MixLength,
-    Transition, WindowButtons,
+    Backdrop, Corners, DesignStyle, GlassClarity, ImmersiveConfig, InterfaceStyle, MiniLayout,
+    MiniLyricsStyle, MiniPlayerConfig, MixLength, Transition, WindowButtons,
 };
 use am_core::AudioFormat;
 use rust_glass::prelude::*;
@@ -490,6 +490,12 @@ impl GlassApp {
                     self.immersive_settings(ui, config.ui.immersive);
                 });
             }
+            Page::MiniPlayer => {
+                let config = app.config();
+                group(ui, "", |ui| {
+                    self.mini_player_settings(ui, config.ui.mini_player);
+                });
+            }
             Page::Library => {
                 self.local_settings(ui, app);
                 self.sync_settings(ui, app);
@@ -759,6 +765,80 @@ impl GlassApp {
         }
         if new != shown {
             self.send(Message::SetImmersive(new));
+        }
+    }
+
+    /// Settings for the floating Mini Player, shown in Settings and inside its quick menu.
+    pub(super) fn mini_player_settings(&mut self, ui: &mut Ui, shown: MiniPlayerConfig) {
+        const WIDTH: f32 = 300.0;
+        let mut new = shown;
+        for (name, help, on, here) in [
+            (
+                tr("Always on Top"),
+                tr("Keep the Mini Player above other windows."),
+                &mut new.always_on_top,
+                true,
+            ),
+            (
+                tr("Stay Visible on Show Desktop"),
+                tr("Prevent Show Desktop (Win+D) from hiding the Mini Player."),
+                &mut new.stay_on_desktop,
+                cfg!(windows),
+            ),
+            (
+                tr("Artwork Glow Backdrop"),
+                tr("Fill the Mini Player with the blurred album cover colors."),
+                &mut new.artwork_backdrop,
+                true,
+            ),
+            (
+                tr("Global Hotkey (Ctrl+Shift+M)"),
+                tr("Toggle Mini Player anywhere; Ctrl+Shift+L unlocks click-through."),
+                &mut new.global_hotkey,
+                cfg!(windows),
+            ),
+            (tr("Show Lyrics by Default"), "", &mut new.show_lyrics, true),
+            (tr("Show Queue by Default"), "", &mut new.show_queue, true),
+        ] {
+            if here && switch(ui, name, help, *on) {
+                *on = !*on;
+            }
+        }
+        let mut layout_idx = usize::from(shown.layout == MiniLayout::Strip);
+        let layout_labels = [tr("Card"), tr("Compact Strip")];
+        row(ui, tr("Layout"), "", WIDTH, |ui, width| {
+            ui.add(Segmented::new(&mut layout_idx, &layout_labels).width(width));
+        });
+        new.layout = [MiniLayout::Card, MiniLayout::Strip][layout_idx];
+        let mut style_idx = usize::from(shown.lyrics_style == MiniLyricsStyle::Single);
+        let style_labels = [tr("Synced Lyrics"), tr("Single-Line Lyrics")];
+        row(
+            ui,
+            tr("Lyrics Style"),
+            tr("Choose between Apple Music scrolling lyrics and a compact strip."),
+            WIDTH,
+            |ui, width| {
+                ui.add(Segmented::new(&mut style_idx, &style_labels).width(width));
+            },
+        );
+        new.lyrics_style = [MiniLyricsStyle::Full, MiniLyricsStyle::Single][style_idx];
+        let mut opacity = new.backdrop_opacity.clamp(0.25, 1.0);
+        row(ui, tr("Backdrop Strength"), "", 200.0, |ui, width| {
+            ui.add(rust_glass::widgets::slider::Slider::new(&mut opacity, 0.25..=1.0).width(width));
+        });
+        new.backdrop_opacity = (opacity * 100.0).round() / 100.0;
+        if cfg!(windows) {
+            let mut win_opacity = new.window_opacity.clamp(0.60, 1.0);
+            row(ui, tr("Window Opacity"), "", 200.0, |ui, width| {
+                ui.add(
+                    rust_glass::widgets::slider::Slider::new(&mut win_opacity, 0.60..=1.0)
+                        .width(width),
+                );
+            });
+            new.window_opacity = (win_opacity * 100.0).round() / 100.0;
+        }
+        if new != shown {
+            self.send(Message::SetMiniPlayer(new));
         }
     }
 

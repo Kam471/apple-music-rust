@@ -142,6 +142,252 @@ fn commands(host: &mut Headless) -> Vec<String> {
 }
 
 #[tokio::test]
+#[ignore = "requires a GPU; writes Mini Player visual previews under target/ui-previews"]
+async fn render_mini_player_v2_previews() {
+    use am_applemusic::lyrics::{LyricLine, Syllable};
+    use am_config::{MiniLayout, MiniLyricsStyle, MiniPlayerConfig};
+
+    let services = services().await;
+    let lyrics = vec![
+        LyricLine {
+            begin: 10.0,
+            end: Some(14.0),
+            text: "Knock knock let the devil in".into(),
+            ..Default::default()
+        },
+        LyricLine {
+            begin: 14.5,
+            end: Some(18.5),
+            text: "W-w-w-when they get bit with the".into(),
+            syllables: vec![
+                Syllable {
+                    text: "W-w-w-when".into(),
+                    begin: 14.5,
+                    end: 15.6,
+                    space_after: true,
+                },
+                Syllable {
+                    text: "they".into(),
+                    begin: 15.6,
+                    end: 16.0,
+                    space_after: true,
+                },
+                Syllable {
+                    text: "get".into(),
+                    begin: 16.0,
+                    end: 16.4,
+                    space_after: true,
+                },
+                Syllable {
+                    text: "bit".into(),
+                    begin: 16.4,
+                    end: 16.9,
+                    space_after: true,
+                },
+                Syllable {
+                    text: "with".into(),
+                    begin: 16.9,
+                    end: 17.3,
+                    space_after: true,
+                },
+                Syllable {
+                    text: "the".into(),
+                    begin: 17.3,
+                    end: 17.8,
+                    space_after: false,
+                },
+            ],
+            ..Default::default()
+        },
+        LyricLine {
+            begin: 19.0,
+            end: Some(23.0),
+            text: "Venom, I got that adrenaline momentum".into(),
+            ..Default::default()
+        },
+        LyricLine {
+            begin: 23.5,
+            end: Some(27.0),
+            text: "And I'm not knowin' when I'm ever gonna slow up".into(),
+            ..Default::default()
+        },
+    ];
+
+    struct PreviewCase {
+        name: &'static str,
+        layout: MiniLayout,
+        show_lyrics: bool,
+        lyrics_style: MiniLyricsStyle,
+        show_queue: bool,
+        show_playback: bool,
+        show_settings: bool,
+        dark: bool,
+        w: u32,
+        h: u32,
+    }
+    let cases = [
+        PreviewCase {
+            name: "mini-v2-card",
+            layout: MiniLayout::Card,
+            show_lyrics: false,
+            lyrics_style: MiniLyricsStyle::Full,
+            show_queue: false,
+            show_playback: false,
+            show_settings: false,
+            dark: true,
+            w: 332,
+            h: 446,
+        },
+        PreviewCase {
+            name: "mini-v2-strip",
+            layout: MiniLayout::Strip,
+            show_lyrics: false,
+            lyrics_style: MiniLyricsStyle::Full,
+            show_queue: false,
+            show_playback: false,
+            show_settings: false,
+            dark: true,
+            w: 368,
+            h: 76,
+        },
+        PreviewCase {
+            name: "mini-v2-lyrics-synced",
+            layout: MiniLayout::Card,
+            show_lyrics: true,
+            lyrics_style: MiniLyricsStyle::Full,
+            show_queue: false,
+            show_playback: false,
+            show_settings: false,
+            dark: true,
+            w: 332,
+            h: 622,
+        },
+        PreviewCase {
+            name: "mini-v2-lyrics-single",
+            layout: MiniLayout::Card,
+            show_lyrics: true,
+            lyrics_style: MiniLyricsStyle::Single,
+            show_queue: false,
+            show_playback: false,
+            show_settings: false,
+            dark: true,
+            w: 332,
+            h: 492,
+        },
+        PreviewCase {
+            name: "mini-v2-playback",
+            layout: MiniLayout::Card,
+            show_lyrics: false,
+            lyrics_style: MiniLyricsStyle::Full,
+            show_queue: false,
+            show_playback: true,
+            show_settings: false,
+            dark: true,
+            w: 332,
+            h: 594,
+        },
+        PreviewCase {
+            name: "mini-v2-settings",
+            layout: MiniLayout::Card,
+            show_lyrics: true,
+            lyrics_style: MiniLyricsStyle::Single,
+            show_queue: false,
+            show_playback: false,
+            show_settings: true,
+            dark: true,
+            w: 332,
+            h: 860,
+        },
+    ];
+
+    for case in cases {
+        let PreviewCase {
+            name,
+            layout,
+            show_lyrics,
+            lyrics_style,
+            show_queue,
+            show_playback,
+            show_settings,
+            dark,
+            w,
+            h,
+        } = case;
+        let mut app = preview_app(services.clone());
+        {
+            let mut state = app.app.lock();
+            state.dark = dark;
+            state.lyrics = lyrics.clone();
+            state.position_ms = 16_700;
+            state.duration_ms = Some(269_000);
+            state.volume = 0.72;
+            state.shuffle = true;
+            state.repeat = crate::Repeat::All;
+            if name == "mini-v2-playback" {
+                let _ = state.update(Message::Sound(crate::song_sound::SoundMsg::Sleep(Some(
+                    crate::song_sound::Sleep::After(30),
+                ))));
+            }
+        }
+        let cfg = MiniPlayerConfig {
+            layout,
+            show_lyrics,
+            lyrics_style,
+            show_queue,
+            ..MiniPlayerConfig::default()
+        };
+        app.app.lock().services.config.lock().ui.mini_player = cfg;
+        let mut host = Headless::new(w * 2, h * 2, 2.0).expect("GPU renderer");
+        host.set_full_redraw(true);
+        app.setup(&mut host.ctx);
+        let cover = host.ctx.add_image(256, 256, cover_pixels());
+        app.covers = Default::default();
+        app.covers
+            .insert("preview://cover/800/800".into(), cover, None);
+        app.mini_player.enter(&mut host.ctx, cfg, None);
+        app.mini_player.show_playback = show_playback;
+        app.mini_player.show_settings = show_settings;
+        host.settle(&mut app, 0.8);
+        save_preview(&host, w * 2, h * 2, name);
+    }
+
+    // Mid-crossfade frame between Single-Line and Synced Lyrics.
+    {
+        let mut app = preview_app(services.clone());
+        {
+            let mut state = app.app.lock();
+            state.dark = true;
+            state.lyrics = lyrics;
+            state.position_ms = 16_700;
+            state.duration_ms = Some(269_000);
+        }
+        let cfg = MiniPlayerConfig {
+            layout: MiniLayout::Card,
+            show_lyrics: true,
+            lyrics_style: MiniLyricsStyle::Single,
+            ..MiniPlayerConfig::default()
+        };
+        app.app.lock().services.config.lock().ui.mini_player = cfg;
+        let mut host = Headless::new(332 * 2, 622 * 2, 2.0).expect("GPU renderer");
+        host.set_full_redraw(true);
+        app.setup(&mut host.ctx);
+        let cover = host.ctx.add_image(256, 256, cover_pixels());
+        app.covers = Default::default();
+        app.covers
+            .insert("preview://cover/800/800".into(), cover, None);
+        app.mini_player.enter(&mut host.ctx, cfg, None);
+        host.settle(&mut app, 0.6);
+        app.mini_player.config.lyrics_style = MiniLyricsStyle::Full;
+        for _ in 0..6 {
+            host.step(&mut app, 1.0 / 60.0, &[]);
+        }
+        save_preview(&host, 332 * 2, 622 * 2, "mini-v2-lyrics-crossfade");
+    }
+
+    services.engine.shutdown();
+}
+
+#[tokio::test]
 #[ignore = "requires a GPU"]
 async fn every_control_of_the_mini_player_answers_the_mouse() {
     if !super::super::mini::OFFERED {

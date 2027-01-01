@@ -127,7 +127,7 @@ impl GlassApp {
         show.volume &= !ui.ctx.remote;
         let left = controls::transport_width(show, true);
         // Where there is less room the keyboard opens the mini player.
-        let mini = roomy && super::mini::OFFERED;
+        let mini = super::mini_player::OFFERED || (roomy && super::mini::OFFERED);
         let right = controls::trailing_width(show, roomy);
         let right = match (mini, right > 0.0) {
             (true, true) => right + CONTROL + 4.0,
@@ -182,7 +182,11 @@ impl GlassApp {
                 self.lyrics_button(ui, app);
             }
             if mini {
-                self.mini_button(ui);
+                if super::mini_player::OFFERED {
+                    self.mini_player_button(ui, app);
+                } else {
+                    self.mini_button(ui);
+                }
             }
         });
     }
@@ -239,7 +243,10 @@ impl GlassApp {
         self.player_art(ui, app, art, turn);
         let phone = inner.width() < 430.0;
         let chosen = super::connect::buttons(app);
-        let (show, controls) = controls::narrow(chosen, inner.width());
+        let (show, mut controls) = controls::narrow(chosen, inner.width());
+        if !phone && super::mini_player::OFFERED {
+            controls += CONTROL + 4.0;
+        }
         let text_width = (inner.width() - controls - controls::INSETS).max(40.0);
         let titles = vec2(art.max.x + 8.0, art.min.y + 2.0);
         self.player_titles(ui, app, titles, text_width, turn);
@@ -281,6 +288,9 @@ impl GlassApp {
             }
             if show.lyrics {
                 self.lyrics_button(ui, app);
+            }
+            if !phone && super::mini_player::OFFERED {
+                self.mini_player_button(ui, app);
             }
             if chosen != show {
                 overflow::menu(ui, chosen, show, |ui, id| {

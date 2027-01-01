@@ -27,6 +27,7 @@ impl Page {
             Self::Quality => Icon::Speaker,
             Self::Effects => Icon::Sliders,
             Self::Immersive => Icon::Layers,
+            Self::MiniPlayer => Icon::Window,
             Self::Library => Icon::Download,
             Self::Integrations => Icon::Link,
             Self::Shortcuts => Icon::Keyboard,
@@ -111,6 +112,11 @@ impl Hit {
 
 // Rows use the same translation keys as their controls. Search accepts
 // translated names as well as the English terms used in help pages.
+/// macOS and the phones have no page for a mini player they don't open.
+fn offered(page: Page) -> bool {
+    page != Page::MiniPlayer || super::super::mini_player::OFFERED
+}
+
 fn find(query: &str) -> Vec<Hit> {
     use Page::*;
     let text = search_fold(query.trim());
@@ -119,6 +125,9 @@ fn find(query: &str) -> Vec<Hit> {
     }
     let mut out = Vec::new();
     for page in Page::CATEGORIES {
+        if !offered(page) {
+            continue;
+        }
         let title = search_fold(page.title());
         if title.contains(&text) {
             out.push(Hit { page, key: None });
@@ -187,6 +196,18 @@ fn find(query: &str) -> Vec<Hit> {
                 "Queue in 3D",
                 "Covers in the Middle",
                 "Lyrics in the Middle",
+            ],
+            MiniPlayer => &[
+                "Always on Top",
+                "Stay Visible on Show Desktop",
+                "Artwork Glow Backdrop",
+                "Global Hotkey (Ctrl+Shift+M)",
+                "Show Lyrics by Default",
+                "Show Queue by Default",
+                "Layout",
+                "Lyrics Style",
+                "Backdrop Strength",
+                "Window Opacity",
             ],
             Library => &[
                 "Music Folders",
@@ -597,7 +618,11 @@ impl GlassApp {
                                     }
                                 });
                             } else {
-                                let pages = &Page::CATEGORIES;
+                                let pages: Vec<Page> = Page::CATEGORIES
+                                    .into_iter()
+                                    .filter(|p| offered(*p))
+                                    .collect();
+                                let pages = &pages;
                                 for (n, section) in [&pages[..5], &pages[5..8], &pages[8..]]
                                     .into_iter()
                                     .enumerate()

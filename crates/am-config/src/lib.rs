@@ -645,6 +645,87 @@ impl ImmersiveConfig {
     }
 }
 
+/// Lyrics layout shown inside the floating Mini Player.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum MiniLyricsStyle {
+    /// Multi-line Apple Music–style time-synced scrolling lyrics.
+    #[default]
+    Full,
+    /// Compact single-line lyric strip.
+    Single,
+}
+
+/// Visual layout mode for the floating Mini Player window.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum MiniLayout {
+    /// Square cover card with controls and optional lyrics/queue drawers.
+    #[default]
+    Card,
+    /// Ultra-compact horizontal strip (`348 × 74 pt`).
+    Strip,
+}
+
+/// Settings for the floating Mini Player window.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct MiniPlayerConfig {
+    /// Keep the Mini Player above other normal windows.
+    pub always_on_top: bool,
+    /// Keep the Mini Player visible during Show Desktop (`Win+D`).
+    pub stay_on_desktop: bool,
+    /// Full Apple Music–style scrolling lyrics vs compact single-line strip.
+    pub lyrics_style: MiniLyricsStyle,
+    /// Card vs ultra-compact horizontal strip layout.
+    pub layout: MiniLayout,
+    /// Show lyrics panel when entering Mini Player.
+    pub show_lyrics: bool,
+    /// Show queue drawer when entering Mini Player.
+    pub show_queue: bool,
+    /// Render the blurred album artwork glow behind Mini Player controls.
+    pub artwork_backdrop: bool,
+    /// Strength of the blurred album artwork backdrop (`0.25..=1.0`).
+    pub backdrop_opacity: f32,
+    /// Overall floating Mini Player window opacity (`0.60..=1.0`).
+    pub window_opacity: f32,
+    /// Register system-wide `Ctrl+Shift+M` (toggle) and `Ctrl+Shift+L` (unlock click-through).
+    pub global_hotkey: bool,
+    /// Remembered outer window position in physical pixels.
+    pub saved_x: Option<i32>,
+    pub saved_y: Option<i32>,
+    /// Remembered Card-mode inner size in logical points.
+    pub saved_width: Option<f32>,
+    pub saved_height: Option<f32>,
+}
+
+impl Default for MiniPlayerConfig {
+    fn default() -> Self {
+        Self {
+            always_on_top: true,
+            stay_on_desktop: true,
+            lyrics_style: MiniLyricsStyle::Full,
+            layout: MiniLayout::Card,
+            show_lyrics: false,
+            show_queue: false,
+            artwork_backdrop: true,
+            backdrop_opacity: 0.80,
+            window_opacity: 1.0,
+            global_hotkey: false,
+            saved_x: None,
+            saved_y: None,
+            saved_width: None,
+            saved_height: None,
+        }
+    }
+}
+
+impl MiniPlayerConfig {
+    fn is_default(&self) -> bool {
+        *self == Self::default()
+    }
+}
+
 fn is_default<T: Default + PartialEq>(value: &T) -> bool {
     *value == T::default()
 }
@@ -740,6 +821,8 @@ pub struct UiConfig {
     pub immersive_buttons: PlayerButtons,
     #[serde(skip_serializing_if = "ImmersiveConfig::is_default")]
     pub immersive: ImmersiveConfig,
+    #[serde(skip_serializing_if = "MiniPlayerConfig::is_default")]
+    pub mini_player: MiniPlayerConfig,
     /// The next five are written only when they are not the default, so that
     /// versions without them can still read the file.
     #[serde(skip_serializing_if = "is_default")]
@@ -819,6 +902,7 @@ impl Default for UiConfig {
             interface: InterfaceStyle::default(),
             immersive_buttons: PlayerButtons::default(),
             immersive: ImmersiveConfig::default(),
+            mini_player: MiniPlayerConfig::default(),
             design: DesignStyle::default(),
             glass: GlassClarity::default(),
             window_buttons: WindowButtons::default(),
@@ -1501,5 +1585,29 @@ mod tests {
         assert!(text.contains("square_covers = true"));
         assert!(text.contains("mouse_buttons = \"song\""));
         assert_eq!(toml::from_str::<Config>(&text).unwrap(), config);
+    }
+
+    #[test]
+    fn mini_player_config_defaults_and_round_trips() {
+        let legacy = "[ui.mini_player]\nalways_on_top = false\nbackdrop_opacity = 0.5\n";
+        let parsed: Config = toml::from_str(legacy).unwrap();
+        let mp = parsed.ui.mini_player;
+        assert!(!mp.always_on_top);
+        assert!((mp.backdrop_opacity - 0.5).abs() < 1e-6);
+        assert_eq!(mp.layout, MiniLayout::Card);
+        assert_eq!(mp.window_opacity, 1.0);
+        assert!(!mp.global_hotkey);
+        assert_eq!(mp.saved_x, None);
+
+        let mut cfg = Config::default();
+        cfg.ui.mini_player.layout = MiniLayout::Strip;
+        cfg.ui.mini_player.window_opacity = 0.82;
+        cfg.ui.mini_player.global_hotkey = true;
+        cfg.ui.mini_player.saved_x = Some(1240);
+        cfg.ui.mini_player.saved_y = Some(80);
+        cfg.ui.mini_player.saved_width = Some(360.0);
+        cfg.ui.mini_player.saved_height = Some(520.0);
+        let text = toml::to_string(&cfg).unwrap();
+        assert_eq!(toml::from_str::<Config>(&text).unwrap(), cfg);
     }
 }
