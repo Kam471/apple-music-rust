@@ -630,6 +630,7 @@ impl App {
     }
 
     fn clear_shown(&mut self) {
+        self.queue_history.clear();
         self.queue.clear();
         self.queue_entries = Default::default();
         self.queue_index = 0;
@@ -989,8 +990,11 @@ impl App {
                     return self.update(Message::PlayQueued(index));
                 }
             }
+            // A remote edit must not become a local keyboard shortcut.
             RemoteCommand::Remove { id } => {
-                self.remove_upcoming(&id);
+                if self.remove_upcoming(&id) {
+                    self.queue_history.clear();
+                }
             }
             RemoteCommand::ClearUpcoming => {
                 self.clear_upcoming();
@@ -998,6 +1002,7 @@ impl App {
             RemoteCommand::Move { from, to, id } => {
                 if self.upcoming().get(from).is_some_and(|t| t.id.0 == id) {
                     self.move_upcoming(from, to);
+                    self.queue_history.clear();
                 }
             }
         }

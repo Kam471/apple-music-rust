@@ -14728,6 +14728,32 @@ pt A Seguir
 ko 다음 재생
 tr Sıradaki
 
+Undo Queue Edit
+it Annulla modifica alla coda
+zh-Hans 撤销队列编辑
+zh-Hant 還原佇列編輯
+ja キューの編集を取り消す
+es Deshacer cambio en la cola
+fr Annuler la modification de la file
+de Änderung der Warteliste rückgängig machen
+ru Отменить изменение очереди
+pt Desfazer alteração na fila
+ko 대기 목록 편집 실행 취소
+tr Sıra düzenlemesini geri al
+
+Redo Queue Edit
+it Ripristina modifica alla coda
+zh-Hans 重做队列编辑
+zh-Hant 重做佇列編輯
+ja キューの編集をやり直す
+es Rehacer cambio en la cola
+fr Rétablir la modification de la file
+de Änderung der Warteliste wiederholen
+ru Повторить изменение очереди
+pt Refazer alteração na fila
+ko 대기 목록 편집 실행 복귀
+tr Sıra düzenlemesini yinele
+
 Close Queue
 it Chiudi coda
 zh-Hans 关闭队列

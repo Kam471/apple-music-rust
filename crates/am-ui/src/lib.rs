@@ -660,6 +660,7 @@ pub enum Message {
     QueueAddFirst(Track),
     QueueAddRandom(Track),
     QueueRemove(String),
+    QueueEdit(queue::EditCommand),
     RemoveQueueRow(queue::Row),
     PlayQueueRow(queue::Row),
     MoveQueueRow {
@@ -1428,6 +1429,7 @@ pub struct App {
     detail_playlist: Option<am_core::Playlist>,
     queue: Vec<Track>,
     queue_entries: queue::Entries,
+    queue_history: queue::History,
     queue_index: usize,
     /// The station whose next page should be requested when its queue ends.
     station: Option<StationPlayback>,
@@ -1754,6 +1756,7 @@ impl App {
             } else {
                 Default::default()
             },
+            queue_history: Default::default(),
             queue_index: if resume { session.queue_index } else { 0 },
             station: restored_station,
             queue_source: session.queue_source.clone().filter(|_| resume),
@@ -3702,6 +3705,7 @@ impl App {
             Message::QueueRemove(id) => {
                 self.remove_upcoming(&id);
             }
+            Message::QueueEdit(command) => self.repeat_queue_edit(command),
             Message::RemoveQueueRow(row) => {
                 if let Some(index) = row.resolve(&self.queue_entries, self.queue_index) {
                     self.remove_upcoming_at(index);
@@ -3974,6 +3978,7 @@ impl App {
                 }
             }
             Message::ToggleAutoplay => {
+                self.queue_history.clear();
                 let on = !self.goes_on();
                 self.services.config.lock().audio.autoplay = on;
                 if !on {
@@ -5041,6 +5046,7 @@ impl App {
 
     /// Stops the engine and leaves the queue where it is.
     fn stop_playback(&mut self) {
+        self.queue_history.clear();
         self.listening_time.finish(false);
         self.lastfm.new_song();
         self.cancel_restore();
@@ -5082,6 +5088,7 @@ impl App {
 
     /// Makes `track` the current one, with its picture and its words.
     fn show_song(&mut self, track: &Track) -> Task<Message> {
+        self.queue_history.clear();
         self.listening_time.finish(false);
         self.lastfm.new_song();
         self.now = Some(track.clone());

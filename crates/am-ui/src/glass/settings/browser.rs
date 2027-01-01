@@ -212,6 +212,8 @@ fn find(query: &str) -> Vec<Hit> {
                 "Switch to Mini Player",
                 "Shuffle",
                 "Repeat",
+                "Undo Queue Edit",
+                "Redo Queue Edit",
                 "Show Current Song",
                 "Search",
                 "Open Settings",
@@ -256,6 +258,8 @@ fn find(query: &str) -> Vec<Hit> {
                 "Sidebar" => "hide pages tabs menu",
                 "Blocked from Stations" => "block hide artist song radio autoplay",
                 "Mouse Side Buttons" => "back forward thumb navigation",
+                "Undo Queue Edit" => "playing next restore removal move ctrl z cmd z",
+                "Redo Queue Edit" => "playing next reapply ctrl shift z cmd shift z",
                 "Switch to Mini Player" => "miniplayer small window ctrl shift m",
                 "Mouse Wheel Speed" => "scroll scrolling speed sensitivity wheel",
                 "Double-Click to Play Songs" => "mouse single double click song track row select playback",
@@ -694,6 +698,8 @@ mod tests {
         for (term, page, key) in [
             ("tasti laterali", Page::Shortcuts, "Mouse Side Buttons"),
             ("mouse back", Page::Shortcuts, "Mouse Side Buttons"),
+            ("undo queue", Page::Shortcuts, "Undo Queue Edit"),
+            ("redo queue", Page::Shortcuts, "Redo Queue Edit"),
             ("scroll speed", Page::Shortcuts, "Mouse Wheel Speed"),
             (
                 "double click",
