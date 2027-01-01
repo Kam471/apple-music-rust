@@ -235,7 +235,10 @@ impl GlassApp {
                 1 => self.playlist_choices(ui, menu, face_id, position, track, app),
                 2 => self.queue_choices(ui, menu, face_id, track),
                 3 => self.author_choices(ui, menu, face_id, track, app),
-                4 => self.lastfm_menu(ui, menu, face_id, track, app),
+                4 => {
+                    let current = current_play(track, app.now_playing(), queued);
+                    self.lastfm_menu(ui, menu, face_id, track, app, current)
+                }
                 _ => ScrollArea::new()
                     .id("track-menu")
                     .max_height(limit.min(MAIN_MENU_HEIGHT))
@@ -343,7 +346,7 @@ impl GlassApp {
             ui.ctx.set(face_id, 1u8);
             ui.ctx.request_repaint();
         }
-        let current = queued.is_none() && app.now_playing().is_some_and(|now| now.id == track.id);
+        let current = current_play(track, app.now_playing(), queued);
         if current {
             let playing = app.transport_state() == am_audio::Transport::Playing;
             let (label, icon) = if playing {
@@ -791,6 +794,16 @@ const MAIN_MENU_HEIGHT: f32 = 640.0;
 /// Pixels of the picture asked for each artist of the author menu.
 const ARTIST_PICTURE: u32 = 120;
 
+/// The same song can be playing now and appear again in Playing Next.
+/// Only menus for the current play can change that play's scrobble.
+fn current_play(
+    track: &am_core::Track,
+    now: Option<&am_core::Track>,
+    queued: Option<usize>,
+) -> bool {
+    queued.is_none() && now.is_some_and(|song| song.id == track.id)
+}
+
 /// The row that goes back to the first face of the menu.
 pub(super) fn back_item(ui: &mut Ui, face_id: Id) {
     if ui
@@ -820,6 +833,23 @@ fn open_album(
             None => Message::OpenTrackAlbum(track.id.0.clone()),
         },
     )
+}
+
+#[cfg(test)]
+mod current_play_tests {
+    use super::current_play;
+    use crate::glass::preview_tests::track;
+
+    #[test]
+    fn a_queued_copy_has_no_actions_for_the_current_play() {
+        let playing = track(0);
+        let copy = playing.clone();
+        assert!(current_play(&copy, Some(&playing), None));
+        assert!(!current_play(&copy, Some(&playing), Some(0)));
+        assert!(!current_play(&copy, Some(&playing), Some(7)));
+        assert!(!current_play(&track(1), Some(&playing), None));
+        assert!(!current_play(&copy, None, None));
+    }
 }
 
 #[cfg(test)]
