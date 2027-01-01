@@ -2155,26 +2155,43 @@ impl AppTrait for GlassApp {
 
         // Nothing of the page shows below the immersive player.
         let covered = self.big_player.covers;
+        let lyrics = matches!(app.screen, Screen::Lyrics);
+        let changing_lyrics = self
+            .lyrics_view
+            .transition
+            .step(ctx, metrics, lyrics, covered);
+        if lyrics {
+            self.page_turn = None;
+        }
         if tv {
             self.follow_remote(ctx, &app);
             Self::page_begins(ctx);
         }
         if covered {
-        } else if matches!(app.screen, Screen::Lyrics) {
+        } else if lyrics {
             self.draw_lyrics(ctx, &app, metrics);
         } else {
+            let offset = if changing_lyrics {
+                0.0
+            } else {
+                dock.page_offset
+            };
             region(
                 ctx,
                 "page-content",
                 rect(
-                    metrics.content_x + dock.page_offset,
+                    metrics.content_x + offset,
                     page_top,
                     metrics.content_width,
                     height - page_top - metrics.bottom,
                 ),
                 |ui| {
-                    ui.opacity *= dock.opacity;
-                    if dock.reserved > 0.0 || dock.page_offset != 0.0 {
+                    if changing_lyrics {
+                        ui.send_to_back();
+                    } else {
+                        ui.opacity *= dock.opacity;
+                    }
+                    if dock.reserved > 0.0 || offset != 0.0 {
                         ui.clip = ui
                             .clip
                             .intersect(rect(0.0, 0.0, width - dock.reserved, height));
@@ -2218,6 +2235,9 @@ impl AppTrait for GlassApp {
             );
         }
 
+        if changing_lyrics {
+            self.lyrics_view.transition.paint(ctx);
+        }
         if tv {
             Self::page_done(ctx);
         }
@@ -2244,7 +2264,6 @@ impl AppTrait for GlassApp {
         self.follow_fullscreen(ctx, Some(fullscreen));
         #[cfg(any(target_os = "linux", target_os = "macos"))]
         self.handle_window_input(ctx, phone::back_inset(&app, metrics, self.window_buttons));
-        let lyrics = matches!(app.screen, Screen::Lyrics);
         #[cfg(target_os = "android")]
         {
             let awake = lyrics || self.big_player.open;
