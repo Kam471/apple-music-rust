@@ -6022,6 +6022,97 @@ pt Mostrar música atual
 ko 현재 곡 보기
 tr Çalan Şarkıyı Göster
 
+All Songs
+it Tutti i brani
+zh-Hans 所有歌曲
+zh-Hant 所有歌曲
+ja すべての曲
+es Todas las canciones
+fr Tous les morceaux
+de Alle Titel
+ru Все песни
+pt Todas as músicas
+ko 모든 곡
+tr Tüm Parçalar
+
+Repeated Songs
+it Brani ripetuti
+zh-Hans 重复歌曲
+zh-Hant 重複歌曲
+ja 重複した曲
+es Canciones repetidas
+fr Morceaux en double
+de Doppelte Titel
+ru Повторяющиеся песни
+pt Músicas repetidas
+ko 중복된 곡
+tr Yinelenen Parçalar
+
+Unavailable Songs
+it Brani non disponibili
+zh-Hans 不可用的歌曲
+zh-Hant 無法播放的歌曲
+ja 再生できない曲
+es Canciones no disponibles
+fr Morceaux indisponibles
+de Nicht verfügbare Titel
+ru Недоступные песни
+pt Músicas indisponíveis
+ko 재생할 수 없는 곡
+tr Kullanılamayan Parçalar
+
+Filter Songs
+it Filtra brani
+zh-Hans 筛选歌曲
+zh-Hant 篩選歌曲
+ja 曲を絞り込む
+es Filtrar canciones
+fr Filtrer les morceaux
+de Titel filtern
+ru Фильтр песен
+pt Filtrar músicas
+ko 곡 필터링
+tr Parçaları Filtrele
+
+Show All Songs
+it Mostra tutti i brani
+zh-Hans 显示所有歌曲
+zh-Hant 顯示所有歌曲
+ja すべての曲を表示
+es Mostrar todas las canciones
+fr Afficher tous les morceaux
+de Alle Titel anzeigen
+ru Показать все песни
+pt Mostrar todas as músicas
+ko 모든 곡 보기
+tr Tüm Parçaları Göster
+
+No repeated songs in this playlist.
+it In questa playlist non ci sono brani ripetuti.
+zh-Hans 此播放列表中没有重复歌曲。
+zh-Hant 此播放列表沒有重複歌曲。
+ja このプレイリストに重複する曲はありません。
+es No hay canciones repetidas en esta playlist.
+fr Aucun morceau en double dans cette playlist.
+de Diese Playlist enthält keine doppelten Titel.
+ru В этом плейлисте нет повторяющихся песен.
+pt Esta playlist não tem músicas repetidas.
+ko 이 플레이리스트에 중복된 곡이 없습니다.
+tr Bu listede yinelenen parça yok.
+
+No unavailable songs in this playlist.
+it Nessun brano è contrassegnato come non disponibile.
+zh-Hans 此播放列表中没有标为不可用的歌曲。
+zh-Hant 此播放列表沒有標示為無法播放的歌曲。
+ja 再生できないと表示された曲はありません。
+es No hay canciones marcadas como no disponibles.
+fr Aucun morceau signalé comme indisponible.
+de Kein Titel ist als nicht verfügbar markiert.
+ru Нет песен с отметкой о недоступности.
+pt Nenhuma música está marcada como indisponível.
+ko 재생 불가로 표시된 곡이 없습니다.
+tr Bu listede kullanılamaz olarak işaretlenmiş parça yok.
+
 Search in Playlist
 it Cerca nella playlist
 zh-Hans 在歌单中搜索
