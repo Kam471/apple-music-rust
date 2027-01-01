@@ -355,6 +355,8 @@ struct Host<A: App> {
     show_deadline: Option<Instant>,
     /// The minimum size last given to the window, from the content.
     min_applied: Option<Vec2>,
+    /// Saved window geometry while in mini player mode.
+    normal_window: Option<(LogicalSize<f32>, Placed)>,
     /// The window before it was made small.
     before_mini: Option<Spot>,
     /// Where the small window was last.
@@ -559,6 +561,7 @@ pub fn run(options: Options, app: impl App + 'static) -> Result<(), String> {
         show_pending: false,
         show_deadline: None,
         min_applied: None,
+        normal_window: None,
         before_mini: None,
         mini_at: None,
     };
@@ -860,7 +863,8 @@ impl<A: App> Host<A> {
         let events = std::mem::take(&mut self.events);
         let time = (now - self.start).as_secs_f64();
         run_ui(&mut self.ctx, &mut self.app, &self.info, size, ppp, time, &events);
-        if self.options.min_size.is_none()
+        if self.normal_window.is_none()
+            && self.options.min_size.is_none()
             && let Some(min) = self.ctx.min_window_size()
             && self.min_applied.is_none_or(|old| (old - min).length() > 0.5)
         {
@@ -1086,6 +1090,80 @@ impl<A: App> Host<A> {
                 HostCommand::Mini(size) => self.mini(size),
                 HostCommand::Hide => self.hide(),
                 HostCommand::Show => self.show(el),
+                HostCommand::AlwaysOnTop(on) => {
+                    if let Some(l) = &self.live {
+                        let level = if on {
+                            winit::window::WindowLevel::AlwaysOnTop
+                        } else {
+                            winit::window::WindowLevel::Normal
+                        };
+                        l.window.set_window_level(level);
+                    }
+                }
+                HostCommand::EnterMini { size, min } => {
+                    if let Some(l) = &self.live {
+                        if self.normal_window.is_none() {
+                            let fullscreen = l.window.fullscreen().is_some();
+                            let maximized = l.window.is_maximized();
+                            let normal = !fullscreen && !maximized;
+                            let saved_size = l
+                                .window
+                                .inner_size()
+                                .to_logical::<f32>(l.window.scale_factor());
+                            let placed = Placed {
+                                position: l.window.outer_position().ok().filter(|_| normal),
+                                maximized,
+                                fullscreen,
+                            };
+                            self.normal_window = Some((saved_size, placed));
+                            if fullscreen {
+                                l.window.set_fullscreen(None);
+                            }
+                            if maximized {
+                                l.window.set_maximized(false);
+                            }
+                        }
+                        l.window.set_min_inner_size(Some(LogicalSize::new(min.x, min.y)));
+                        let _ = l.window.request_inner_size(LogicalSize::new(size.x, size.y));
+                    }
+                    self.redraw = true;
+                }
+                HostCommand::ResizeMini { size, min } => {
+                    if let Some(l) = &self.live {
+                        l.window.set_min_inner_size(Some(LogicalSize::new(min.x, min.y)));
+                        let _ = l.window.request_inner_size(LogicalSize::new(size.x, size.y));
+                    }
+                    self.redraw = true;
+                }
+                HostCommand::ExitMini => {
+                    if let Some(l) = &self.live {
+                        // On Windows, `chrome::WindowHandle::set_mini_mode(false, ..)`
+                        // clears `WS_EX_TOPMOST` without `SWP_FRAMECHANGED`, avoiding
+                        // classic non-client chrome flashes from winit's `set_window_level`.
+                        #[cfg(not(windows))]
+                        l.window.set_window_level(winit::window::WindowLevel::Normal);
+                        let min_size = self
+                            .options
+                            .min_size
+                            .map(|(w, h)| LogicalSize::new(w, h));
+                        l.window.set_min_inner_size(min_size);
+                        self.min_applied = None;
+                        if let Some((saved_size, placed)) = self.normal_window.take() {
+                            let _ = l.window.request_inner_size(saved_size);
+                            if let Some(position) = placed.position {
+                                l.window.set_outer_position(position);
+                            }
+                            if placed.maximized {
+                                l.window.set_maximized(true);
+                            }
+                            if placed.fullscreen {
+                                let whole = winit::window::Fullscreen::Borderless(None);
+                                l.window.set_fullscreen(Some(whole));
+                            }
+                        }
+                    }
+                    self.redraw = true;
+                }
             }
         }
     }
