@@ -2355,6 +2355,11 @@ impl AndroidSession {
         let _ = self.input.send(message);
     }
 
+    /// The headphones were unplugged: no fade reaches the loudspeaker.
+    pub fn pause_now(&self) {
+        self.app.lock().services.engine.pause_now();
+    }
+
     pub fn set_ducked(&self, ducked: bool) {
         let app = self.app.lock();
         let volume = app.config().audio.volume;
