@@ -373,6 +373,11 @@ pub struct TextEngine {
     grown: bool,
 }
 
+/// Whether a letter is of a script written from right to left.
+fn runs_left(letter: char) -> bool {
+    matches!(letter, '\u{590}'..='\u{8FF}' | '\u{FB1D}'..='\u{FDFF}' | '\u{FE70}'..='\u{FEFE}')
+}
+
 /// Whether a grapheme is drawn as a colour emoji by default.
 fn is_emoji(grapheme: &str) -> bool {
     if grapheme.contains('\u{FE0E}') {
@@ -828,7 +833,10 @@ impl TextEngine {
         });
         let b = &mut self.buffer;
         b.set_metrics(Metrics::new(px, line_h));
-        b.set_wrap(if st.wrap.is_some() { Wrap::WordOrGlyph } else { Wrap::None });
+        // Without wrapping, cosmic-text drops a number at the start of text that runs
+        // to the left. Wrapping in a width without end gives the same single line.
+        let whole_line = st.wrap.is_none() && !text.chars().any(runs_left);
+        b.set_wrap(if whole_line { Wrap::None } else { Wrap::WordOrGlyph });
         b.set_size(st.wrap.map(|w| (w * ppp).max(0.0)), None);
         // Shaping tries the interface font first, and San Francisco has black
         // and white glyphs for some emoji, so those name the emoji font.
@@ -1060,6 +1068,10 @@ mod tests {
         for text in ["65 أغنية", "6 ساعات و10 دقائق", "أغنية", "تعذّر تنزيل «Song» (1/3)", "Song أغنية 3"] {
             for style in [TextStyle::new(15.0), TextStyle::new(15.0).truncate(400.0), TextStyle::new(15.0).wrap(400.0)] {
                 let l = t.layout(text, &style);
+                assert_eq!(l.lines.len(), 1, "{text}");
+                for (i, _) in text.char_indices().filter(|(_, c)| c.is_ascii_digit()) {
+                    assert!(l.lines[0].stops.iter().any(|(at, _)| *at == i), "a number is gone: {text}");
+                }
                 assert_eq!(l.glyphs.iter().filter(|g| g.glyph == 0).count(), 0, "{text}");
                 let left = l.glyphs.iter().map(|g| g.pos.x).fold(f32::MAX, f32::min);
                 let right = l.glyphs.iter().map(|g| g.pos.x).fold(f32::MIN, f32::max);

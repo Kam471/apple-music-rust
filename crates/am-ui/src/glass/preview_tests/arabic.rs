@@ -38,5 +38,16 @@ async fn render_arabic_interface() {
     render(&mut app, 390, 844, "arabic-playlist-compact");
     app.app.lock().screen = Screen::Queue;
     render(&mut app, 1280, 800, "arabic-queue");
+    render(&mut app, 390, 844, "arabic-queue-compact");
+    // Most computers have no Arabic letters by Apple.
+    services.config.lock().ui.font = Some("Segoe UI".into());
+    {
+        let mut state = app.app.lock();
+        state.screen = Screen::Settings;
+        state.preferences.page = Some(Page::Library);
+    }
+    render(&mut app, 1280, 900, "arabic-settings-segoe");
+    app.app.lock().screen = Screen::Playlist("pl.preview".into());
+    render(&mut app, 1280, 800, "arabic-playlist-segoe");
     services.engine.shutdown();
 }

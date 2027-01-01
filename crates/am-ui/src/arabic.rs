@@ -51,11 +51,7 @@ const PREPOSITIONS: [&str; 7] = ["قبل", "بعد", "على", "مع", "من", "
 
 /// `value` with the noun that starts `after`, in the form its number asks for, and
 /// what is left of `after`. `before` is the text that comes first.
-pub(crate) fn counted<'a>(
-    before: &str,
-    value: &str,
-    after: &'a str,
-) -> Option<(String, &'a str)> {
+pub(crate) fn counted<'a>(before: &str, value: &str, after: &'a str) -> Option<(String, &'a str)> {
     let number: u64 = value.parse().ok()?;
     let word = after.strip_prefix(' ')?;
     let end = word.find(|c: char| !c.is_alphabetic());

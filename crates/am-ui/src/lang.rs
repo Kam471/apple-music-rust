@@ -306,10 +306,7 @@ pub(crate) mod tests {
         assert_eq!(songs(11), "11 أغنية");
         assert_eq!(songs(102), "102 أغنية");
         assert_eq!(songs(110), "110 أغانٍ");
-        assert_eq!(
-            fill("Updated {0} minutes ago", &[&2]),
-            "حُدّث قبل دقيقتين"
-        );
+        assert_eq!(fill("Updated {0} minutes ago", &[&2]), "حُدّث قبل دقيقتين");
         assert_eq!(
             fill("{0} hours, {1} minutes", &[&5, &2]),
             "5 ساعات ودقيقتان"
