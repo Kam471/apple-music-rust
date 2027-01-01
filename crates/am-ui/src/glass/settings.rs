@@ -9,8 +9,8 @@ use crate::preferences::Page;
 use crate::update::{Status, UpdateMessage};
 use am_audio::{Limitation, PathReport, Transport};
 use am_config::{
-    Backdrop, Corners, DesignStyle, GlassClarity, ImmersiveConfig, MixLength, Transition,
-    WindowButtons,
+    Backdrop, Corners, DesignStyle, GlassClarity, ImmersiveConfig, InterfaceStyle, MiniLayout,
+    MiniLyricsStyle, MiniPlayerConfig, MixLength, Transition, WindowButtons,
 };
 use am_core::AudioFormat;
 use rust_glass::prelude::*;
@@ -225,6 +225,29 @@ pub(super) fn button(ui: &mut Ui, title: &str, text: &str, label: &str) -> bool 
     })
 }
 
+fn keep_history(ui: &mut Ui, current: crate::HistoryLimit) -> Option<crate::HistoryLimit> {
+    use crate::HistoryLimit::{Days30, Days365, Days90, Forever};
+    let limits = [Forever, Days365, Days90, Days30];
+    let names = [tr("Forever"), tr("365 Days"), tr("90 Days"), tr("30 Days")];
+    let mut selected = limits
+        .iter()
+        .position(|&limit| limit == current)
+        .unwrap_or(0);
+    let text = tr("How long to keep plays and listening statistics on this PC.");
+    let title = tr("Keep History");
+    let changed = row(ui, title, text, 150.0, |ui, width| {
+        let first = ui.ctx.access_nodes().len();
+        let value = names[selected];
+        let changed = ComboBox::new(&mut selected, &names).width(width).show(ui);
+        if let Some(id) = ui.ctx.access_nodes().get(first).map(|n| n.id) {
+            ui.ctx.access_label(id, format!("{title}, {value}"));
+        }
+        changed
+    });
+    let limit = limits[selected];
+    (changed && current != limit).then_some(limit)
+}
+
 /// Keep key combinations together and let translated actions wrap on the left.
 fn keyboard_shortcuts(ui: &mut Ui) {
     fn shortcut(ui: &mut Ui, name: &str, keys: &str) {
@@ -290,11 +313,17 @@ fn keyboard_shortcuts(ui: &mut Ui) {
         shortcut(ui, tr("Switch to Mini Player"), "Ctrl + Shift + M");
         shortcut(ui, tr("Shuffle"), "S");
         shortcut(ui, tr("Repeat"), "R");
+        shortcut(ui, tr("Undo Queue Edit"), &format!("{command} + Z"));
+        shortcut(ui, tr("Redo Queue Edit"), &format!("{command} + Shift + Z"));
     });
     group(ui, tr("General"), |ui| {
         shortcut(ui, tr("Show Current Song"), &format!("{command} + L"));
         shortcut(ui, tr("Search"), &format!("{command} + F"));
         shortcut(ui, tr("Open Settings"), &format!("{command} + ,"));
+        if cfg!(target_os = "macos") {
+            shortcut(ui, tr("Full Screen"), "⌃ + ⌘ + F");
+            shortcut(ui, tr("Mini Player"), "⇧ + ⌘ + M");
+        }
         shortcut(ui, tr("Back"), "Esc");
     });
 }
@@ -325,7 +354,12 @@ fn verdict(path: &PathReport, transport: Transport) -> (&'static str, String) {
         return (tr("Intact"), text);
     }
     let has = |limitation| path.limitations.contains(&limitation);
-    let text = if has(Limitation::DeviceBusy) {
+    let text = if has(Limitation::Bluetooth) {
+        tr(
+            "Bluetooth compresses the sound, so it can't arrive intact. Other apps can use \
+             the device too.",
+        )
+    } else if has(Limitation::DeviceBusy) {
         tr("Another app is using the device: close it, then pause and play again.")
     } else if has(Limitation::ExclusiveForbidden) {
         tr(
@@ -448,6 +482,12 @@ impl GlassApp {
                     self.immersive_settings(ui, config.ui.immersive);
                 });
             }
+            Page::MiniPlayer => {
+                let config = app.config();
+                group(ui, "", |ui| {
+                    self.mini_player_settings(ui, config.ui.mini_player);
+                });
+            }
             Page::Library => {
                 self.local_settings(ui, app);
                 self.sync_settings(ui, app);
@@ -549,18 +589,25 @@ impl GlassApp {
         group(ui, "", |ui| {
             let mut looks = vec![Appearance::Light, Appearance::Dark];
             let mut labels = vec![tr("Light"), tr("Dark")];
-            // Only Windows tells which one it uses.
-            if cfg!(windows) {
+            // Not every system tells which one it uses.
+            if crate::system_theme::KNOWN {
                 looks.push(Appearance::System);
                 labels.push(tr("Auto"));
             }
             let on = looks.iter().position(|look| *look == app.appearance());
-            let text = tr("Auto follows Windows.");
+            let text = if cfg!(windows) {
+                tr("Auto follows Windows.")
+            } else if crate::system_theme::KNOWN {
+                tr("Auto follows your Mac.")
+            } else {
+                ""
+            };
             if let Some(index) = choice(ui, tr("Theme"), text, on.unwrap_or(0), &labels) {
                 self.send(Message::SetAppearance(looks[index]));
             }
             self.size_setting(ui, config);
-            self.choose_buttons(ui, false, config.ui.player_buttons, config.connect.enabled);
+            self.interface_settings(ui, config);
+            self.choose_buttons(ui, false, config.ui.bar_buttons(), config.connect.enabled);
             self.style_settings(ui, config);
             let text = tr("Show artwork beside the album or playlist title in wide windows.");
             if switch(ui, tr("Square Covers"), text, config.ui.square_covers) {
@@ -610,6 +657,19 @@ impl GlassApp {
                 self.send(Message::ToggleSidebarPage(HIDEABLE[index].0));
             }
         });
+    }
+
+    /// The sidebar and the player bar: as they are, or as on macOS 27.
+    fn interface_settings(&mut self, ui: &mut Ui, config: &am_config::Config) {
+        let styles = [InterfaceStyle::Classic, InterfaceStyle::Golden];
+        let on = styles
+            .iter()
+            .position(|style| *style == config.ui.interface);
+        let text = tr("Of the sidebar and the player bar, in wide windows.");
+        let labels = [tr("Classic|layout"), "macOS 27"];
+        if let Some(index) = choice(ui, tr("Layout"), text, on.unwrap_or(0), &labels) {
+            self.send(Message::SetInterface(styles[index]));
+        }
     }
 
     /// The material of the bars and menus, and the frame of the window.
@@ -697,6 +757,80 @@ impl GlassApp {
         }
         if new != shown {
             self.send(Message::SetImmersive(new));
+        }
+    }
+
+    /// Settings for the floating Mini Player, shown in Settings and inside its quick menu.
+    pub(super) fn mini_player_settings(&mut self, ui: &mut Ui, shown: MiniPlayerConfig) {
+        const WIDTH: f32 = 300.0;
+        let mut new = shown;
+        for (name, help, on, here) in [
+            (
+                tr("Always on Top"),
+                tr("Keep the Mini Player above other windows."),
+                &mut new.always_on_top,
+                true,
+            ),
+            (
+                tr("Stay Visible on Show Desktop"),
+                tr("Prevent Show Desktop (Win+D) from hiding the Mini Player."),
+                &mut new.stay_on_desktop,
+                cfg!(windows),
+            ),
+            (
+                tr("Artwork Glow Backdrop"),
+                tr("Fill the Mini Player with the blurred album cover colors."),
+                &mut new.artwork_backdrop,
+                true,
+            ),
+            (
+                tr("Global Hotkey (Ctrl+Shift+M)"),
+                tr("Toggle Mini Player anywhere; Ctrl+Shift+L unlocks click-through."),
+                &mut new.global_hotkey,
+                cfg!(windows),
+            ),
+            (tr("Show Lyrics by Default"), "", &mut new.show_lyrics, true),
+            (tr("Show Queue by Default"), "", &mut new.show_queue, true),
+        ] {
+            if here && switch(ui, name, help, *on) {
+                *on = !*on;
+            }
+        }
+        let mut layout_idx = usize::from(shown.layout == MiniLayout::Strip);
+        let layout_labels = [tr("Card"), tr("Compact Strip")];
+        row(ui, tr("Layout"), "", WIDTH, |ui, width| {
+            ui.add(Segmented::new(&mut layout_idx, &layout_labels).width(width));
+        });
+        new.layout = [MiniLayout::Card, MiniLayout::Strip][layout_idx];
+        let mut style_idx = usize::from(shown.lyrics_style == MiniLyricsStyle::Single);
+        let style_labels = [tr("Synced Lyrics"), tr("Single-Line Lyrics")];
+        row(
+            ui,
+            tr("Lyrics Style"),
+            tr("Choose between Apple Music scrolling lyrics and a compact strip."),
+            WIDTH,
+            |ui, width| {
+                ui.add(Segmented::new(&mut style_idx, &style_labels).width(width));
+            },
+        );
+        new.lyrics_style = [MiniLyricsStyle::Full, MiniLyricsStyle::Single][style_idx];
+        let mut opacity = new.backdrop_opacity.clamp(0.25, 1.0);
+        row(ui, tr("Backdrop Strength"), "", 200.0, |ui, width| {
+            ui.add(rust_glass::widgets::slider::Slider::new(&mut opacity, 0.25..=1.0).width(width));
+        });
+        new.backdrop_opacity = (opacity * 100.0).round() / 100.0;
+        if cfg!(windows) {
+            let mut win_opacity = new.window_opacity.clamp(0.60, 1.0);
+            row(ui, tr("Window Opacity"), "", 200.0, |ui, width| {
+                ui.add(
+                    rust_glass::widgets::slider::Slider::new(&mut win_opacity, 0.60..=1.0)
+                        .width(width),
+                );
+            });
+            new.window_opacity = (win_opacity * 100.0).round() / 100.0;
+        }
+        if new != shown {
+            self.send(Message::SetMiniPlayer(new));
         }
     }
 
@@ -859,6 +993,11 @@ impl GlassApp {
             let labels = [tr("Play"), tr("Play Next"), tr("Play Last")];
             if let Some(picked) = choice(ui, tr("Song Row Button"), text, index, &labels) {
                 self.send(Message::SetSongButton(buttons[picked]));
+            }
+            let text =
+                tr("Next time you shuffle, keep songs by the same artist apart when possible.");
+            if switch(ui, tr("Avoid Artist Repeats"), text, app.space_artists) {
+                self.send(Message::SetArtistSpacing(!app.space_artists));
             }
             let text = tr("When the queue ends, it goes on with songs that resemble it.");
             if switch(ui, tr("Similar Songs"), text, config.audio.autoplay) {
@@ -1111,6 +1250,13 @@ impl GlassApp {
             let labels = [tr("Off"), tr("Plays"), tr("Detailed")];
             if let Some(index) = choice(ui, tr("Listening History"), text, selected, &labels) {
                 self.send(Message::SetHistoryMode(modes[index]));
+            }
+            if let Some(limit) = keep_history(ui, app.recent.limit()) {
+                if limit == crate::HistoryLimit::Forever {
+                    self.send(Message::SetHistoryLimit(limit));
+                } else {
+                    self.confirm = Some(super::Confirm::KeepHistory(limit));
+                }
             }
             let text = tr("The plays counted on this PC.");
             if button(ui, tr("History"), text, tr("Clear")) {

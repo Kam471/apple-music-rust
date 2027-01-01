@@ -630,6 +630,7 @@ impl App {
     }
 
     fn clear_shown(&mut self) {
+        self.queue_history.clear();
         self.queue.clear();
         self.queue_entries = Default::default();
         self.queue_index = 0;
@@ -731,6 +732,9 @@ impl App {
                 }
                 RemoteCommand::SetVolume { volume: *volume }
             }
+            Message::SetRepeat(repeat) => RemoteCommand::SetRepeat {
+                mode: repeat_mode(*repeat),
+            },
             Message::CycleRepeat => RemoteCommand::SetRepeat {
                 mode: match self.repeat {
                     Repeat::Off => RepeatMode::All,
@@ -767,10 +771,9 @@ impl App {
             remote.offset = snapshot.queue_offset;
         }
         self.queue = snapshot.queue;
-        // The copies of a song are numbered again for the queue that arrived.
-        self.queue_entries = Default::default();
         self.queue_source = snapshot.queue_source;
         self.unshuffled = None;
+        self.number_received_queue();
         self.show_remote_progress(snapshot.progress)
     }
 
@@ -990,8 +993,11 @@ impl App {
                     return self.update(Message::PlayQueued(index));
                 }
             }
+            // A remote edit must not become a local keyboard shortcut.
             RemoteCommand::Remove { id } => {
-                self.remove_upcoming(&id);
+                if self.remove_upcoming(&id) {
+                    self.queue_history.clear();
+                }
             }
             RemoteCommand::ClearUpcoming => {
                 self.clear_upcoming();
@@ -999,6 +1005,7 @@ impl App {
             RemoteCommand::Move { from, to, id } => {
                 if self.upcoming().get(from).is_some_and(|t| t.id.0 == id) {
                     self.move_upcoming(from, to);
+                    self.queue_history.clear();
                 }
             }
         }
@@ -1054,7 +1061,7 @@ impl App {
         self.scrubbing = None;
         self.unshuffled = progress.shuffle.then(|| queue.clone());
         self.queue = queue;
-        self.queue_entries = Default::default();
+        self.number_received_queue();
         self.queue_index = index;
         self.shuffle = progress.shuffle;
         self.repeat = to_repeat(progress.repeat);

@@ -5,7 +5,9 @@ use rust_glass::geometry::lerp;
 use rust_glass::prelude::*;
 
 pub(super) mod controls;
+mod golden;
 pub(super) mod modes;
+mod overflow;
 
 use super::{icons, marquee, GlassApp};
 use crate::theme::{self, colors, Metrics};
@@ -17,6 +19,8 @@ use modes::Mode;
 
 /// Height of the controls inside the bar.
 const CONTROL: f32 = 32.0;
+/// Room for the elapsed time beside a scrubber.
+const TIME: f32 = 36.0;
 /// Rounding of the bar, a soft rectangle rather than a capsule.
 const BAR_RADIUS: f32 = 16.0;
 
@@ -81,7 +85,11 @@ impl GlassApp {
                 // The 54-point compact bar has no third line for the timeline,
                 // even at its maximum width.
                 if !metrics.compact && inner.width() >= 600.0 {
-                    self.player_wide(ui, app, inner);
+                    if theme::golden() {
+                        self.player_golden(ui, app, area);
+                    } else {
+                        self.player_wide(ui, app, inner);
+                    }
                 } else {
                     self.player_narrow(ui, app, inner);
                 }
@@ -116,7 +124,14 @@ impl GlassApp {
         let roomy = inner.width() >= 860.0;
         let show = super::connect::buttons(app);
         let left = controls::transport_width(show, true);
+        // Where there is less room the keyboard opens the mini player.
+        let mini = super::mini_player::OFFERED || (roomy && super::mini::OFFERED);
         let right = controls::trailing_width(show, roomy);
+        let right = match (mini, right > 0.0) {
+            (true, true) => right + CONTROL + 4.0,
+            (true, false) => CONTROL,
+            _ => right,
+        };
         let middle = inner.center().y - CONTROL * 0.5;
 
         let transport = rect(inner.min.x + 6.0, middle, left, CONTROL);
@@ -163,6 +178,13 @@ impl GlassApp {
             }
             if show.lyrics {
                 self.lyrics_button(ui, app);
+            }
+            if mini {
+                if super::mini_player::OFFERED {
+                    self.mini_player_button(ui, app);
+                } else {
+                    self.mini_button(ui);
+                }
             }
         });
     }
@@ -219,8 +241,11 @@ impl GlassApp {
         self.player_art(ui, app, art, turn);
         let phone = inner.width() < 430.0;
         let chosen = super::connect::buttons(app);
-        let (show, controls) = controls::narrow(chosen, inner.width());
-        let text_width = (inner.width() - controls - 62.0).max(40.0);
+        let (show, mut controls) = controls::narrow(chosen, inner.width());
+        if !phone && super::mini_player::OFFERED {
+            controls += CONTROL + 4.0;
+        }
+        let text_width = (inner.width() - controls - controls::INSETS).max(40.0);
         let titles = vec2(art.max.x + 8.0, art.min.y + 2.0);
         self.player_titles(ui, app, titles, text_width, turn);
         let row = rect(
@@ -234,7 +259,6 @@ impl GlassApp {
                 let sound = ui.allocate(vec2(CONTROL, CONTROL));
                 self.sound_badge(ui, app, sound);
             }
-            // On a phone the heart is in the menu of the song.
             if show.favourite {
                 let heart = ui.allocate(vec2(CONTROL, CONTROL));
                 self.favourite_button(ui, app, heart);
@@ -262,6 +286,14 @@ impl GlassApp {
             }
             if show.lyrics {
                 self.lyrics_button(ui, app);
+            }
+            if !phone && super::mini_player::OFFERED {
+                self.mini_player_button(ui, app);
+            }
+            if chosen != show {
+                overflow::menu(ui, chosen, show, |ui, id| {
+                    self.other_buttons(ui, app, id, chosen, show)
+                });
             }
         });
         let progress = rect(
@@ -334,7 +366,13 @@ impl GlassApp {
         centred: bool,
     ) {
         let style = TextStyle::new(size);
-        let color = caption(ui);
+        // The compact bar has no second inset behind the artist. Keep the
+        // glass's own ink over bright artwork, with less of it showing through.
+        let color = if !centred && ui.surface.is_glass() {
+            ui.surface.text_color().fade(0.9)
+        } else {
+            caption(ui)
+        };
         let Some(track) = app.now.as_ref() else {
             let segments = [marquee::Segment::plain(tr("Choose a song to start"))];
             marquee::line(ui, key, area, &segments, &style, color, centred);
@@ -398,16 +436,9 @@ impl GlassApp {
     }
 
     pub(super) fn favourite_button(&mut self, ui: &mut Ui, app: &App, area: Rect) {
-        // The radio is not a song to keep.
-        let track = app.now.as_ref().filter(|_| !app.on_radio());
-        let favourite = track.is_some_and(|track| app.favourite_ids.contains(&track.id.0));
+        let (track, favourite, label) = favourite_action(app);
         let id = ui.make_id("player-favourite");
         let response = ui.interact(id, area, Sense::Click);
-        let label = if favourite {
-            tr("Remove from Favourites")
-        } else {
-            tr("Add to Favourites")
-        };
         controls::accessible(ui, &response, label, track.is_some());
         if track.is_some() {
             controls::hint(ui, &response, label);
@@ -432,13 +463,16 @@ impl GlassApp {
     fn lyrics_button(&mut self, ui: &mut Ui, app: &App) {
         let enabled = app.lyrics_available();
         if icon_button(ui, &icons::LYRICS, tr("Lyrics"), enabled) {
-            if let Some(track) = app.now.as_ref() {
-                if app.screen != Lyrics {
-                    self.send(Message::Navigate(Screen::Lyrics));
-                    self.send(Message::LoadLyrics(track.id.0.clone()));
-                    return;
-                }
+            self.toggle_lyrics(app);
+        }
+    }
 
+    fn toggle_lyrics(&mut self, app: &App) {
+        if let Some(track) = app.now.as_ref() {
+            if app.screen != Lyrics {
+                self.send(Message::Navigate(Screen::Lyrics));
+                self.send(Message::LoadLyrics(track.id.0.clone()));
+            } else {
                 self.send(Message::Back);
             }
         }
@@ -487,14 +521,25 @@ impl GlassApp {
 
     /// Elapsed time, a thin scrubber and either the duration or the time left.
     pub(super) fn timeline(&mut self, ui: &mut Ui, app: &App, area: Rect) {
-        const TIME: f32 = 36.0;
         if app.on_air() {
             self.seeking = false;
             on_air(ui, area);
             return;
         }
+        let end = self.times(ui, app, area);
+        let bar = rect(
+            area.min.x + TIME,
+            area.min.y,
+            (area.width() - TIME - end).max(20.0),
+            area.height(),
+        );
+        self.scrubber(ui, app, bar, 3.0);
+    }
+
+    /// Elapsed time at the start of `area`, and at its end the duration or the
+    /// time left. Returns the room the latter takes.
+    fn times(&mut self, ui: &mut Ui, app: &App, area: Rect) -> f32 {
         let total = app.duration_ms();
-        let duration = total.unwrap_or(1).max(1) as f32;
         let position = app.position_ms();
         let secondary = caption(ui);
         let elapsed = am_platform::format_duration(app.now.as_ref().map(|_| position));
@@ -516,17 +561,24 @@ impl GlassApp {
         let layout = ui.layout_text(&text, &style);
         ui.painter()
             .text(vec2(area.max.x - layout.size.x, top), &layout, color);
+        end
+    }
 
-        let bar = rect(
-            area.min.x + TIME,
-            area.min.y,
-            (area.width() - TIME - end).max(20.0),
-            area.height(),
-        );
+    /// The line that shows the position in the song and moves it, `rest` thick
+    /// without the pointer. Returns whether the pointer is on it.
+    fn scrubber(&mut self, ui: &mut Ui, app: &App, bar: Rect, rest: f32) -> bool {
+        let duration = app.duration_ms().unwrap_or(1).max(1) as f32;
+        let position = app.position_ms();
         let fraction = position as f32 / duration;
-        let (held, value) = thin_bar(ui, "player-scrubber", bar, fraction, tr("Position"));
+        let (held, value) = thin_bar(ui, "player-scrubber", bar, fraction, tr("Position"), rest);
+        let active = ui
+            .ctx
+            .input
+            .pointer
+            .is_some_and(|pointer| bar.contains(pointer))
+            || held;
         if app.now.is_none() {
-            return;
+            return false;
         }
         // A drag target has no implicit accessibility node. Describe its
         // position in seconds. The player already handles Left and Right.
@@ -534,12 +586,14 @@ impl GlassApp {
             let id = ui.make_id("player-scrubber");
             if let Some(node) = ui.access(id, rust_glass::accessibility::Role::Slider, bar) {
                 let total = f64::from(duration) / 1000.0;
-                node.label(tr("Position")).value(&elapsed).numeric(
-                    (app.position_ms() as f64 / 1000.0).min(total),
-                    0.0,
-                    total,
-                    None,
-                );
+                node.label(tr("Position"))
+                    .value(am_platform::format_duration(Some(position)))
+                    .numeric(
+                        (app.position_ms() as f64 / 1000.0).min(total),
+                        0.0,
+                        total,
+                        None,
+                    );
             }
             ui.focusable(id);
             ui.focus_ring(id, bar, Corner::Capsule);
@@ -562,6 +616,7 @@ impl GlassApp {
             self.seeking = false;
             self.send(Message::SeekReleased);
         }
+        active
     }
 
     fn duration_button(
@@ -611,7 +666,7 @@ impl GlassApp {
         let playing = app.transport == am_audio::Transport::Playing;
         widgets::speaker(ui, icon.center(), 16.0, playing, app.volume, color);
         let area = ui.allocate(vec2(width, CONTROL));
-        let (_, value) = thin_bar(ui, "player-volume-bar", area, app.volume, tr("Volume"));
+        let (_, value) = thin_bar(ui, "player-volume-bar", area, app.volume, tr("Volume"), 3.0);
         if let Some(volume) = value.filter(|volume| (volume - app.volume).abs() > 0.001) {
             self.send(Message::SetVolume(volume));
         }
@@ -700,6 +755,17 @@ pub(super) fn motion_key(track: &am_core::Track) -> Option<String> {
     catalog(&track.id.0).then(|| format!("songs/{}", track.id.0))
 }
 
+fn favourite_action(app: &App) -> (Option<&am_core::Track>, bool, &'static str) {
+    let track = app.now.as_ref().filter(|_| !app.on_radio());
+    let favourite = track.is_some_and(|track| app.favourite_ids.contains(&track.id.0));
+    let label = if favourite {
+        tr("Remove from Favourites")
+    } else {
+        tr("Add to Favourites")
+    };
+    (track, favourite, label)
+}
+
 fn mode_button(ui: &mut Ui, key: &str, name: &str, mode: Mode) -> bool {
     let area = ui.allocate(vec2(CONTROL, CONTROL));
     let id = ui.make_id(key);
@@ -721,8 +787,13 @@ fn icon_button(ui: &mut Ui, icon: &icons::Icon, name: &str, enabled: bool) -> bo
 }
 
 fn queue_toggle(ui: &mut Ui, sidebar: &mut super::queue::Sidebar, page: bool) -> bool {
+    let open = sidebar.visible() || page;
+    let response = disclosure(ui, tr("Queue"), Icon::Layers, open);
+    sidebar.button_clicked(ui.ctx, &response)
+}
+
+fn disclosure(ui: &mut Ui, name: &str, icon: Icon, open: bool) -> Response {
     use rust_glass::widgets::press::PressEffect;
-    let name = tr("Queue");
     let area = ui.allocate(vec2(CONTROL, CONTROL));
     let id = ui.make_id(("player-button", name));
     let response = ui.interact(id, area, Sense::Click);
@@ -730,13 +801,12 @@ fn queue_toggle(ui: &mut Ui, sidebar: &mut super::queue::Sidebar, page: bool) ->
     if ui.ctx.shows_focus(id) {
         ui.ctx.input.take_key(rust_glass::input::Key::Space);
     }
-    let open = sidebar.visible() || page;
     if let Some(node) = ui.access(id, rust_glass::accessibility::Role::Button, area) {
         node.label(name).expanded(open);
     }
     if response.hovered {
         ui.ctx.cursor = rust_glass::context::Cursor::Pointer;
-        tooltip(ui.ctx, id, area, name);
+        controls::hint(ui, &response, name);
     }
     let press = PressEffect::update(ui.ctx, &response, 1.0);
     let (bounds, scale) = if ui.ctx.theme.reduce_motion {
@@ -757,10 +827,9 @@ fn queue_toggle(ui: &mut Ui, sidebar: &mut super::queue::Sidebar, page: bool) ->
         )
     };
     ui.painter().fill(bounds.shrink(2.0), 8.0, fill);
-    ui.painter()
-        .icon(bounds.center(), 17.0 * scale, Icon::Layers, ink);
+    ui.painter().icon(bounds.center(), 17.0 * scale, icon, ink);
     ui.focus_ring(id, area, Corner::Capsule);
-    sidebar.button_clicked(ui.ctx, &response)
+    response
 }
 
 /// The clickable area of a button, the color of its icon and whether it was
@@ -801,7 +870,14 @@ pub(super) fn bar_material(dark: bool, clear: f32) -> Material {
 
 /// A hairline that thickens and grows a knob under the pointer. Returns whether
 /// it is being held and, while it is, the fraction under the pointer.
-fn thin_bar(ui: &mut Ui, key: &str, area: Rect, fraction: f32, name: &str) -> (bool, Option<f32>) {
+fn thin_bar(
+    ui: &mut Ui,
+    key: &str,
+    area: Rect,
+    fraction: f32,
+    name: &str,
+    rest: f32,
+) -> (bool, Option<f32>) {
     let id = ui.make_id(key);
     let response = ui.interact(id, area, Sense::Drag);
     ui.ctx.access_label(response.id, name);
@@ -811,7 +887,7 @@ fn thin_bar(ui: &mut Ui, key: &str, area: Rect, fraction: f32, name: &str) -> (b
         .map(|pointer| ((pointer.x - area.min.x) / area.width().max(1.0)).clamp(0.0, 1.0));
     let active = response.hovered || response.held;
     let grow = ui.ctx.animate_bool(response.id, active, Tuning::SNAP);
-    let height = 3.0 + 2.0 * grow;
+    let height = lerp(rest, 5.0, grow);
     let track = rect(
         area.min.x,
         area.center().y - height * 0.5,

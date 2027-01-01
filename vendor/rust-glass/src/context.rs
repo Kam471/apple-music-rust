@@ -229,10 +229,31 @@ pub enum HostCommand {
     Drag,
     /// Start an interactive window resize.
     Resize(winit::window::ResizeDirection),
+    /// Make the window small, of this size, and keep it above the others, or give
+    /// it back the size and place it had.
+    Mini(Option<Vec2>),
     /// Hide the window. The app keeps running and can show it again.
     Hide,
     /// Show the window and bring it to the front.
     Show,
+    /// Keep the window above other normal windows, or return it to normal layering.
+    AlwaysOnTop(bool),
+    /// Save the current window geometry and shrink to a compact floating player window.
+    EnterMini {
+        /// Initial mini player window size in logical points.
+        size: Vec2,
+        /// Minimum mini player window size in logical points.
+        min: Vec2,
+    },
+    /// Resize the compact mini player window without overwriting the saved normal geometry.
+    ResizeMini {
+        /// Updated mini player window size in logical points.
+        size: Vec2,
+        /// Updated minimum mini player window size in logical points.
+        min: Vec2,
+    },
+    /// Leave mini player mode and restore the saved window geometry and layering.
+    ExitMini,
 }
 
 /// Wakes the window from another thread, for example when a download
@@ -513,6 +534,10 @@ impl Context {
         self.dt = ((time - self.time) as f32).clamp(0.0, 1.0 / 24.0);
         self.time = time;
         self.frame += 1;
+        #[cfg(any(target_os = "windows", test))]
+        if self.input.middle.is_some() && (self.screen.size() != size || self.pixels_per_point != ppp) {
+            self.input.middle = None;
+        }
         self.pixels_per_point = ppp;
         self.screen = Rect::from_min_size(Vec2::ZERO, size);
         self.roots.clear();
@@ -555,7 +580,11 @@ impl Context {
         self.hits.clear();
         self.hovered = None;
         self.scroll_target = [None; 2];
-        if let Some(p) = self.input.pointer {
+        let pointer = self.input.pointer;
+        // Resolve both axes at the original press throughout the gesture.
+        #[cfg(any(target_os = "windows", test))]
+        let pointer = self.input.middle.map(|m| m.origin).or(pointer);
+        if let Some(p) = pointer {
             let key = |h: &Hit, i: usize| {
                 let l = &self.layers[h.layer];
                 (l.order, l.z, i)
@@ -603,6 +632,20 @@ impl Context {
                     let z = self.z_top;
                     self.layers[h.layer].z = z;
                 }
+            }
+        }
+        #[cfg(any(target_os = "windows", test))]
+        if let Some(m) = &mut self.input.middle {
+            let target = self.scroll_target[1];
+            if target.is_none() || (m.owner.is_some() && m.owner != target)
+                || self.active.is_some() || self.drag.is_some()
+                || self.layers.iter().any(|l| l.used == self.frame - 1 && matches!(l.order, Order::Modal | Order::Popup))
+            {
+                self.input.middle = None;
+            } else {
+                m.owner = target;
+                m.seen = false;
+                self.hovered = None;
             }
         }
         self.long_press();
@@ -688,6 +731,15 @@ impl Context {
     /// Ends the frame but for the draw list, and returns the layers drawn in
     /// it from the bottom up.
     fn finish(&mut self) -> Vec<usize> {
+        #[cfg(any(target_os = "windows", test))]
+        if let Some(m) = self.input.middle
+            && (!m.seen || self.layers.iter().any(|l| {
+                l.used == self.frame && matches!(l.order, Order::Modal | Order::Popup)
+            }))
+        {
+            self.repaint |= m.seen; // Remove the anchor if an overlay opened above it.
+            self.input.middle = None;
+        }
         self.settle_flex();
         self.settle_min_window();
         // A focused widget is revealed once. Give up on one that is not drawn.
@@ -1516,6 +1568,17 @@ impl Context {
         )
     }
 
+    #[cfg(any(target_os = "windows", test))]
+    /// Only a real vertical list can claim this, not a wheel-driven control.
+    pub(crate) fn middle_origin(&mut self, id: Id, area: Rect) -> Option<Vec2> {
+        let m = self.input.middle.as_mut()?;
+        if self.hidden > 0 || m.seen || m.owner != Some(id) || !area.contains(m.origin) {
+            return None;
+        }
+        m.seen = true;
+        Some(m.origin)
+    }
+
     /// Returns `true` while `id` is being pressed or dragged.
     pub fn is_active(&self, id: Id) -> bool {
         self.active == Some(id)
@@ -1974,6 +2037,12 @@ impl Context {
         self.host_commands.push(HostCommand::Fullscreen(on));
     }
 
+    /// Makes the window small, of `size` points, and keeps it above the others.
+    /// `None` gives it back the size and place it had.
+    pub fn mini_window(&mut self, size: Option<Vec2>) {
+        self.host_commands.push(HostCommand::Mini(size));
+    }
+
     /// Shows or removes the title bar and frame of the system.
     pub fn set_window_decorations(&mut self, on: bool) {
         self.host_commands.push(HostCommand::Decorations(on));
@@ -1987,6 +2056,26 @@ impl Context {
     /// Starts an interactive resize in `direction`.
     pub fn resize_window(&mut self, direction: winit::window::ResizeDirection) {
         self.host_commands.push(HostCommand::Resize(direction));
+    }
+
+    /// Keeps the window above other normal windows when `on` is true.
+    pub fn set_always_on_top(&mut self, on: bool) {
+        self.host_commands.push(HostCommand::AlwaysOnTop(on));
+    }
+
+    /// Saves the current window geometry and shrinks to a floating mini player.
+    pub fn enter_mini_window(&mut self, size: Vec2, min: Vec2) {
+        self.host_commands.push(HostCommand::EnterMini { size, min });
+    }
+
+    /// Updates mini player window bounds without touching saved geometry.
+    pub fn resize_mini_window(&mut self, size: Vec2, min: Vec2) {
+        self.host_commands.push(HostCommand::ResizeMini { size, min });
+    }
+
+    /// Restores normal window geometry and layering after leaving mini player mode.
+    pub fn exit_mini_window(&mut self) {
+        self.host_commands.push(HostCommand::ExitMini);
     }
 
     /// Puts `text` on the clipboard.

@@ -134,6 +134,14 @@ impl ListeningTime {
             .set((speed.is_finite() && speed > 0.0).then_some(speed));
     }
 
+    /// Keep the same play receipt when a manual handoff needs a fresh source.
+    pub fn reopen(&mut self, label: &str) {
+        if let Some(play) = &mut self.current {
+            play.expected = Some(label.to_owned());
+            play.clock.interrupt();
+        }
+    }
+
     pub fn prepared(&mut self, label: &str) {
         if let Some(play) = &mut self.current {
             if play.expected.as_deref() == Some(label) {
@@ -316,6 +324,21 @@ mod tests {
         clock.observe(120_250, at + ms(300), 1.5);
         assert_eq!(clock.heard, ms(200));
         assert!(!clock.completed(true));
+    }
+
+    #[test]
+    fn retry_binds_the_existing_play_to_the_new_source() {
+        let mut time = ListeningTime::default();
+        let _receipt = time.begin("song", "queued".into()).unwrap();
+        time.prepared("queued");
+        time.reopen("direct");
+        time.prepared("queued");
+        assert_eq!(
+            time.current.as_ref().unwrap().expected.as_deref(),
+            Some("direct")
+        );
+        time.prepared("direct");
+        assert_eq!(time.current.as_ref().unwrap().expected, None);
     }
 
     #[tokio::test]

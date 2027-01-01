@@ -15,7 +15,7 @@ use super::playlists::{length, long_date, month_name, plain_text, track_count};
 use super::{icons, GlassApp};
 use crate::chrome::TITLE_BAR;
 use crate::collection_menu::CollectionMessage;
-use crate::theme::{colors, spacing, Metrics, SIDEBAR_WIDTH};
+use crate::theme::{colors, sidebar_width, spacing, Metrics};
 use crate::widgets;
 use crate::{glyphs, App, Message};
 
@@ -358,7 +358,11 @@ impl GlassApp {
         loading: bool,
     ) -> f32 {
         let screen = ui.ctx.screen;
-        let left = if metrics.sidebar { SIDEBAR_WIDTH } else { 0.0 };
+        let left = if metrics.sidebar {
+            sidebar_width()
+        } else {
+            0.0
+        };
         let width = metrics.content_x + metrics.content_width + spacing::XL - left;
         let side = width.min((screen.height() * 0.55).clamp(280.0, 520.0));
         let top = ui.next_pos().y - ABOVE;
@@ -563,13 +567,6 @@ impl GlassApp {
             } else {
                 !head.tracks.is_empty()
             };
-            let songs = || {
-                if album {
-                    album_songs(head.tracks).into_owned()
-                } else {
-                    head.tracks.to_vec()
-                }
-            };
             ui.add_enabled(ready, |ui| {
                 // Keep both choices. Only the primary action and the sidebar
                 // shortcut follow the stored preference.
@@ -586,19 +583,15 @@ impl GlassApp {
                 let primary = play_button(ui, page, preferred);
                 if primary.clicked() || alternate.clicked() {
                     let shuffle = if primary.clicked() { preferred } else { !preferred };
-                    match &app.screen {
-                        // A page can already show rows while the rest are in flight.
-                        crate::Screen::Playlist(id) if app.detail_loading => {
-                            self.send(Message::PlayPlaylist { id: id.clone(), shuffle });
-                        }
-                        _ if shuffle => self.send(Message::PlayShuffled(songs())),
-                        _ => {
-                            if app.shuffle {
-                                self.send(Message::ToggleShuffle);
-                            }
-                            self.send(Message::PlayTracks { tracks: songs(), start: 0 });
-                        }
+                    let Some(action) =
+                        header_play(&app.screen, app.detail_loading, head.tracks, shuffle)
+                    else {
+                        return;
+                    };
+                    if app.shuffle && matches!(&action, Message::PlayTracks { .. }) {
+                        self.send(Message::ToggleShuffle);
                     }
+                    self.send(action);
                 }
             });
             if let Some(kind) = head.addable {
@@ -840,6 +833,35 @@ impl GlassApp {
         row.secondary_clicked |= more.clicked() || more.secondary_clicked;
         self.track_menu(ui, &row, track, app);
     }
+}
+
+/// A header starts the list, not a particular row. Wait for a complete
+/// playlist and resolve its first playable position before changing Shuffle.
+fn header_play(
+    screen: &crate::Screen,
+    loading: bool,
+    tracks: &[am_core::Track],
+    shuffle: bool,
+) -> Option<Message> {
+    let (tracks, start) = match screen {
+        crate::Screen::Playlist(id) if loading => {
+            return Some(Message::PlayPlaylist {
+                id: id.clone(),
+                shuffle,
+            });
+        }
+        crate::Screen::Playlist(_) => {
+            let start = tracks.iter().position(crate::queue::playable)?;
+            (tracks.to_vec(), start)
+        }
+        crate::Screen::Album(_) => (album_songs(tracks).into_owned(), 0),
+        _ => (tracks.to_vec(), 0),
+    };
+    Some(if shuffle {
+        Message::PlayShuffled(tracks)
+    } else {
+        Message::PlayTracks { tracks, start }
+    })
 }
 
 pub(super) fn album_songs(tracks: &[am_core::Track]) -> std::borrow::Cow<'_, [am_core::Track]> {
@@ -1254,6 +1276,35 @@ mod tests {
         assert_eq!(seconds_left(day, &now), Some(left));
         let out = zone.with_ymd_and_hms(2027, 1, 14, 0, 0, 0).unwrap();
         assert_eq!(seconds_left(day, &out), None);
+    }
+
+    #[test]
+    fn playlist_header_starts_at_the_first_playable_song_in_the_chosen_order() {
+        use crate::glass::preview_tests::track;
+        use crate::playlist_view::{sorted, PlaylistSort};
+
+        let page = crate::Screen::Playlist("p.mix".into());
+        let mut songs = [track(1), track(2), track(2), track(3)];
+        songs[3].info.unavailable = true;
+        let ordered = sorted(&songs, PlaylistSort::decode("added:desc"));
+        assert!(matches!(
+            header_play(&page, false, &ordered, false),
+            Some(Message::PlayTracks { tracks, start: 1 }) if tracks == ordered
+        ));
+        assert!(matches!(
+            header_play(&page, false, &ordered, true),
+            Some(Message::PlayShuffled(tracks)) if tracks == ordered
+        ));
+        for song in &mut songs {
+            song.info.unavailable = true;
+        }
+        for shuffle in [false, true] {
+            assert!(header_play(&page, false, &songs, shuffle).is_none());
+            assert!(matches!(
+                header_play(&page, true, &songs, shuffle),
+                Some(Message::PlayPlaylist { id, shuffle: requested }) if id == "p.mix" && requested == shuffle
+            ));
+        }
     }
 
     #[test]

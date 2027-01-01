@@ -4,7 +4,7 @@
 use crate::lang::tr;
 use rust_glass::prelude::*;
 
-use super::GlassApp;
+use super::{mini_player, GlassApp};
 use crate::collection_menu::CollectionMessage;
 use crate::library_items::{LibraryMessage, Membership};
 use crate::playlist_edit::PlaylistEdit;
@@ -197,16 +197,16 @@ impl GlassApp {
         app: &App,
         queued: Option<usize>,
     ) {
-        #[cfg(windows)]
-        let player = !self.big_player.open
+        let player = mini_player::OFFERED
+            && !self.mini_player.open
+            && !self.big_player.open
             && (target.id == ui.make_id("player-expand")
                 || target.id == ui.make_id("player-track-menu"));
         // Nothing a song offers can be done with a stream of the radio.
         if am_applemusic::radio::is_radio(&track.id.0) {
-            #[cfg(windows)]
             if player {
                 context_menu(ui.ctx, target, 340.0, |ui| {
-                    self.desktop_mini.menu_item(ui, target.id.with("ctx"));
+                    self.mini_player.menu_item(ui, target.id.with("ctx"));
                 });
             }
             return;
@@ -222,8 +222,14 @@ impl GlassApp {
             self.send(Message::Video(VideoMsg::LookUp(Box::new(track.clone()))));
             self.look_up_library("songs", &track.id.0);
         }
-        let limit = (ui.ctx.screen.height() - 90.0).max(240.0);
-        context_menu(ui.ctx, target, 340.0, |ui| {
+        let (menu_width, limit) = if self.mini_player.open {
+            let width = (ui.ctx.screen.width() - 28.0).clamp(240.0, 296.0);
+            let height = (ui.ctx.screen.height() - 140.0).clamp(180.0, 300.0);
+            (width, height)
+        } else {
+            (340.0, (ui.ctx.screen.height() - 90.0).max(240.0))
+        };
+        context_menu(ui.ctx, target, menu_width, |ui| {
             let face = ui.ctx.get::<u8>(face_id);
             match face {
                 1 => self.playlist_choices(ui, menu, face_id, position, track, app),
@@ -234,9 +240,8 @@ impl GlassApp {
                     .id("track-menu")
                     .max_height(limit.min(MAIN_MENU_HEIGHT))
                     .show(ui, |ui| {
-                        #[cfg(windows)]
                         if player {
-                            self.desktop_mini.menu_item(ui, menu);
+                            self.mini_player.menu_item(ui, menu);
                         }
                         self.track_actions(ui, menu, face_id, track, app, queued)
                     }),
@@ -354,7 +359,7 @@ impl GlassApp {
             }
         } else if playable && ui.add(MenuItem::new(tr("Play")).icon(Icon::Play)).clicked() {
             self.send(if let Some(index) = queued {
-                Message::PlayQueued(index)
+                app.play_queue_row(index)
             } else if app.screen == Screen::Search {
                 Message::PlayFound {
                     tracks: vec![track.clone()],
@@ -378,7 +383,7 @@ impl GlassApp {
             ui.ctx.request_repaint();
         }
         let upcoming = match queued {
-            Some(index) => index > app.queue_index(),
+            Some(index) => app.queue_key(index).is_some() && app.can_remove_queue_row(index),
             None => app
                 .queue()
                 .iter()
@@ -390,7 +395,13 @@ impl GlassApp {
                 .add(MenuItem::new(tr("Remove from Queue")).icon(Icon::Close))
                 .clicked()
         {
-            self.send(Message::QueueRemove(track.id.0.clone()));
+            if let Some(index) = queued {
+                if let Some(row) = app.queue_row(index) {
+                    self.send(Message::RemoveQueueRow(row));
+                }
+            } else {
+                self.send(Message::QueueRemove(track.id.0.clone()));
+            }
             close(ui);
         }
         if playable

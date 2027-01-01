@@ -11,6 +11,7 @@ use crate::theme::{colors, spacing, Metrics};
 use crate::track_drag::{insertion, line_y, TrackDrag, SLOP};
 use crate::{widgets, App, Message, Repeat, Screen};
 
+mod edit;
 mod sidebar;
 pub(super) use sidebar::Sidebar;
 
@@ -44,15 +45,23 @@ const PILL: f32 = 40.0;
 /// Height of the title and the artist under the cover.
 const NAMES: f32 = 76.0;
 
-/// The page a carried row belongs to. It changes with the song that plays, as
-/// the places of the rows do: a drag does not go on over another list.
-fn page_key(app: &App) -> String {
-    format!("queue:{}", app.queue_index)
+/// Focus and popups follow an occurrence when another row moves past it.
+pub(super) fn row_id(ui: &Ui, app: &App, list: &str, index: usize) -> Id {
+    match app.queue_key(index) {
+        Some(key) => ui.make_id((list, key)),
+        None => ui.make_id((list, "preview", index)),
+    }
+}
+
+/// A drag uses relative positions. Cancel it if its origin has changed.
+fn page_key(app: &App, from: usize) -> String {
+    let key = app.queue_key(app.queue_index + 1 + from);
+    format!("queue:{}:{key:?}", app.queue_index)
 }
 
 /// Whether `drag` was picked up from the queue as it is now.
 pub(super) fn carries(app: &App, drag: &TrackDrag) -> bool {
-    app.screen == Screen::Queue && drag.playlist == page_key(app)
+    app.screen == Screen::Queue && drag.playlist == page_key(app, drag.from)
 }
 
 impl GlassApp {
@@ -154,11 +163,10 @@ impl GlassApp {
     fn queue_list(&mut self, ui: &mut Ui, app: &App) {
         self.queue_modes(ui, app);
         ui.space(spacing::LG);
-        let key = page_key(app);
         if self
             .track_drag
             .as_ref()
-            .is_some_and(|drag| drag.playlist != key)
+            .is_some_and(|drag| drag.playlist != page_key(app, drag.from))
         {
             self.track_drag = None;
         }
@@ -167,14 +175,12 @@ impl GlassApp {
         let upcoming = app.upcoming();
         let chosen = app.chosen_upcoming();
         // Beside the first title, whichever it is.
-        if !upcoming.is_empty() {
-            let line = rect(ui.next_pos().x, ui.next_pos().y, ui.available_width(), 28.0);
-            self.clear_button(ui, app, line);
-        }
+        let line = rect(ui.next_pos().x, ui.next_pos().y, ui.available_width(), 28.0);
+        let buttons = self.queue_actions(ui, app, line);
         if chosen > 0 {
             let songs = &upcoming[..chosen];
             let from = source(app, songs).map(|name| fill("From {0}", &[&name]));
-            heading(ui, tr("Keep Listening"), from.as_deref(), app.dark);
+            heading(ui, tr("Keep Listening"), from.as_deref(), app.dark, buttons);
             self.queue_rows(ui, app, 0, songs);
             ui.space(spacing::LG);
         }
@@ -184,7 +190,13 @@ impl GlassApp {
             } else {
                 tr("They go on by themselves after this song")
             };
-            heading(ui, tr("Similar Songs"), Some(after), app.dark);
+            heading(
+                ui,
+                tr("Similar Songs"),
+                Some(after),
+                app.dark,
+                if chosen == 0 { buttons } else { 0.0 },
+            );
             self.queue_rows(ui, app, chosen, &upcoming[chosen..]);
         } else if upcoming.is_empty() {
             let (title, text) = if app.repeat != Repeat::Off {
@@ -208,17 +220,41 @@ impl GlassApp {
                     tr("Turn on ∞ to go on with similar songs"),
                 )
             };
-            heading(ui, title, Some(text), app.dark);
+            heading(ui, title, Some(text), app.dark, buttons);
         }
         self.drop_queued(ui, app);
     }
 
-    /// Empties the queue, at the right end of `line`.
-    fn clear_button(&mut self, ui: &mut Ui, app: &App, line: Rect) {
+    /// Returns the width to leave free at the end of the first heading.
+    fn queue_actions(&mut self, ui: &mut Ui, app: &App, line: Rect) -> f32 {
+        let mut reserved = 0.0;
+        if !app.queue_history.is_empty() {
+            for redo in [false, true] {
+                let x = line.max.x - if redo { 34.0 } else { 72.0 };
+                let button = rect(x, line.min.y - 2.0, 34.0, line.height());
+                self.queue_edit_button(
+                    ui,
+                    app.queue_history.command(redo),
+                    redo,
+                    button,
+                    None,
+                    1.0,
+                );
+            }
+            reserved = 78.0;
+        }
+        if app.upcoming().is_empty() {
+            return reserved;
+        }
         let style = TextStyle::new(13.5).weight(Weight::Semibold);
         let text = ui.layout_text(tr("Clear"), &style);
         let width = text.size.x + 24.0;
-        let pill = rect(line.max.x - width, line.min.y - 2.0, width, line.height());
+        let pill = rect(
+            line.max.x - reserved - width,
+            line.min.y - 2.0,
+            width,
+            line.height(),
+        );
         let id = ui.make_id("queue-clear");
         let response = ui.interact(id, pill, Sense::Click);
         queue_focus(ui, id);
@@ -244,6 +280,7 @@ impl GlassApp {
             self.track_drag = None;
             self.send(Message::QueueClear);
         }
+        reserved + width + 8.0
     }
 
     /// The play modes, as wide as the list.
@@ -394,7 +431,7 @@ impl GlassApp {
             let area = ui.allocate(vec2(ui.available_width(), ROW));
             self.drag_rows.push((place, area));
             let index = app.queue_index + 1 + place;
-            let id = ui.make_id(("queue-row", index, track.id.0.as_str()));
+            let id = row_id(ui, app, "queue-row", index);
             let menu = ui.ctx.popup_open(id.with("ctx"));
             if !area.expand(192.0).intersects(&ui.clip) && !ui.ctx.accessibility() && !menu {
                 continue;
@@ -447,14 +484,14 @@ impl GlassApp {
                     && (!touch || on_grip)
                 {
                     self.track_drag = Some(TrackDrag {
-                        playlist: page_key(app),
+                        playlist: page_key(app, place),
                         from: place,
                         grab: ui.ctx.input.press_origin.y - area.min.y,
                         zone: 0.0,
                         target: place,
                     });
                 } else if super::song_click::play(ui, app, &response, track, false) {
-                    self.send(Message::PlayQueued(index));
+                    self.send(app.play_queue_row(index));
                 }
             }
             self.track_menu_at(ui, &response, track, app, Some(index));
@@ -510,10 +547,12 @@ impl GlassApp {
         if ui.ctx.input.released {
             self.track_drag = None;
             if let Some(to) = land.filter(|to| *to != drag.from) {
-                self.send(Message::MoveQueued {
-                    from: drag.from,
-                    to,
-                });
+                let first = app.queue_index + 1;
+                if let (Some(from), Some(to)) =
+                    (app.queue_row(first + drag.from), app.queue_row(first + to))
+                {
+                    self.send(Message::MoveQueueRow { from, to });
+                }
             }
             return;
         }
@@ -573,11 +612,15 @@ fn source(app: &App, songs: &[am_core::Track]) -> Option<String> {
     })
 }
 
-fn heading(ui: &mut Ui, title: &str, subtitle: Option<&str>, dark: bool) {
+fn heading(ui: &mut Ui, title: &str, subtitle: Option<&str>, dark: bool, reserved: f32) {
     let width = ui.available_width();
     let area = ui.allocate(vec2(width, if subtitle.is_some() { 56.0 } else { 36.0 }));
     let ink = colors::label(dark);
-    widgets::text(ui, area.min, title, 18.0, Weight::Bold, ink);
+    let style = TextStyle::new(18.0)
+        .weight(Weight::Bold)
+        .truncate((width - reserved).max(0.0));
+    let title = ui.layout_text(title, &style);
+    ui.painter().text(area.min, &title, ink);
     if let Some(subtitle) = subtitle {
         let subtitle = widgets::fitted(subtitle, width, 14.0);
         let at = area.min + vec2(0.0, 25.0);

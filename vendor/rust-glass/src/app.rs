@@ -13,7 +13,7 @@ use winit::event::{ElementState, Ime, MouseButton, MouseScrollDelta, WindowEvent
 use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop, EventLoopProxy};
 use winit::keyboard::{Key as WKey, NamedKey};
 use winit::window::Theme as WinitTheme;
-use winit::window::{CursorIcon, Window, WindowId};
+use winit::window::{CursorIcon, Window, WindowId, WindowLevel};
 
 use crate::color::Color;
 use crate::clipboard::Clipboard;
@@ -355,6 +355,18 @@ struct Host<A: App> {
     show_deadline: Option<Instant>,
     /// The minimum size last given to the window, from the content.
     min_applied: Option<Vec2>,
+    /// Saved window geometry while in mini player mode.
+    normal_window: Option<(LogicalSize<f32>, Placed)>,
+    /// The window before it was made small.
+    before_mini: Option<Spot>,
+    /// Where the small window was last.
+    mini_at: Option<LogicalPosition<f64>>,
+}
+
+/// A size and a place on the desktop, in points.
+struct Spot {
+    size: LogicalSize<f64>,
+    position: Option<LogicalPosition<f64>>,
 }
 
 /// How a hidden window was on screen.
@@ -549,6 +561,9 @@ pub fn run(options: Options, app: impl App + 'static) -> Result<(), String> {
         show_pending: false,
         show_deadline: None,
         min_applied: None,
+        normal_window: None,
+        before_mini: None,
+        mini_at: None,
     };
     el.run_app(&mut host).map_err(|e| e.to_string())?;
     match host.error {
@@ -576,6 +591,10 @@ impl<A: App> Host<A> {
         let suspended = self.suspension_requested();
         if suspended != self.suspended {
             self.suspended = suspended;
+            #[cfg(target_os = "windows")]
+            if suspended {
+                self.events.retain(|event| !matches!(event, Event::Middle(_)));
+            }
             self.app
                 .window_visibility_changed(&mut self.ctx, !suspended);
         }
@@ -691,6 +710,10 @@ impl<A: App> Host<A> {
     }
 
     fn suspend_frame(&mut self) {
+        #[cfg(target_os = "windows")]
+        {
+            self.ctx.input.middle = None;
+        }
         self.redraw = false;
         self.wake_at = None;
         self.next_frame = None;
@@ -840,7 +863,8 @@ impl<A: App> Host<A> {
         let events = std::mem::take(&mut self.events);
         let time = (now - self.start).as_secs_f64();
         run_ui(&mut self.ctx, &mut self.app, &self.info, size, ppp, time, &events);
-        if self.options.min_size.is_none()
+        if self.normal_window.is_none()
+            && self.options.min_size.is_none()
             && let Some(min) = self.ctx.min_window_size()
             && self.min_applied.is_none_or(|old| (old - min).length() > 0.5)
         {
@@ -1063,10 +1087,125 @@ impl<A: App> Host<A> {
                         let _ = l.window.drag_resize_window(direction);
                     }
                 }
+                HostCommand::Mini(size) => self.mini(size),
                 HostCommand::Hide => self.hide(),
                 HostCommand::Show => self.show(el),
+                HostCommand::AlwaysOnTop(on) => {
+                    if let Some(l) = &self.live {
+                        let level = if on {
+                            winit::window::WindowLevel::AlwaysOnTop
+                        } else {
+                            winit::window::WindowLevel::Normal
+                        };
+                        l.window.set_window_level(level);
+                    }
+                }
+                HostCommand::EnterMini { size, min } => {
+                    if let Some(l) = &self.live {
+                        if self.normal_window.is_none() {
+                            let fullscreen = l.window.fullscreen().is_some();
+                            let maximized = l.window.is_maximized();
+                            let normal = !fullscreen && !maximized;
+                            let saved_size = l
+                                .window
+                                .inner_size()
+                                .to_logical::<f32>(l.window.scale_factor());
+                            let placed = Placed {
+                                position: l.window.outer_position().ok().filter(|_| normal),
+                                maximized,
+                                fullscreen,
+                            };
+                            self.normal_window = Some((saved_size, placed));
+                            if fullscreen {
+                                l.window.set_fullscreen(None);
+                            }
+                            if maximized {
+                                l.window.set_maximized(false);
+                            }
+                        }
+                        l.window.set_min_inner_size(Some(LogicalSize::new(min.x, min.y)));
+                        let _ = l.window.request_inner_size(LogicalSize::new(size.x, size.y));
+                    }
+                    self.redraw = true;
+                }
+                HostCommand::ResizeMini { size, min } => {
+                    if let Some(l) = &self.live {
+                        l.window.set_min_inner_size(Some(LogicalSize::new(min.x, min.y)));
+                        let _ = l.window.request_inner_size(LogicalSize::new(size.x, size.y));
+                    }
+                    self.redraw = true;
+                }
+                HostCommand::ExitMini => {
+                    if let Some(l) = &self.live {
+                        // On Windows, `chrome::WindowHandle::set_mini_mode(false, ..)`
+                        // clears `WS_EX_TOPMOST` without `SWP_FRAMECHANGED`, avoiding
+                        // classic non-client chrome flashes from winit's `set_window_level`.
+                        #[cfg(not(windows))]
+                        l.window.set_window_level(winit::window::WindowLevel::Normal);
+                        let min_size = self
+                            .options
+                            .min_size
+                            .map(|(w, h)| LogicalSize::new(w, h));
+                        l.window.set_min_inner_size(min_size);
+                        self.min_applied = None;
+                        if let Some((saved_size, placed)) = self.normal_window.take() {
+                            let _ = l.window.request_inner_size(saved_size);
+                            if let Some(position) = placed.position {
+                                l.window.set_outer_position(position);
+                            }
+                            if placed.maximized {
+                                l.window.set_maximized(true);
+                            }
+                            if placed.fullscreen {
+                                let whole = winit::window::Fullscreen::Borderless(None);
+                                l.window.set_fullscreen(Some(whole));
+                            }
+                        }
+                    }
+                    self.redraw = true;
+                }
             }
         }
+    }
+
+    fn mini(&mut self, size: Option<Vec2>) {
+        let Some(live) = &self.live else { return };
+        let window = &live.window;
+        let place = || {
+            let at = window.outer_position().ok()?;
+            Some(at.to_logical::<f64>(window.scale_factor()))
+        };
+        if let Some(size) = size {
+            let at = if self.before_mini.is_none() {
+                self.before_mini = Some(Spot {
+                    size: window.inner_size().to_logical(window.scale_factor()),
+                    position: place(),
+                });
+                window.set_min_inner_size(None::<LogicalSize<f64>>);
+                window.set_resizable(false);
+                window.set_window_level(WindowLevel::AlwaysOnTop);
+                let old = self.mini_at.filter(|at| on_a_monitor(window, *at));
+                old.or_else(|| top_right(window, size))
+            } else {
+                place()
+            };
+            let _ = window.request_inner_size(LogicalSize::new(size.x, size.y));
+            if let Some(at) = at {
+                window.set_outer_position(at);
+            }
+        } else if let Some(before) = self.before_mini.take() {
+            self.mini_at = place();
+            window.set_window_level(WindowLevel::Normal);
+            window.set_resizable(true);
+            let _ = window.request_inner_size(before.size);
+            if let Some((w, h)) = self.options.min_size {
+                window.set_min_inner_size(Some(LogicalSize::new(w, h)));
+            }
+            if let Some(at) = before.position {
+                window.set_outer_position(at);
+            }
+        }
+        self.redraw = true;
     }
 
     fn key(&mut self, k: &WKey) -> Option<Key> {
@@ -1235,6 +1374,10 @@ impl<A: App> ApplicationHandler<HostEvent> for Host<A> {
                 (ElementState::Pressed, MouseButton::Left) => self.events.push(Event::PointerDown),
                 (ElementState::Released, MouseButton::Left) => self.events.push(Event::PointerUp),
                 (ElementState::Pressed, MouseButton::Right) => self.events.push(Event::SecondaryDown),
+                #[cfg(target_os = "windows")]
+                (state, MouseButton::Middle) if !self.suspended => {
+                    self.events.push(Event::Middle(state == ElementState::Pressed));
+                }
                 (ElementState::Pressed, MouseButton::Back) => {
                     self.events.push(Event::SideDown(SideButton::Back));
                 }
@@ -1440,6 +1583,25 @@ impl<A: App> ApplicationHandler<HostEvent> for Host<A> {
 fn on_wayland(window: &Window) -> bool {
     use winit::raw_window_handle::{HasWindowHandle, RawWindowHandle};
     window.window_handle().is_ok_and(|handle| matches!(handle.as_raw(), RawWindowHandle::Wayland(_)))
+}
+
+/// Whether a window at `at` would show on one of the monitors.
+fn on_a_monitor(window: &Window, at: LogicalPosition<f64>) -> bool {
+    window.available_monitors().any(|m| {
+        let from = m.position().to_logical::<f64>(m.scale_factor());
+        let size = m.size().to_logical::<f64>(m.scale_factor());
+        (from.x..from.x + size.width - 40.0).contains(&at.x)
+            && (from.y..from.y + size.height - 40.0).contains(&at.y)
+    })
+}
+
+/// The corner of the monitor under the menu bar, for a window of `size`.
+fn top_right(window: &Window, size: Vec2) -> Option<LogicalPosition<f64>> {
+    let m = window.current_monitor()?;
+    let from = m.position().to_logical::<f64>(m.scale_factor());
+    let wide = m.size().to_logical::<f64>(m.scale_factor()).width;
+    let x = from.x + wide - f64::from(size.x) - 20.0;
+    Some(LogicalPosition::new(x, from.y + 56.0))
 }
 
 /// Center the window on its monitor, optionally reducing it to fit.

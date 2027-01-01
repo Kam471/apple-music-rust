@@ -7219,6 +7219,32 @@ pt Continuam sozinhas depois desta música
 ko 이 노래 다음에 자동으로 이어집니다
 tr Bu şarkıdan sonra kendiliğinden devam eder
 
+Avoid Artist Repeats
+it Distanzia gli artisti
+zh-Hans 避免连续播放同一艺人的歌曲
+zh-Hant 避免連續播放同一藝人的歌曲
+ja 同じアーティストの連続再生を避ける
+es Evitar repetir artistas
+fr Espacer les artistes
+de Künstlerwechsel bevorzugen
+ru Не повторять исполнителей
+pt Evitar repetir artistas
+ko 같은 아티스트 연속 재생 피하기
+tr Sanatçı Tekrarını Önle
+
+Next time you shuffle, keep songs by the same artist apart when possible.
+it Alla prossima riproduzione casuale, separa quando possibile i brani dello stesso artista.
+zh-Hans 下次随机播放时，尽量将同一艺人的歌曲隔开。
+zh-Hant 下次隨機播放時，盡量將同一藝人的歌曲隔開。
+ja 次にシャッフルするとき、同じアーティストの曲ができるだけ続かないようにします。
+es La próxima vez que uses el modo aleatorio, intenta separar las canciones del mismo artista.
+fr À la prochaine lecture aléatoire, espacez autant que possible les titres du même artiste.
+de Bei der nächsten Zufallswiedergabe Titel derselben Person oder Band nach Möglichkeit trennen.
+ru При следующем перемешивании по возможности разделять песни одного исполнителя.
+pt Na próxima reprodução aleatória, separe as músicas do mesmo artista sempre que possível.
+ko 다음에 임의 재생할 때 같은 아티스트의 곡을 가급적 떨어뜨려 놓습니다.
+tr Sonraki karıştırmada aynı sanatçının parçalarını mümkün olduğunca ayrı çal.
+
 Similar Songs
 it Brani simili
 zh-Hans 相似歌曲
@@ -7803,6 +7829,19 @@ ru Авто
 pt Automático
 ko 자동
 tr Otomatik
+
+Auto follows your Mac.
+it Automatico segue quello del Mac.
+zh-Hans “自动”会跟随 Mac。
+zh-Hant 「自動」會跟隨 Mac。
+ja 「自動」はMacの設定に従います。
+es Automático sigue a tu Mac.
+fr Automatique suit votre Mac.
+de „Automatisch“ folgt deinem Mac.
+ru «Авто» следует настройке Mac.
+pt Automático segue o Mac.
+ko ‘자동’은 Mac 설정을 따릅니다.
+tr Otomatik tema Mac ayarlarına göre değişir.
 
 Auto follows Windows.
 it Automatico segue quello di Windows.
@@ -9404,6 +9443,110 @@ ru Загруженные песни
 pt Músicas baixadas
 ko 다운로드한 노래
 tr İndirilen Şarkılar
+
+Keep History
+it Conserva cronologia
+zh-Hans 保留历史记录
+zh-Hant 保留記錄
+ja 履歴の保存期間
+es Conservar historial
+fr Conserver l’historique
+de Verlauf behalten
+ru Хранить историю
+pt Manter histórico
+ko 기록 보관 기간
+tr Geçmişi Sakla
+
+How long to keep plays and listening statistics on this PC.
+it Per quanto tempo conservare gli ascolti e le statistiche su questo PC.
+zh-Hans 在这台电脑上保留播放记录和收听统计数据的时长。
+zh-Hant 在這部電腦上保留播放記錄和聆聽統計資料的時間。
+ja このPCに再生履歴と視聴統計を保存する期間です。
+es Durante cuánto tiempo se guardan las reproducciones y las estadísticas en este PC.
+fr Durée de conservation des écoutes et des statistiques sur ce PC.
+de So lange bleiben Wiedergaben und Hörstatistiken auf diesem PC gespeichert.
+ru Срок хранения прослушиваний и статистики на этом ПК.
+pt Por quanto tempo manter as reproduções e estatísticas neste PC.
+ko 이 PC에 재생 기록과 감상 통계를 보관할 기간입니다.
+tr Bu bilgisayardaki çalma geçmişinin ve dinleme istatistiklerinin saklanacağı süre.
+
+Forever
+it Per sempre
+zh-Hans 永久
+zh-Hant 永久
+ja 無期限
+es Siempre
+fr Toujours
+de Unbegrenzt
+ru Бессрочно
+pt Para sempre
+ko 계속
+tr Süresiz
+
+30 Days
+it 30 giorni
+zh-Hans 30 天
+zh-Hant 30 天
+ja 30日間
+es 30 días
+fr 30 jours
+de 30 Tage
+ru 30 дней
+pt 30 dias
+ko 30일
+tr 30 Gün
+
+90 Days
+it 90 giorni
+zh-Hans 90 天
+zh-Hant 90 天
+ja 90日間
+es 90 días
+fr 90 jours
+de 90 Tage
+ru 90 дней
+pt 90 dias
+ko 90일
+tr 90 Gün
+
+365 Days
+it 365 giorni
+zh-Hans 365 天
+zh-Hant 365 天
+ja 365日間
+es 365 días
+fr 365 jours
+de 365 Tage
+ru 365 дней
+pt 365 dias
+ko 365일
+tr 365 Gün
+
+Keep only the last {0} days?
+it Conservare solo gli ultimi {0} giorni?
+zh-Hans 只保留最近 {0} 天的记录？
+zh-Hant 只保留最近 {0} 天的記錄？
+ja 過去{0}日間のみ保存しますか？
+es ¿Conservar solo los últimos {0} días?
+fr Ne conserver que les {0} derniers jours ?
+de Nur die letzten {0} Tage behalten?
+ru Оставить только последние {0} дней?
+pt Manter apenas os últimos {0} dias?
+ko 최근 {0}일간의 기록만 보관하겠습니까?
+tr Yalnızca son {0} gün saklansın mı?
+
+Older plays and their statistics will be permanently deleted from this PC as you use the app. Your history on Apple Music and Last.fm won’t change.
+it Quando usi l’app, gli ascolti meno recenti e le relative statistiche verranno eliminati definitivamente da questo PC. La cronologia su Apple Music e Last.fm non cambierà.
+zh-Hans 使用本应用时，较早的播放记录和相关统计数据将从这台电脑上永久删除。Apple Music 和 Last.fm 上的历史记录不会改变。
+zh-Hant 使用此 App 時，較早的播放記錄和相關統計資料將從這部電腦永久刪除。Apple Music 和 Last.fm 上的記錄不會變更。
+ja アプリの使用時に、保存期間を過ぎた再生履歴と統計がこのPCから完全に削除されます。Apple MusicとLast.fmの履歴は変わりません。
+es Al usar la app, las reproducciones anteriores y sus estadísticas se eliminarán permanentemente de este PC. Tu historial de Apple Music y Last.fm no cambiará.
+fr Lorsque vous utilisez l’app, les écoutes plus anciennes et leurs statistiques sont définitivement supprimées de ce PC. Votre historique sur Apple Music et Last.fm reste inchangé.
+de Bei der Nutzung der App werden ältere Wiedergaben und ihre Statistiken dauerhaft von diesem PC gelöscht. Dein Verlauf bei Apple Music und Last.fm bleibt erhalten.
+ru При использовании приложения более старые прослушивания и их статистика будут безвозвратно удалены с этого ПК. История в Apple Music и Last.fm не изменится.
+pt Ao usar o app, as reproduções mais antigas e suas estatísticas serão excluídas permanentemente deste PC. Seu histórico no Apple Music e no Last.fm não mudará.
+ko 앱을 사용할 때 이전 재생 기록과 해당 통계가 이 PC에서 영구적으로 삭제됩니다. Apple Music 및 Last.fm의 기록은 변경되지 않습니다.
+tr Uygulamayı kullandıkça eski çalma kayıtları ve istatistikleri bu bilgisayardan kalıcı olarak silinir. Apple Music ve Last.fm geçmişiniz değişmez.
 
 Listening History
 it Cronologia ascolti
@@ -12150,6 +12293,19 @@ pt Outra app está a usar o dispositivo: feche-a, depois pause e volte a tocar.
 ko 다른 앱이 기기를 사용 중입니다. 그 앱을 닫은 다음 일시 정지했다가 다시 재생하세요.
 tr Başka bir uygulama aygıtı kullanıyor; kapatın, ardından duraklatıp tekrar çalın.
 
+Bluetooth compresses the sound, so it can't arrive intact. Other apps can use the device too.
+it Il Bluetooth comprime il suono, che quindi non può arrivare intatto. Anche le altre app possono usare il dispositivo.
+zh-Hans 蓝牙会压缩声音，因此无法原样传送。其他应用也可以使用此设备。
+zh-Hant 藍牙會壓縮聲音，因此無法原樣傳送。其他 App 也可以使用此裝置。
+ja Bluetoothは音声を圧縮するため、元のままでは届きません。ほかのアプリもこのデバイスを使用できます。
+es El Bluetooth comprime el sonido, así que no puede llegar intacto. Las demás apps también pueden usar el dispositivo.
+fr Le Bluetooth compresse le son, qui ne peut donc pas arriver intact. Les autres apps peuvent aussi utiliser l’appareil.
+de Bluetooth komprimiert den Ton, daher kann er nicht unverändert ankommen. Andere Apps können das Gerät ebenfalls benutzen.
+ru Bluetooth сжимает звук, поэтому он не может дойти без изменений. Другие приложения тоже могут использовать это устройство.
+pt O Bluetooth comprime o som, por isso não pode chegar intacto. As outras apps também podem usar o dispositivo.
+ko Bluetooth는 소리를 압축하므로 원본 그대로 전달될 수 없습니다. 다른 앱도 이 기기를 사용할 수 있습니다.
+tr Bluetooth sesi sıkıştırır, bu yüzden ses olduğu gibi ulaşamaz. Diğer uygulamalar da aygıtı kullanabilir.
+
 Windows doesn't let apps use this device alone. In its properties, under Advanced, allow exclusive control.
 it Windows non permette alle app di usare da sole questo dispositivo. Nelle sue proprietà, in Avanzate, consenti il controllo esclusivo.
 zh-Hans Windows 不允许应用独占此设备。请在设备属性的“高级”中允许独占控制。
@@ -13554,6 +13710,19 @@ pt Janela
 ko 윈도우
 tr Pencere
 
+Mini Player
+it Mini player
+zh-Hans 迷你播放程序
+zh-Hant 迷你播放器
+ja ミニプレーヤー
+es Minirreproductor
+fr Mini-lecteur
+de Mini-Player
+ru Мини-плеер
+pt Mini-leitor
+ko 미니 플레이어
+tr Mini Çalar
+
 Show Window
 it Mostra finestra
 zh-Hans 显示窗口
@@ -14663,6 +14832,32 @@ pt A Seguir
 ko 다음 재생
 tr Sıradaki
 
+Undo Queue Edit
+it Annulla modifica alla coda
+zh-Hans 撤销队列编辑
+zh-Hant 還原佇列編輯
+ja キューの編集を取り消す
+es Deshacer cambio en la cola
+fr Annuler la modification de la file
+de Änderung der Warteliste rückgängig machen
+ru Отменить изменение очереди
+pt Desfazer alteração na fila
+ko 대기 목록 편집 실행 취소
+tr Sıra düzenlemesini geri al
+
+Redo Queue Edit
+it Ripristina modifica alla coda
+zh-Hans 重做队列编辑
+zh-Hant 重做佇列編輯
+ja キューの編集をやり直す
+es Rehacer cambio en la cola
+fr Rétablir la modification de la file
+de Änderung der Warteliste wiederholen
+ru Повторить изменение очереди
+pt Refazer alteração na fila
+ko 대기 목록 편집 실행 복귀
+tr Sıra düzenlemesini yinele
+
 Close Queue
 it Chiudi coda
 zh-Hans 关闭队列
@@ -14688,3 +14883,354 @@ ru В очереди нет песен.
 pt Nenhuma música na fila.
 ko 다음 재생할 노래가 없습니다.
 tr Sırada parça yok.
+
+Layout
+it Grafica
+zh-Hans 布局
+zh-Hant 佈局
+ja レイアウト
+es Diseño de la interfaz
+fr Disposition
+de Layout
+ru оформление
+pt Disposição
+ko 레이아웃
+tr Düzen
+
+Classic|layout
+it Classica
+zh-Hans 经典
+zh-Hant 經典
+ja クラシック
+es Clásico
+fr Classique
+de Klassisch
+ru классическое
+pt Clássica
+ko 클래식
+tr Klasik
+
+Of the sidebar and the player bar, in wide windows.
+it Della barra laterale e del player, nelle finestre larghe.
+zh-Hans 宽窗口中的边栏和播放栏。
+zh-Hant 寬視窗中的側邊欄和播放列。
+ja 幅の広いウインドウのサイドバーと再生バーに適用されます。
+es De la barra lateral y la barra de reproducción, en ventanas anchas.
+fr De la barre latérale et de la barre de lecture, dans les fenêtres larges.
+de Für Seitenleiste und Wiedergabeleiste in breiten Fenstern.
+ru боковой панели и панели воспроизведения в широких окнах.
+pt Da barra lateral e da barra de reprodução, em janelas largas.
+ko 넓은 윈도우의 사이드바와 재생 막대에 적용됩니다.
+tr Geniş pencerelerde kenar çubuğu ve oynatıcı çubuğu için.
+
+Exit Mini Player
+it Esci dal Mini Player
+zh-Hans 退出迷你播放程序
+zh-Hant 退出迷你播放器
+ja ミニプレーヤーを終了
+es Salir del minirreproductor
+fr Quitter le mini-lecteur
+de Miniplayer beenden
+ru Выйти из мини-плеера
+pt Sair do miniplayer
+ko 미니 플레이어 종료
+tr Mini Player’dan Çık
+
+Always on Top
+it Sempre in primo piano
+zh-Hans 始终置顶
+zh-Hant 始終置頂
+ja 常に手前に表示
+es Siempre visible
+fr Toujours au premier plan
+de Immer im Vordergrund
+ru Поверх всех окон
+pt Sempre visível
+ko 항상 위에 표시
+tr Her Zaman Üstte
+
+Single-Line Lyrics
+it Testo su una riga
+zh-Hans 单行歌词
+zh-Hant 單行歌詞
+ja 1行歌詞
+es Letra en una línea
+fr Paroles sur une ligne
+de Einzeiliger Liedtext
+ru Текст в одну строку
+pt Letra em uma linha
+ko 한 줄 가사
+tr Tek Satır Sözler
+
+No synced lyrics
+it Nessun testo sincronizzato
+zh-Hans 暂无同步歌词
+zh-Hant 暫無同步歌詞
+ja 同期歌詞はありません
+es Sin letras sincronizadas
+fr Aucune parole synchronisée
+de Keine synchronisierten Liedtexte
+ru Нет синхронного текста
+pt Sem letras sincronizadas
+ko 실시간 가사 없음
+tr Eşzamanlı söz yok
+
+No upcoming songs
+it Nessun brano in coda
+zh-Hans 暂无待播歌曲
+zh-Hant 暫無待播歌曲
+ja 次の曲はありません
+es No hay canciones próximas
+fr Aucun morceau à suivre
+de Keine nächsten Titel
+ru Нет следующих треков
+pt Nenhuma próxima música
+ko 다음 곡 없음
+tr Sıradaki şarkı yok
+
+Keep the Mini Player above other windows.
+it Mantieni il Mini Player sopra le altre finestre.
+zh-Hans 让迷你播放程序保持在其他窗口上方。
+zh-Hant 讓迷你播放器保持在其他視窗上方。
+ja ミニプレーヤーを他のウィンドウの前面に表示します。
+es Mantén el minirreproductor sobre las demás ventanas.
+fr Garde le mini-lecteur au-dessus des autres fenêtres.
+de Miniplayer über anderen Fenstern halten.
+ru Держать мини-плеер поверх других окон.
+pt Manter o miniplayer acima das outras janelas.
+ko 미니 플레이어를 다른 창 위에 표시합니다.
+tr Mini Player’ı diğer pencerelerin üstünde tut.
+
+Stay Visible on Show Desktop
+it Resta visibile con Mostra desktop
+zh-Hans 显示桌面时保持可见
+zh-Hant 顯示桌面時保持可見
+ja デスクトップ表示中も表示
+es Seguir visible al mostrar escritorio
+fr Rester visible sur le bureau
+de Beim Desktop anzeigen sichtbar bleiben
+ru Не скрывать при показе рабочего стола
+pt Permanecer visível ao mostrar área de trabalho
+ko 바탕 화면 보기 시 유지
+tr Masaüstünü Göster’de Görünür Kal
+
+Prevent Show Desktop (Win+D) from hiding the Mini Player.
+it Impedisce a Mostra desktop (Win+D) di nascondere il Mini Player.
+zh-Hans 防止显示桌面 (Win+D) 隐藏迷你播放程序。
+zh-Hant 防止顯示桌面 (Win+D) 隱藏迷你播放器。
+ja デスクトップの表示 (Win+D) でミニプレーヤーが隠れないようにします。
+es Evita que Mostrar escritorio (Win+D) oculte el minirreproductor.
+fr Empêche Afficher le bureau (Win+D) de masquer le mini-lecteur.
+de Verhindert, dass Desktop anzeigen (Win+D) den Miniplayer ausblendet.
+ru Не даёт показу рабочего стола (Win+D) скрыть мини-плеер.
+pt Impede que Mostrar área de trabalho (Win+D) oculte o miniplayer.
+ko 바탕 화면 보기(Win+D) 시 미니 플레이어가 숨겨지지 않도록 합니다.
+tr Masaüstünü Göster (Win+D) kısayolunun Mini Player’ı gizlemesini engelle.
+
+Artwork Glow Backdrop
+it Sfondo sfocato della copertina
+zh-Hans 封面微光背景
+zh-Hant 封面微光背景
+ja アートワークの背景ブラー
+es Fondo difuminado de portada
+fr Arrière-plan flouté de la pochette
+de Cover-Farbverlauf im Hintergrund
+ru Размытый фон обложки
+pt Fundo desfocado da capa
+ko 앨범 아트 배경 효과
+tr Kapak Işıltısı Arka Planı
+
+Fill the Mini Player with the blurred album cover colors.
+it Riempi il Mini Player con i colori sfocati della copertina.
+zh-Hans 使用模糊的专辑封面颜色填充迷你播放程序背景。
+zh-Hant 使用模糊的專輯封面顏色填充迷你播放器背景。
+ja ぼかしたアルバムアートの色をミニプレーヤーの背景に表示します。
+es Rellena el minirreproductor con los colores difuminados de la portada.
+fr Remplit le mini-lecteur avec les couleurs floutées de la pochette.
+de Füllt den Miniplayer mit den weichgezeichneten Farben des Covers.
+ru Заполняет фон мини-плеера размытыми цветами обложки.
+pt Preenche o miniplayer com as cores desfocadas da capa.
+ko 흐릿한 앨범 커버 색상으로 미니 플레이어 배경을 채웁니다.
+tr Mini Player’ı bulanık albüm kapağı renkleriyle doldur.
+
+Show Lyrics by Default
+it Mostra testi per impostazione predefinita
+zh-Hans 默认显示歌词
+zh-Hant 預設顯示歌詞
+ja 既定で歌詞を表示
+es Mostrar letras por defecto
+fr Afficher les paroles par défaut
+de Liedtexte standardmäßig anzeigen
+ru Показывать тексты по умолчанию
+pt Mostrar letras por padrão
+ko 기본적으로 가사 표시
+tr Sözleri Varsayılan Olarak Göster
+
+Show Queue by Default
+it Mostra coda per impostazione predefinita
+zh-Hans 默认显示队列
+zh-Hant 預設顯示佇列
+ja 既定で再生待ちを表示
+es Mostrar cola por defecto
+fr Afficher la file par défaut
+de Warteliste standardmäßig anzeigen
+ru Показывать очередь по умолчанию
+pt Mostrar fila por padrão
+ko 기본적으로 재생목록 표시
+tr Sırayı Varsayılan Olarak Göster
+
+Synced Lyrics
+it Testi sincronizzati
+zh-Hans 同步歌词
+zh-Hant 同步歌詞
+ja 同期歌詞
+es Letras sincronizadas
+fr Paroles synchronisées
+de Synchronisierte Liedtexte
+ru Синхронный текст
+pt Letras sincronizadas
+ko 실시간 가사
+tr Eşzamanlı Sözler
+
+Lyrics Style
+it Stile testi
+zh-Hans 歌词样式
+zh-Hant 歌詞樣式
+ja 歌詞スタイル
+es Estilo de letras
+fr Style des paroles
+de Liedtext-Stil
+ru Стиль текста
+pt Estilo das letras
+ko 가사 스타일
+tr Söz Stili
+
+Choose between Apple Music scrolling lyrics and a compact strip.
+it Scegli tra i testi scorrevoli in stile Apple Music e una riga compatta.
+zh-Hans 在 Apple Music 滚动歌词和单行歌词之间选择。
+zh-Hant 在 Apple Music 捲動歌詞和單行歌詞之間選擇。
+ja Apple Music 風のスクロール歌詞とコンパクトな1行表示を選択します。
+es Elige entre letras con desplazamiento estilo Apple Music y una línea compacta.
+fr Choisissez entre les paroles défilantes style Apple Music et une ligne compacte.
+de Wähle zwischen scrollenden Apple-Music-Liedtexten und einer kompakten Zeile.
+ru Выберите прокручиваемый текст в стиле Apple Music или компактную строку.
+pt Escolha entre letras roláveis estilo Apple Music e uma linha compacta.
+ko Apple Music 스타일 스크롤 가사와 한 줄 표시 중 선택합니다.
+tr Apple Music tarzı kayan sözler ile tek satırlık kompakt görünüm arasında seçim yap.
+
+Backdrop Strength
+it Intensità sfondo
+zh-Hans 背景强度
+zh-Hant 背景強度
+ja 背景の濃さ
+es Intensidad del fondo
+fr Intensité de l’arrière-plan
+de Hintergrundstärke
+ru Насыщенность фона
+pt Intensidade do fundo
+ko 배경 강도
+tr Arka Plan Yoğunluğu
+
+Compact Strip
+it Barra compatta
+zh-Hans 紧凑条
+zh-Hant 精簡列
+ja コンパクトバー
+es Barra compacta
+fr Barre compacte
+de Kompakte Leiste
+ru Компактная полоса
+pt Barra compacta
+ko 컴팩트 바
+tr Kompakt Şerit
+
+Card
+it Scheda
+zh-Hans 卡片
+zh-Hant 卡片
+ja カード
+es Tarjeta
+fr Carte
+de Karte
+ru Карточка
+pt Cartão
+ko 카드
+tr Kart
+
+Layout
+it Layout
+zh-Hans 布局
+zh-Hant 排版
+ja レイアウト
+es Diseño
+fr Disposition
+de Layout
+ru Макет
+pt Layout
+ko 레이아웃
+tr Düzen
+
+Window Opacity
+it Opacità finestra
+zh-Hans 窗口不透明度
+zh-Hant 視窗不透明度
+ja ウィンドウの不透明度
+es Opacidad de la ventana
+fr Opacité de la fenêtre
+de Fensterdeckkraft
+ru Непрозрачность окна
+pt Opacidade da janela
+ko 창 불투명도
+tr Pencere Opaklığı
+
+Global Hotkey (Ctrl+Shift+M)
+it Scorciatoia globale (Ctrl+Shift+M)
+zh-Hans 全局快捷键 (Ctrl+Shift+M)
+zh-Hant 全域快捷鍵 (Ctrl+Shift+M)
+ja グローバルホットキー (Ctrl+Shift+M)
+es Atajo global (Ctrl+Shift+M)
+fr Raccourci global (Ctrl+Shift+M)
+de Globaler Hotkey (Ctrl+Shift+M)
+ru Глобальная клавиша (Ctrl+Shift+M)
+pt Atalho global (Ctrl+Shift+M)
+ko 전역 단축키 (Ctrl+Shift+M)
+tr Genel Kısayol (Ctrl+Shift+M)
+
+Toggle Mini Player anywhere; Ctrl+Shift+L unlocks click-through.
+it Mostra o nascondi il Mini Player ovunque; Ctrl+Shift+L sblocca i clic.
+zh-Hans 随时切换迷你播放程序；Ctrl+Shift+L 解除点击穿透锁定。
+zh-Hant 隨時切換迷你播放器；Ctrl+Shift+L 解除點擊穿透鎖定。
+ja どこからでもミニプレーヤーを開閉。Ctrl+Shift+L でクリック透過を解除。
+es Abre o cierra el minirreproductor desde cualquier lugar; Ctrl+Shift+L desbloquea los clics.
+fr Affiche ou masque le mini-lecteur partout ; Ctrl+Shift+L déverrouille les clics.
+de Miniplayer überall umschalten; Ctrl+Shift+L hebt die Klick-Sperre auf.
+ru Переключение мини-плеера откуда угодно; Ctrl+Shift+L снимает блокировку кликов.
+pt Alternar o miniplayer de qualquer lugar; Ctrl+Shift+L desbloqueia cliques.
+ko 어디서나 미니 플레이어 전환; Ctrl+Shift+L로 클릭 통과 잠금을 해제합니다.
+tr Mini Player’ı her yerden aç/kapat; Ctrl+Shift+L tıklama kilidini açar.
+
+Click-Through Lock
+it Blocco trasparente ai clic
+zh-Hans 点击穿透锁定
+zh-Hant 點擊穿透鎖定
+ja クリック透過ロック
+es Bloqueo de clic transparente
+fr Verrouillage transparent aux clics
+de Durchklick-Sperre
+ru Блокировка (клики сквозь окно)
+pt Bloqueio de clique transparente
+ko 클릭 통과 잠금
+tr Tıklama Geçiş Kilidi
+
+End
+it Fine
+zh-Hans 结尾
+zh-Hant 結尾
+ja 終了
+es Final
+fr Fin
+de Ende
+ru Конец
+pt Fim
+ko 끝
+tr Son

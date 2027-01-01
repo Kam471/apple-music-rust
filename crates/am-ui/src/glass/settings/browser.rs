@@ -24,6 +24,7 @@ impl Page {
             Self::Quality => Icon::Speaker,
             Self::Effects => Icon::Sliders,
             Self::Immersive => Icon::Layers,
+            Self::MiniPlayer => Icon::Window,
             Self::Library => Icon::Download,
             Self::Integrations => Icon::Link,
             Self::Shortcuts => Icon::Keyboard,
@@ -108,6 +109,11 @@ impl Hit {
 
 // Rows use the same translation keys as their controls. Search accepts
 // translated names as well as the English terms used in help pages.
+/// macOS and the phones have no page for a mini player they don't open.
+fn offered(page: Page) -> bool {
+    page != Page::MiniPlayer || super::super::mini_player::OFFERED
+}
+
 fn find(query: &str) -> Vec<Hit> {
     use Page::*;
     let text = search_fold(query.trim());
@@ -116,6 +122,9 @@ fn find(query: &str) -> Vec<Hit> {
     }
     let mut out = Vec::new();
     for page in Page::CATEGORIES {
+        if !offered(page) {
+            continue;
+        }
         let title = search_fold(page.title());
         if title.contains(&text) {
             out.push(Hit { page, key: None });
@@ -133,6 +142,7 @@ fn find(query: &str) -> Vec<Hit> {
             Appearance => &[
                 "Theme",
                 "App Size",
+                "Layout",
                 "Player Controls",
                 "Design",
                 "Transparency",
@@ -150,6 +160,7 @@ fn find(query: &str) -> Vec<Hit> {
                 "Fade Length",
                 "Mix Length",
                 "Song Row Button",
+                "Avoid Artist Repeats",
                 "Similar Songs",
                 "Restart with Previous",
                 "Slow Connection",
@@ -183,6 +194,18 @@ fn find(query: &str) -> Vec<Hit> {
                 "Covers in the Middle",
                 "Lyrics in the Middle",
             ],
+            MiniPlayer => &[
+                "Always on Top",
+                "Stay Visible on Show Desktop",
+                "Artwork Glow Backdrop",
+                "Global Hotkey (Ctrl+Shift+M)",
+                "Show Lyrics by Default",
+                "Show Queue by Default",
+                "Layout",
+                "Lyrics Style",
+                "Backdrop Strength",
+                "Window Opacity",
+            ],
             Library => &[
                 "Music Folders",
                 "Look for New Songs",
@@ -193,6 +216,7 @@ fn find(query: &str) -> Vec<Hit> {
                 "Saved Covers",
                 "Downloaded Songs",
                 "Listening History",
+                "Keep History",
                 "History",
             ],
             Integrations => &["Pause Sharing", "Other Devices", "Last.fm", "Discord"],
@@ -210,6 +234,8 @@ fn find(query: &str) -> Vec<Hit> {
                 "Switch to Mini Player",
                 "Shuffle",
                 "Repeat",
+                "Undo Queue Edit",
+                "Redo Queue Edit",
                 "Show Current Song",
                 "Search",
                 "Open Settings",
@@ -236,12 +262,15 @@ fn find(query: &str) -> Vec<Hit> {
                 "Update Automatically" => "sync interval refresh minutes favorites favourites albums",
                 "Saved Covers" => "storage cache artwork",
                 "Listening History" => "privacy plays time count detailed statistics pause local history",
+                "Keep History" => "privacy retention delete older plays 30 90 365 days forever",
                 "Song Row Button" => "queue play next last track add",
+                "Avoid Artist Repeats" => "smart shuffle artist spacing separate albums",
                 "Similar Songs" => "autoplay recommendations",
                 "Other Devices" => "connect remote control handoff pair phone",
                 "Pause Sharing" => "private privacy stop sharing",
                 "Open Settings" => "keyboard shortcuts ctrl command",
                 "App Size" => "scale zoom dpi",
+                "Layout" => "sidebar player bar macos golden interface look",
                 "Design" => "glass frosted solid",
                 "Square Covers" => "album playlist artwork cover art wide header",
                 "Queue in Sidebar" => "up next playing next history side panel dock right",
@@ -252,6 +281,8 @@ fn find(query: &str) -> Vec<Hit> {
                 "Sidebar" => "hide pages tabs menu",
                 "Blocked from Stations" => "block hide artist song radio autoplay",
                 "Mouse Side Buttons" => "back forward thumb navigation",
+                "Undo Queue Edit" => "playing next restore removal move ctrl z cmd z",
+                "Redo Queue Edit" => "playing next reapply ctrl shift z cmd shift z",
                 "Switch to Mini Player" => "miniplayer small window ctrl shift m",
                 "Mouse Wheel Speed" => "scroll scrolling speed sensitivity wheel",
                 "Double-Click to Play Songs" => "mouse single double click song track row select playback",
@@ -544,7 +575,11 @@ impl GlassApp {
                                     }
                                 });
                             } else {
-                                let pages = &Page::CATEGORIES;
+                                let pages: Vec<Page> = Page::CATEGORIES
+                                    .into_iter()
+                                    .filter(|p| offered(*p))
+                                    .collect();
+                                let pages = &pages;
                                 for (n, section) in [&pages[..5], &pages[5..8], &pages[8..]]
                                     .into_iter()
                                     .enumerate()
@@ -690,6 +725,8 @@ mod tests {
         for (term, page, key) in [
             ("tasti laterali", Page::Shortcuts, "Mouse Side Buttons"),
             ("mouse back", Page::Shortcuts, "Mouse Side Buttons"),
+            ("undo queue", Page::Shortcuts, "Undo Queue Edit"),
+            ("redo queue", Page::Shortcuts, "Redo Queue Edit"),
             ("scroll speed", Page::Shortcuts, "Mouse Wheel Speed"),
             (
                 "double click",
@@ -698,6 +735,8 @@ mod tests {
             ),
             ("ricorda libreria", Page::Library, "Remember Library"),
             ("playlist cache", Page::Library, "Remember Library"),
+            ("retention", Page::Library, "Keep History"),
+            ("smart shuffle", Page::Playback, "Avoid Artist Repeats"),
             (
                 "transition between songs",
                 Page::Playback,

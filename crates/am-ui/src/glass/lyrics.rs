@@ -17,7 +17,7 @@ use rust_glass::Painter;
 
 use super::GlassApp;
 use crate::chrome::TITLE_BAR;
-use crate::theme::{colors, Metrics, SIDEBAR_WIDTH};
+use crate::theme::{colors, sidebar_width, Metrics};
 use crate::widgets;
 use crate::{App, Message};
 
@@ -455,7 +455,7 @@ fn draw_words(painter: &mut Painter<'_>, words: &[Glyphs], base: Vec2, strength:
 impl GlassApp {
     pub(super) fn draw_lyrics(&mut self, ctx: &mut Context, app: &App, metrics: Metrics) {
         let left = if metrics.sidebar {
-            SIDEBAR_WIDTH + 1.0
+            sidebar_width() + 1.0
         } else {
             0.0
         };

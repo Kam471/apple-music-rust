@@ -431,7 +431,8 @@ impl GlassApp {
                 }));
             }
         }
-        let name = if self.big_player.fullscreen {
+        let full = self.fills_screen();
+        let name = if full {
             tr("Exit Full Screen")
         } else {
             tr("Full Screen")
@@ -439,9 +440,12 @@ impl GlassApp {
         if !cfg!(target_os = "android")
             && round_button(ui, buttons - vec2(40.0, 0.0), Icon::ChevronsUpDown, name)
         {
-            let full = !self.big_player.fullscreen;
-            self.big_player.immersive.screen.set(full);
-            ui.ctx.request_repaint();
+            if full {
+                self.leave_full_screen(ui.ctx);
+            } else {
+                self.big_player.immersive.screen.set(true);
+                ui.ctx.request_repaint();
+            }
         }
         #[cfg(target_os = "android")]
         for (offset, icon, label, page) in [
@@ -728,7 +732,7 @@ impl GlassApp {
             };
             let y = first + row as f32 * ROW;
             let area = place(rect(-5.0, y - 4.0, WIDTH, ROW - 1.0));
-            let id = ui.make_id(("queue-row", index, track.id.0.as_str()));
+            let id = super::queue::row_id(ui, app, "queue-row", index);
             let response = ui.interact(id, column.bounds(area), Sense::Click);
             ui.ctx.access_label(response.id, &track.title);
             // The card shades the first row, and the last one fades away.
@@ -763,7 +767,7 @@ impl GlassApp {
                 tilted_text(ui, column, text, at, room, &style, color);
             }
             if response.clicked {
-                self.send(Message::PlayQueued(index));
+                self.send(app.play_queue_row(index));
             }
             if response.secondary_clicked || ui.ctx.popup_open(response.id.with("ctx")) {
                 self.track_menu_at(ui, &response, track, app, Some(index));
@@ -843,7 +847,9 @@ impl GlassApp {
         }
 
         let folded = self.big_player.immersive.queue_folded;
-        let head = place(rect(46.0, 0.0, 160.0, 34.0));
+        let edits = !app.queue_history.is_empty();
+        let reserve = if edits { 64.0 } else { 0.0 };
+        let head = place(rect(46.0, 0.0, 160.0 - reserve, 34.0));
         let id = ui.make_id("immersive-queue-head");
         let response = ui.interact(id, tilt.bounds(head), Sense::Click);
         ui.ctx.focusable(response.id);
@@ -860,7 +866,7 @@ impl GlassApp {
         }
         let style = TextStyle::new(13.8 * unit).weight(Weight::Bold);
         let at = place(rect(50.7, 15.2, 0.0, 0.0)).min;
-        let room = 150.0 * unit;
+        let room = (150.0 - reserve) * unit;
         let title = tr("Keep Listening");
         let color = Color::white(0.98 * shown);
         let end = tilted_text(ui, tilt, title, at, room, &style, color);
@@ -886,6 +892,20 @@ impl GlassApp {
             );
         }
 
+        if edits {
+            for redo in [false, true] {
+                let x = if redo { 182.0 } else { 150.0 };
+                let button = place(rect(x, 1.8, 24.0, 24.0));
+                self.queue_edit_button(
+                    ui,
+                    app.queue_history.command(redo),
+                    redo,
+                    button,
+                    Some(tilt),
+                    shown,
+                );
+            }
+        }
         let button = place(rect(214.0, 1.8, 24.0, 24.0));
         let id = ui.make_id("immersive-queue-repeat");
         let response = ui.interact(id, tilt.bounds(button), Sense::Click);
@@ -1135,7 +1155,8 @@ impl GlassApp {
                     continue;
                 }
             }
-            let response = ui.interact(ui.make_id(("cover-flow", index)), hit, Sense::Click);
+            let id = super::queue::row_id(ui, app, "cover-flow", index);
+            let response = ui.interact(id, hit, Sense::Click);
             if compact {
                 // A wider player can already expose this song in the side queue.
                 if let Some(node) =
@@ -1152,7 +1173,7 @@ impl GlassApp {
                 if response.focused {
                     ui.ctx.input.take_key(rust_glass::input::Key::Space);
                 }
-                self.send(Message::PlayQueued(index));
+                self.send(app.play_queue_row(index));
             }
         }
         if compact {

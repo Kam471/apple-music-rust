@@ -1,6 +1,8 @@
 //! The passage from a song to the next one: which song follows, and having it
 //! ready in time to begin over the end of the current one.
 
+pub(crate) mod handoff;
+
 use crate::lang::tr;
 use crate::loading::Wanted;
 use std::sync::Arc;
@@ -128,6 +130,7 @@ struct Opener {
     keys: Arc<dyn am_applemusic::KeySource>,
     ram_cache: Option<Arc<am_applemusic::RamCachePolicy>>,
     preloader: Option<am_applemusic::PreloadManager>,
+    preload_context: Option<am_applemusic::PreloadContext>,
     format: am_core::AudioFormat,
 }
 
@@ -138,6 +141,7 @@ impl Opener {
             format: am_core::AudioFormat::Normal,
             ram_cache: None,
             preloader: None,
+            preload_context: None,
             ..self.clone()
         };
         let (source, words) = tokio::join!(small.open(id, downloaded), self.words(id));
@@ -181,7 +185,8 @@ impl Opener {
         if let Some(entry) = self
             .preloader
             .as_ref()
-            .and_then(|preloader| preloader.take_for_playback(id, self.format))
+            .zip(self.preload_context.as_ref())
+            .and_then(|(preloader, context)| preloader.take_for_playback(id, context))
         {
             match entry.open_source().await {
                 Ok(opened) => return Ok(Box::new(opened)),
@@ -274,13 +279,34 @@ impl App {
         }
     }
 
+    /// Current format and output target used to key and invalidate preloader entries.
+    pub(crate) fn preload_context(&self) -> am_applemusic::PreloadContext {
+        let config = self.services.config.lock();
+        am_applemusic::PreloadContext::new(
+            config.apple_music.format,
+            config.audio.output_mode.is_exclusive(),
+            config.audio.device.clone(),
+        )
+    }
+
+    /// Edits can change the next song before the next position update.
+    /// Cancel the old preparation immediately, even with preloading off.
+    pub(crate) fn sync_preloader(&mut self) {
+        self.discard_changed_transition();
+        self.sync_preload_window();
+    }
+
     /// Synchronizes the 2-tier background preloader with the upcoming queue window.
-    pub(crate) fn sync_preloader(&self) {
-        let (preload_count, format) = {
+    pub(crate) fn sync_preload_window(&self) {
+        let (preload_count, context) = {
             let config = self.services.config.lock();
             (
                 usize::from(config.apple_music.preload_count.min(5)),
-                config.apple_music.format,
+                am_applemusic::PreloadContext::new(
+                    config.apple_music.format,
+                    config.audio.output_mode.is_exclusive(),
+                    config.audio.device.clone(),
+                ),
             )
         };
         if preload_count == 0
@@ -351,7 +377,7 @@ impl App {
         }
         self.preloader.sync_window(
             &window,
-            format,
+            &context,
             apple,
             self.services.key_source.clone(),
             Some(self.services.ram_cache.clone()),
@@ -392,18 +418,27 @@ impl App {
         Some((index, self.passage(now, next)?))
     }
 
+    fn matches_queue(&self, target: Option<(usize, Passage)>) -> bool {
+        self.upcoming_song.as_ref().is_none_or(|song| {
+            target.is_some_and(|(index, passage)| {
+                song.id == self.queue[index].id.0 && song.passage == passage
+            })
+        })
+    }
+
+    fn discard_changed_transition(&mut self) -> bool {
+        if self.upcoming_song.is_none() || self.matches_queue(self.passes_to()) {
+            return false;
+        }
+        self.forget_transition();
+        true
+    }
+
     /// Keeps the engine ready for the song that follows, whatever happens to
     /// the queue. Called while the current one plays.
     pub(crate) fn prepare_transition(&mut self) -> Task<Message> {
         let wanted = self.passes_to();
-        let same = match (&self.upcoming_song, wanted) {
-            (Some(known), Some((index, passage))) => {
-                known.id == self.queue[index].id.0 && known.passage == passage
-            }
-            (None, _) => true,
-            (Some(_), None) => false,
-        };
-        if !same {
+        if !self.matches_queue(wanted) {
             self.forget_transition();
         }
         let (Some((index, passage)), Some(duration)) = (wanted, self.duration_ms()) else {
@@ -429,8 +464,8 @@ impl App {
                         let Some(sink_fmt) = self.path.sink_format else {
                             return Task::none();
                         };
-                        let format = self.config().apple_music.format;
-                        if let Some((_, next_q)) = self.preloader.peek(&next.id.0, format) {
+                        let context = self.preload_context();
+                        if let Some((_, next_q)) = self.preloader.peek(&next.id.0, &context) {
                             let matches = sink_fmt.sample_kind == next_q.sample_kind
                                 && sink_fmt.sample_rate == next_q.sample_rate
                                 && sink_fmt.channels == next_q.channels.count();
@@ -510,15 +545,13 @@ impl App {
     pub(crate) fn begin_prepared(&mut self, track: &Track) -> Task<Message> {
         let engine = &self.services.engine;
         engine.set_effect(self.effect_for(Some(track)));
-        self.lastfm.expect_deck(track.id.0.clone());
-        engine.play_next(track.id.0.clone());
+        let label = self.handoffs.request();
+        self.lastfm.expect_deck(label.clone());
+        engine.play_next(label.clone());
         self.loading.leave();
         self.transport = Transport::Playing;
         self.status = None;
-        Task::batch([
-            self.record_play(track, track.id.0.clone()),
-            self.expect_similar(track),
-        ])
+        Task::batch([self.record_play(track, label), self.expect_similar(track)])
     }
 
     /// The song prepared so far is not the next one any more.
@@ -549,13 +582,15 @@ impl App {
     }
 
     fn opener(&self) -> Opener {
+        let context = self.preload_context();
         Opener {
             catalog: self.services.catalog.clone_refs(),
             apple: self.services.apple.read().clone(),
             keys: self.services.key_source.clone(),
             ram_cache: Some(self.services.ram_cache.clone()),
             preloader: Some(self.preloader.clone()),
-            format: self.config().apple_music.format,
+            format: context.format(),
+            preload_context: Some(context),
         }
     }
 
@@ -774,6 +809,9 @@ impl App {
         result: Result<(), String>,
         mix: &MixSlot,
     ) -> Task<Message> {
+        if self.discard_changed_transition() {
+            return self.prepare_transition();
+        }
         let position = self.position_ms;
         let song = self.mixed_with(from, &id);
         let Some(song) = song.filter(|song| matches!(song.stage, Stage::Preparing)) else {
@@ -791,7 +829,9 @@ impl App {
         song.stage = Stage::Ready;
         song.request = None;
         self.mix = Some(blend.mix);
-        self.services.engine.queue_blend(id, blend);
+        self.services
+            .engine
+            .queue_blend(self.handoffs.issue(), blend);
         Task::none()
     }
 
@@ -801,6 +841,9 @@ impl App {
         result: Result<(), String>,
         source: SourceSlot,
     ) {
+        if self.discard_changed_transition() {
+            return;
+        }
         let direct = self.is_direct();
         let sink_format = self.path.sink_format;
         let Some(song) = self.upcoming_song.as_mut().filter(|song| {
@@ -829,7 +872,9 @@ impl App {
                     Passage::Fade(fade) => fade,
                     Passage::AutoMix(_) => PLAIN,
                 };
-                self.services.engine.queue_next(id, source, fade);
+                self.services
+                    .engine
+                    .queue_next(self.handoffs.issue(), source, fade);
             }
             // The end of the current song tries again, and says what is wrong.
             (result, _) => tracing::warn!(?result, "next song not ready for the fade"),
@@ -838,8 +883,27 @@ impl App {
 
     /// The engine began the prepared song: the player moves on to it.
     pub(crate) fn next_song_started(&mut self, id: &str) -> Task<Message> {
-        if self.upcoming_song.take().is_none_or(|song| song.id != id) {
-            return Task::none();
+        let still_next = self.upcoming_song.as_ref().is_some_and(|song| {
+            matches!(song.stage, Stage::Ready)
+                && self.repeat != Repeat::One
+                && !self.stops_after_song()
+                && self
+                    .following_index()
+                    .is_some_and(|index| self.queue[index].id.0 == song.id)
+        });
+        match self.handoffs.arrive(id, still_next) {
+            handoff::Arrival::Ignore => return Task::none(),
+            handoff::Arrival::Reopen => {
+                // This deck has already started. Don't credit its label to a
+                // different song. Take the ordinary end-of-track path instead.
+                self.upcoming_song = None;
+                self.mixing = None;
+                self.services.engine.silence();
+                let next = self.apply_engine_event(am_audio::Event::TrackEnded);
+                self.handoffs.reopening();
+                return next;
+            }
+            handoff::Arrival::Advance => self.upcoming_song = None,
         }
         self.listening_time.finish(true);
         let end = self.finish_activity(7);
@@ -852,7 +916,9 @@ impl App {
         let shown = self.show_song(&track);
         self.lastfm.expect_deck(id.to_owned());
         self.follow_effect();
-        self.transport = Transport::Playing;
+        if self.transport != Transport::Paused && !self.handoffs.pause_pending {
+            self.transport = Transport::Playing;
+        }
         self.status = None;
         let played = self.record_play(&track, id.to_owned());
         let similar = self.expect_similar(&track);
@@ -863,15 +929,19 @@ impl App {
 #[cfg(test)]
 impl App {
     /// As if AutoMix were to begin a mix `leaves` seconds into the song.
-    pub(crate) fn expect_mix(&mut self, leaves: f64) {
+    pub(crate) fn expect_mix(&mut self, leaves: f64) -> String {
         self.upcoming_song = Some(Upcoming {
-            id: String::new(),
+            id: self
+                .following_index()
+                .map(|i| self.queue[i].id.0.clone())
+                .unwrap_or_default(),
             passage: Passage::AutoMix(MixLength::default()),
             stage: Stage::Ready,
             leaves: Some(leaves),
             again: false,
             request: None,
         });
+        self.handoffs.issue()
     }
 }
 
@@ -947,6 +1017,56 @@ mod tests {
 
     fn stage(app: &App) -> &Stage {
         &app.upcoming_song.as_ref().expect("the next song").stage
+    }
+
+    #[tokio::test]
+    async fn a_late_start_does_not_credit_a_replacement_or_resume_after_pause() {
+        for (paused, pending) in [(false, false), (true, false), (false, true)] {
+            let mut app = mixing().await;
+            app.queue.push(song("c"));
+            app.queue.push(song("d"));
+            let label = app.expect_mix(160.0);
+            if paused {
+                app.transport = Transport::Paused;
+            }
+            if pending {
+                drop(app.dispatch(Message::Pause));
+            }
+            assert!(app.remove_upcoming("b"));
+            assert!(app.upcoming_song.is_none());
+            drop(app.next_song_started(&label));
+            assert_eq!(app.now.as_ref().unwrap().id.as_str(), "c");
+            assert_eq!(app.queue_index, 1);
+            assert!(!app.handoffs.prepared(&label));
+            let duration = app.duration_ms;
+            drop(app.apply_engine_event(am_audio::Event::Position {
+                position_ms: 900,
+                duration_ms: Some(1_000),
+            }));
+            drop(app.apply_engine_event(am_audio::Event::TrackEnded));
+            assert_eq!((app.position_ms, app.duration_ms), (0, duration));
+            assert_eq!(app.queue_index, 1);
+            if paused || pending {
+                assert_eq!(app.transport, Transport::Ended);
+                assert!(!app.loading.is_pending());
+            }
+            drop(app.next_song_started(&label));
+            assert_eq!(app.queue_index, 1);
+            app.services.engine.shutdown();
+        }
+    }
+
+    #[tokio::test]
+    async fn a_foreign_start_cannot_take_the_current_preparation() {
+        let mut app = mixing().await;
+        let label = app.expect_mix(160.0);
+        drop(app.next_song_started("unrelated"));
+        assert!(matches!(stage(&app), Stage::Ready));
+        assert_eq!(app.queue_index, 0);
+        drop(app.next_song_started(&label));
+        assert_eq!(app.queue_index, 1);
+        assert!(app.handoffs.prepared(&label));
+        app.services.engine.shutdown();
     }
 
     #[tokio::test]
@@ -1060,5 +1180,126 @@ mod tests {
         assert_eq!(app.config().apple_music.preload_count, 0);
         assert_eq!(app.preloader.stats().entries, 0);
         app.services.engine.shutdown();
+    }
+
+    #[tokio::test]
+    async fn format_mode_and_device_changes_invalidate_preloader_even_while_loading() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+            .await
+            .expect("listener");
+        let addr = listener.local_addr().expect("addr");
+        let server = tokio::spawn(async move {
+            loop {
+                let Ok((mut socket, _)) = listener.accept().await else {
+                    break;
+                };
+                tokio::spawn(async move {
+                    let mut buf = [0u8; 4096];
+                    let Ok(n) = socket.read(&mut buf).await else {
+                        return;
+                    };
+                    let req = String::from_utf8_lossy(&buf[..n]);
+                    let raw_path = req.split_whitespace().nth(1).unwrap_or_default();
+                    let path = raw_path.split('?').next().unwrap_or(raw_path).to_string();
+                    let (status, ctype, body) = if path.starts_with("/v1/catalog/") {
+                        let id = path.split('/').next_back().unwrap_or("1");
+                        let body = serde_json::json!({"data": [{
+                            "id": id,
+                            "type": "songs",
+                            "attributes": {"extendedAssetUrls": {
+                                "enhancedHls": format!("http://{addr}/master-{id}.m3u8")
+                            }}
+                        }]})
+                        .to_string()
+                        .into_bytes();
+                        ("200 OK", "application/json", body)
+                    } else if path.starts_with("/master-") {
+                        let body = b"#EXTM3U\n#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID=\"audio-alac-stereo-48000-16\"\n#EXT-X-STREAM-INF:BANDWIDTH=128000,AUDIO=\"audio-alac-stereo-48000-16\"\nmedia.m3u8\n".to_vec();
+                        ("200 OK", "application/vnd.apple.mpegurl", body)
+                    } else if path == "/media.m3u8" {
+                        let body = b"#EXTM3U\n#EXTINF:6.0,\nseg0.mp4\n".to_vec();
+                        ("200 OK", "application/vnd.apple.mpegurl", body)
+                    } else if path == "/seg0.mp4" {
+                        ("200 OK", "application/octet-stream", b"seg".to_vec())
+                    } else {
+                        ("404 Not Found", "text/plain", b"missing".to_vec())
+                    };
+                    let header = format!(
+                        "HTTP/1.1 {status}\r\nContent-Type: {ctype}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                        body.len()
+                    );
+                    let _ = socket.write_all(header.as_bytes()).await;
+                    let _ = socket.write_all(&body).await;
+                });
+            }
+        });
+
+        let (mut app, _) = App::new(crate::glass::preview_tests::services().await);
+        let client = Arc::new(
+            am_applemusic::AppleClient::new(am_applemusic::ClientConfig {
+                host: format!("http://{addr}"),
+                ..Default::default()
+            })
+            .expect("client"),
+        );
+        app.services.config.lock().audio.device = Some("dac-a".into());
+        app.services.config.lock().apple_music.format = am_core::AudioFormat::HiRes;
+        let populate = |app: &App| {
+            let ctx = app.preload_context();
+            app.preloader.sync_window(
+                &[am_applemusic::PreloadRequest {
+                    song_id: "1".into(),
+                    tier: am_applemusic::PreloadTier::Warm,
+                }],
+                &ctx,
+                client.clone(),
+                app.services.key_source.clone(),
+                None,
+            );
+        };
+        let wait_ready = |app: &App| {
+            let preloader = app.preloader.clone();
+            async move {
+                tokio::time::timeout(Duration::from_secs(5), async {
+                    loop {
+                        let stats = preloader.stats();
+                        if stats.entries == 1 && stats.in_flight == 0 {
+                            break;
+                        }
+                        tokio::time::sleep(Duration::from_millis(15)).await;
+                    }
+                })
+                .await
+                .expect("entry cached");
+            }
+        };
+
+        populate(&app);
+        wait_ready(&app).await;
+        app.loading.begin();
+        drop(app.update_settings(Message::SetFormat(am_core::AudioFormat::Lossless)));
+        assert_eq!(app.preloader.stats().entries, 0);
+
+        populate(&app);
+        wait_ready(&app).await;
+        drop(app.update_settings(Message::ToggleBitPerfect));
+        assert_eq!(app.preloader.stats().entries, 0);
+
+        populate(&app);
+        wait_ready(&app).await;
+        drop(app.update(Message::SelectDevice(Some("dac-b".into()))));
+        assert_eq!(app.preloader.stats().entries, 0);
+
+        // Preload=Off stays untouched with zero entries and zero background work.
+        let _ = app.update_settings(Message::SetPreloadCount(0));
+        app.sync_preloader();
+        assert_eq!(app.preloader.stats().entries, 0);
+        assert_eq!(app.preloader.stats().in_flight, 0);
+        assert_eq!(app.preloader.stats().window, 0);
+
+        app.services.engine.shutdown();
+        server.abort();
     }
 }
