@@ -105,9 +105,11 @@ jobs:
         shell: pwsh
         run: ./packaging/windows/test-installer.ps1 dist\apple-music-rust-windows-x64-setup.exe
 
-      # An installer that failed its check isn't published.
+      # An installer that failed its check, or ran out of time, isn't published.
       - name: Drop the installer that failed
-        if: steps.installer.outcome == 'failure' || steps.installed.outcome == 'failure'
+        if: >-
+          runner.os == 'Windows' && (steps.installer.outcome != 'success' ||
+          (matrix.name == 'windows-x64' && steps.installed.outcome != 'success'))
         shell: bash
         run: |
           echo "::warning::No Windows installer for ${{ matrix.name }}"
