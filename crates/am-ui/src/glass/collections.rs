@@ -202,6 +202,8 @@ impl GlassApp {
             && !self.big_player.open
             && (target.id == ui.make_id("player-expand")
                 || target.id == ui.make_id("player-track-menu"));
+        // The choices of the mini player are in the menu of its own button.
+        let mini = self.mini_player.open && self.mini_player.more == Some(target.id);
         // Nothing a song offers can be done with a stream of the radio.
         if am_applemusic::radio::is_radio(&track.id.0) {
             if player {
@@ -236,12 +238,20 @@ impl GlassApp {
                 2 => self.queue_choices(ui, menu, face_id, track),
                 3 => self.author_choices(ui, menu, face_id, track, app),
                 4 => self.lastfm_menu(ui, menu, face_id, track, app),
+                5 => self.mini_choices(ui, app, menu, Some(face_id)),
                 _ => ScrollArea::new()
                     .id("track-menu")
                     .max_height(limit.min(MAIN_MENU_HEIGHT))
                     .show(ui, |ui| {
                         if player {
                             self.mini_player.menu_item(ui, menu);
+                        }
+                        if mini {
+                            let item = MenuItem::new(tr("Mini Player")).icon(Icon::Window);
+                            if ui.add(item.shortcut(">")).clicked() {
+                                ui.ctx.set(face_id, 5u8);
+                                ui.ctx.request_repaint();
+                            }
                         }
                         self.track_actions(ui, menu, face_id, track, app, queued)
                     }),

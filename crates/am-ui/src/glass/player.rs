@@ -384,13 +384,29 @@ impl GlassApp {
         } else {
             caption(ui)
         };
+        self.credits(ui, app, key, area, (&style, color), centred, true);
+    }
+
+    /// The artists of the song, and its album when `album` says so, each of
+    /// which leads to its page.
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn credits(
+        &mut self,
+        ui: &mut Ui,
+        app: &App,
+        key: &str,
+        area: Rect,
+        (style, color): (&TextStyle, Color),
+        centred: bool,
+        album: bool,
+    ) {
         let draw = |ui: &mut Ui, segments: &[marquee::Segment]| {
             marquee::line(
                 ui,
                 key,
                 area,
                 segments,
-                (&style, color),
+                (style, color),
                 centred,
                 app.transport,
             )
@@ -401,7 +417,7 @@ impl GlassApp {
             return;
         };
         if app.is_mixing() {
-            mixing(ui, area, size, centred, app.mix_bpm());
+            mixing(ui, area, style.size, centred, app.mix_bpm());
             return;
         }
         let links = app.links_for(track);
@@ -438,7 +454,7 @@ impl GlassApp {
             }));
             segments.push(marquee::Segment::link(name));
         }
-        if !track.album.is_empty() {
+        if album && !track.album.is_empty() {
             segments.push(marquee::Segment::plain(" \u{2014} "));
             targets.push(None);
             let album = links.and_then(|links| links.album.clone()).or_else(|| {
@@ -729,7 +745,7 @@ impl GlassApp {
 }
 
 /// Keep the last second visible until playback actually ends.
-fn time_left(duration: u64, position: u64) -> String {
+pub(super) fn time_left(duration: u64, position: u64) -> String {
     let seconds = duration.saturating_sub(position).div_ceil(1000);
     format!("−{}:{:02}", seconds / 60, seconds % 60)
 }
