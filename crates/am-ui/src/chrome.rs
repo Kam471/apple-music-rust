@@ -232,6 +232,27 @@ mod native {
             Some((r.left, r.top))
         }
 
+        /// Available height of the current monitor's work area (excluding taskbar) in points.
+        pub fn work_area_height_pts(self) -> Option<f32> {
+            let hwnd = self.raw();
+            let rect = window_rect(hwnd)?;
+            // SAFETY: queries the monitor work area containing `rect`.
+            let work = unsafe {
+                let monitor = MonitorFromRect(&rect, MONITOR_DEFAULTTONEAREST);
+                let mut info = MONITORINFO {
+                    cbSize: std::mem::size_of::<MONITORINFO>() as u32,
+                    ..std::mem::zeroed()
+                };
+                if !monitor.is_null() && GetMonitorInfoW(monitor, &mut info) != 0 {
+                    Some(info.rcWork)
+                } else {
+                    None
+                }
+            }?;
+            let px = (work.bottom - work.top).max(200) as f32;
+            Some(px / scale(hwnd))
+        }
+
         /// Moves the window to `(x, y)` clamped inside the nearest monitor work area.
         pub fn set_outer_position_clamped(self, x: i32, y: i32, w_pts: f32, h_pts: f32) {
             let hwnd = self.raw();
@@ -542,6 +563,9 @@ mod native {
         pub fn set_click_through(self, _on: bool) {}
         pub fn set_global_hotkeys(self, _enabled: bool) {}
         pub fn outer_position(self) -> Option<(i32, i32)> {
+            None
+        }
+        pub fn work_area_height_pts(self) -> Option<f32> {
             None
         }
         pub fn set_outer_position_clamped(self, _x: i32, _y: i32, _w_pts: f32, _h_pts: f32) {}

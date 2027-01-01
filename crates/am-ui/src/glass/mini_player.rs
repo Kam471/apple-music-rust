@@ -145,8 +145,8 @@ impl MiniPlayer {
         self.config
     }
 
-    pub(super) fn target_size(&self) -> (Vec2, Vec2) {
-        target_size(
+    pub(super) fn target_size(&self, max_height: Option<f32>) -> (Vec2, Vec2) {
+        let (mut size, mut min) = target_size(
             self.config.layout,
             self.show_lyrics,
             self.config.lyrics_style,
@@ -155,7 +155,13 @@ impl MiniPlayer {
             self.show_settings,
             self.config.saved_width,
             self.config.saved_height,
-        )
+        );
+        if let Some(max_h) = max_height {
+            let cap = max_h.max(BASE_MIN.y);
+            size.y = size.y.min(cap);
+            min.y = min.y.min(cap);
+        }
+        (size, min)
     }
 
     pub(super) fn enter(
@@ -183,7 +189,10 @@ impl MiniPlayer {
         self.pending_geom = None;
         self.active_layout = cfg.layout;
 
-        let (size, min) = self.target_size();
+        let max_h = window
+            .and_then(|h| h.work_area_height_pts())
+            .map(|h| (h - 16.0).max(BASE_MIN.y));
+        let (size, min) = self.target_size(max_h);
         ctx.enter_mini_window(size, min);
         #[cfg(not(windows))]
         ctx.set_always_on_top(cfg.always_on_top);
@@ -318,7 +327,11 @@ impl MiniPlayer {
     ) {
         apply_header_insets(self.config.layout);
 
-        let (size, min) = self.target_size();
+        let max_h = window
+            .and_then(|h| h.work_area_height_pts())
+            .map(|h| (h - 16.0).max(BASE_MIN.y));
+        let (size, min) = self.target_size(max_h);
+        let mut grew = false;
         // When layout switches (Card ↔ Strip), resize immediately.
         // When only drawers/lyrics resize inside Card mode, expand immediately so
         // nothing clips, and wait for the spring animation to settle before shrinking
@@ -329,18 +342,21 @@ impl MiniPlayer {
             self.pending_shrink = None;
             ctx.resize_mini_window(size, min);
             self.applied_size = Some(size);
+            grew = true;
         } else if self.applied_size != Some(size) {
             let prev = self.applied_size.unwrap_or(size);
             if size.y >= prev.y && size.x >= prev.x {
                 self.pending_shrink = None;
                 ctx.resize_mini_window(size, min);
                 self.applied_size = Some(size);
+                grew = size.y > prev.y;
             } else {
                 // Grow in whichever axis increased right away; defer shrink.
                 let hold = vec2(prev.x.max(size.x), prev.y.max(size.y));
                 if hold != prev {
                     ctx.resize_mini_window(hold, min);
                     self.applied_size = Some(hold);
+                    grew = hold.y > prev.y;
                 }
                 self.pending_shrink = Some((size, min));
             }
@@ -349,6 +365,15 @@ impl MiniPlayer {
             if let Some((shrink_size, shrink_min)) = self.pending_shrink.take() {
                 ctx.resize_mini_window(shrink_size, shrink_min);
                 self.applied_size = Some(shrink_size);
+            }
+        }
+        // Keep the bottom edge (and footer buttons) strictly above the Windows taskbar
+        // whenever expanding onto a compact laptop screen.
+        if grew {
+            if let Some(handle) = window {
+                if let Some((x, y)) = handle.outer_position() {
+                    handle.set_outer_position_clamped(x, y, size.x, size.y);
+                }
             }
         }
 
@@ -1761,104 +1786,111 @@ impl GlassApp {
         ui.ctx.theme.control_height = 28.0;
 
         ui.in_rect("mini-settings-native", inner, |ui| {
-            ui.spacing = 3.0;
-            let heading = ui.layout_text(
-                tr("Mini Player"),
-                &TextStyle::new(11.5).weight(Weight::Semibold),
-            );
-            let h_rect = ui.allocate(vec2(ui.available_width(), heading.size.y + 3.0));
-            ui.painter().text(
-                h_rect.min + vec2(2.0, 0.0),
-                &heading,
-                ink.alpha(0.58 * alpha),
-            );
+            ScrollArea::new()
+                .id("mini-settings-scroll")
+                .max_height(inner.height().max(40.0))
+                .show(ui, |ui| {
+                    ui.spacing = 3.0;
+                    let heading = ui.layout_text(
+                        tr("Mini Player"),
+                        &TextStyle::new(11.5).weight(Weight::Semibold),
+                    );
+                    let h_rect = ui.allocate(vec2(ui.available_width(), heading.size.y + 3.0));
+                    ui.painter().text(
+                        h_rect.min + vec2(2.0, 0.0),
+                        &heading,
+                        ink.alpha(0.58 * alpha),
+                    );
 
-            for (label, on) in [
-                (tr("Always on Top"), &mut new.always_on_top),
-                (tr("Stay Visible on Show Desktop"), &mut new.stay_on_desktop),
-                (tr("Artwork Glow Backdrop"), &mut new.artwork_backdrop),
-                (tr("Global Hotkey (Ctrl+Shift+M)"), &mut new.global_hotkey),
-            ] {
-                ui.add(Toggle::new(on).label(label).scale(0.78));
-            }
+                    for (label, on) in [
+                        (tr("Always on Top"), &mut new.always_on_top),
+                        (tr("Stay Visible on Show Desktop"), &mut new.stay_on_desktop),
+                        (tr("Artwork Glow Backdrop"), &mut new.artwork_backdrop),
+                        (tr("Global Hotkey (Ctrl+Shift+M)"), &mut new.global_hotkey),
+                    ] {
+                        ui.add(Toggle::new(on).label(label).scale(0.78));
+                    }
 
-            ui.space(3.0);
-            let mut style_idx = usize::from(new.lyrics_style == MiniLyricsStyle::Single);
-            let style_labels = [tr("Synced Lyrics"), tr("Single-Line Lyrics")];
-            let seg_w = ui.available_width();
-            ui.add(
-                Segmented::new(&mut style_idx, &style_labels)
-                    .width(seg_w)
-                    .scale(0.84),
-            );
-            new.lyrics_style = [MiniLyricsStyle::Full, MiniLyricsStyle::Single][style_idx];
+                    ui.space(3.0);
+                    let mut style_idx = usize::from(new.lyrics_style == MiniLyricsStyle::Single);
+                    let style_labels = [tr("Synced Lyrics"), tr("Single-Line Lyrics")];
+                    let seg_w = ui.available_width();
+                    ui.add(
+                        Segmented::new(&mut style_idx, &style_labels)
+                            .width(seg_w)
+                            .scale(0.84),
+                    );
+                    new.lyrics_style = [MiniLyricsStyle::Full, MiniLyricsStyle::Single][style_idx];
 
-            ui.space(3.0);
-            let slider_label = ui.layout_text(
-                tr("Backdrop Strength"),
-                &TextStyle::new(11.5).weight(Weight::Medium),
-            );
-            let sl_rect = ui.allocate(vec2(ui.available_width(), slider_label.size.y + 1.0));
-            ui.painter().text(
-                sl_rect.min + vec2(2.0, 0.0),
-                &slider_label,
-                ink.alpha(0.66 * alpha),
-            );
-            let val_str = format!("{}%", (new.backdrop_opacity * 100.0).round() as u32);
-            let val_layout = ui.layout_text(&val_str, &TextStyle::new(11.0).weight(Weight::Medium));
-            ui.painter().text(
-                vec2(sl_rect.max.x - val_layout.size.x - 2.0, sl_rect.min.y),
-                &val_layout,
-                ink.alpha(0.55 * alpha),
-            );
-            let mut opacity = new.backdrop_opacity.clamp(0.25, 1.0);
-            let sl_w = ui.available_width();
-            ui.add(
-                Slider::new(&mut opacity, 0.25..=1.0)
-                    .width(sl_w)
-                    .scale(0.84),
-            );
-            new.backdrop_opacity = (opacity * 100.0).round() / 100.0;
+                    ui.space(3.0);
+                    let slider_label = ui.layout_text(
+                        tr("Backdrop Strength"),
+                        &TextStyle::new(11.5).weight(Weight::Medium),
+                    );
+                    let sl_rect =
+                        ui.allocate(vec2(ui.available_width(), slider_label.size.y + 1.0));
+                    ui.painter().text(
+                        sl_rect.min + vec2(2.0, 0.0),
+                        &slider_label,
+                        ink.alpha(0.66 * alpha),
+                    );
+                    let val_str = format!("{}%", (new.backdrop_opacity * 100.0).round() as u32);
+                    let val_layout =
+                        ui.layout_text(&val_str, &TextStyle::new(11.0).weight(Weight::Medium));
+                    ui.painter().text(
+                        vec2(sl_rect.max.x - val_layout.size.x - 2.0, sl_rect.min.y),
+                        &val_layout,
+                        ink.alpha(0.55 * alpha),
+                    );
+                    let mut opacity = new.backdrop_opacity.clamp(0.25, 1.0);
+                    let sl_w = ui.available_width();
+                    ui.add(
+                        Slider::new(&mut opacity, 0.25..=1.0)
+                            .width(sl_w)
+                            .scale(0.84),
+                    );
+                    new.backdrop_opacity = (opacity * 100.0).round() / 100.0;
 
-            let win_label = ui.layout_text(
-                tr("Window Opacity"),
-                &TextStyle::new(11.5).weight(Weight::Medium),
-            );
-            let wl_rect = ui.allocate(vec2(ui.available_width(), win_label.size.y + 1.0));
-            ui.painter().text(
-                wl_rect.min + vec2(2.0, 0.0),
-                &win_label,
-                ink.alpha(0.66 * alpha),
-            );
-            let wval_str = format!("{}%", (new.window_opacity * 100.0).round() as u32);
-            let wval_layout =
-                ui.layout_text(&wval_str, &TextStyle::new(11.0).weight(Weight::Medium));
-            ui.painter().text(
-                vec2(wl_rect.max.x - wval_layout.size.x - 2.0, wl_rect.min.y),
-                &wval_layout,
-                ink.alpha(0.55 * alpha),
-            );
-            let mut w_opacity = new.window_opacity.clamp(0.60, 1.0);
-            ui.add(
-                Slider::new(&mut w_opacity, 0.60..=1.0)
-                    .width(sl_w)
-                    .scale(0.84),
-            );
-            new.window_opacity = (w_opacity * 100.0).round() / 100.0;
+                    let win_label = ui.layout_text(
+                        tr("Window Opacity"),
+                        &TextStyle::new(11.5).weight(Weight::Medium),
+                    );
+                    let wl_rect = ui.allocate(vec2(ui.available_width(), win_label.size.y + 1.0));
+                    ui.painter().text(
+                        wl_rect.min + vec2(2.0, 0.0),
+                        &win_label,
+                        ink.alpha(0.66 * alpha),
+                    );
+                    let wval_str = format!("{}%", (new.window_opacity * 100.0).round() as u32);
+                    let wval_layout =
+                        ui.layout_text(&wval_str, &TextStyle::new(11.0).weight(Weight::Medium));
+                    ui.painter().text(
+                        vec2(wl_rect.max.x - wval_layout.size.x - 2.0, wl_rect.min.y),
+                        &wval_layout,
+                        ink.alpha(0.55 * alpha),
+                    );
+                    let mut w_opacity = new.window_opacity.clamp(0.60, 1.0);
+                    ui.add(
+                        Slider::new(&mut w_opacity, 0.60..=1.0)
+                            .width(sl_w)
+                            .scale(0.84),
+                    );
+                    new.window_opacity = (w_opacity * 100.0).round() / 100.0;
 
-            ui.space(3.0);
-            let btn_w = ui.available_width();
-            if ui
-                .add(
-                    Button::new(tr("Settings"))
-                        .icon(Icon::Gear)
-                        .size(ButtonSize::Small)
-                        .width(btn_w),
-                )
-                .clicked()
-            {
-                *open_full_settings = true;
-            }
+                    ui.space(3.0);
+                    let btn_w = ui.available_width();
+                    if ui
+                        .add(
+                            Button::new(tr("Settings"))
+                                .icon(Icon::Gear)
+                                .size(ButtonSize::Small)
+                                .width(btn_w),
+                        )
+                        .clicked()
+                    {
+                        *open_full_settings = true;
+                    }
+                });
         });
 
         ui.ctx.theme.body_size = old_body_size;
@@ -2389,6 +2421,19 @@ mod tests {
         assert!(mini.pending_shrink.is_none());
         assert_eq!(mini.applied_size.unwrap().y, BASE_SIZE.y);
         assert_eq!(mini.config.saved_height, None);
+    }
+
+    #[test]
+    fn target_size_respects_monitor_work_area_height() {
+        let mut mini = MiniPlayer {
+            show_lyrics: true,
+            show_settings: true,
+            ..MiniPlayer::default()
+        };
+        mini.config.lyrics_style = MiniLyricsStyle::Full;
+        let (size, min) = mini.target_size(Some(740.0));
+        assert_eq!(size.y, 740.0);
+        assert!(min.y <= 740.0);
     }
 
     #[test]
