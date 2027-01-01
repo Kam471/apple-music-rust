@@ -161,6 +161,29 @@ fn selected(app: &App, screen: &Screen) -> bool {
     }
 }
 
+/// The row to light: the page on screen or, in the macOS 27 look, the one it was
+/// opened from when it has no row of its own. A pinned playlist is also in its
+/// folder: the first row wins.
+fn lit(app: &App, entries: &[Entry<'_>]) -> Option<usize> {
+    let find = |wanted: &dyn Fn(&Screen) -> bool| {
+        layout(entries).position(|(entry, height)| {
+            height > 0.0 && matches!(entry, Entry::Item { screen, .. } if wanted(screen))
+        })
+    };
+    find(&|screen| selected(app, screen)).or_else(|| {
+        let inside = theme::golden()
+            && matches!(
+                app.screen,
+                Screen::Album(_)
+                    | Screen::Playlist(_)
+                    | Screen::Artist(_)
+                    | Screen::DownloadedGroup(_)
+            );
+        let opened = |page: &Screen| find(&|screen| screen == page);
+        app.history.iter().rev().filter(|_| inside).find_map(opened)
+    })
+}
+
 fn entries<'a>(ctx: &mut Context, app: &'a App, open: &HashSet<String>) -> Vec<Entry<'a>> {
     let mut header = |section| {
         let expanded = !app.collapsed_sections.contains(&section);
@@ -463,13 +486,10 @@ impl GlassApp {
         let mut offset = 0.0;
         let mut target = None;
         let mut moving = false;
-        for (entry, height) in layout(entries) {
+        let lit = lit(app, entries);
+        for (index, (entry, height)) in layout(entries).enumerate() {
             moving |= matches!(entry, Entry::Header(_, t) if *t > 0.0 && *t < 1.0);
-            // A pinned playlist is also in its folder: the first row wins.
-            if height > 0.0
-                && target.is_none()
-                && matches!(entry, Entry::Item { screen, .. } if selected(app,screen))
-            {
+            if lit == Some(index) {
                 target = Some((offset, height));
             }
             offset += height;
@@ -636,7 +656,7 @@ impl GlassApp {
                     }
                     ui.ctx.access_label(response.id, title.as_str());
                     if row.intersects(&ui.clip) {
-                        let selected = selected(app, screen);
+                        let selected = lit == Some(index);
                         if response.hovered && !selected {
                             ui.painter()
                                 .fill(row, Corner::Radius(8.0), selection.alpha(0.45));
@@ -1197,6 +1217,31 @@ fn caption_buttons(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn an_album_lights_the_page_it_was_opened_from() {
+        let services = crate::glass::preview_tests::services().await;
+        let (mut app, _) = App::new(services.clone());
+        app.history = vec![Screen::Home, Screen::Albums, Screen::Artist("1".into())];
+        let row = |app: &App| {
+            let entries = entries(&mut Context::new(), app, &HashSet::new());
+            lit(app, &entries).map(|index| match &entries[index] {
+                Entry::Item { screen, .. } => screen.clone(),
+                _ => panic!("not a page"),
+            })
+        };
+        app.screen = Screen::Album("1".into());
+        assert_eq!(row(&app), None);
+        theme::set_interface(am_config::InterfaceStyle::Golden);
+        assert_eq!(row(&app), Some(Screen::Albums));
+        // A page that is not part of another one lights nothing.
+        app.screen = Screen::Diagnostics;
+        assert_eq!(row(&app), None);
+        app.screen = Screen::Home;
+        assert_eq!(row(&app), Some(Screen::Home));
+        theme::set_interface(am_config::InterfaceStyle::Classic);
+        services.engine.shutdown();
+    }
 
     #[test]
     fn nested_folder_members_share_one_lazy_lookup() {
