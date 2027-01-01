@@ -316,6 +316,7 @@ impl GlassApp {
             .now
             .as_ref()
             .and_then(motion_key)
+            .filter(|_| !ui.ctx.remote)
             .and_then(|key| self.motion_cover(ui.ctx, &key, area.width()));
         self.turning_cover(ui, app, area, turn, moving.or(still));
         self.cover_arrow(ui, app, area);

@@ -178,6 +178,113 @@ impl Headless {
 }
 
 #[cfg(test)]
+mod shader_tests {
+    use super::*;
+    use crate::prelude::*;
+
+    /// Plain shapes, images and text, cut by clips, corners and gradients.
+    struct Page(Option<ImageId>);
+
+    impl App for Page {
+        fn update(&mut self, ctx: &mut Context, _: &FrameInfo) {
+            let image = *self.0.get_or_insert_with(|| {
+                let pixel = |i: u32| [(i * 7) as u8, (i * 3) as u8, (i / 5) as u8, 255 - (i % 40) as u8];
+                ctx.add_image(64, 64, (0..64 * 64).flat_map(pixel).collect())
+            });
+            let layer = ctx.layer(Id::new("page"), Order::Content);
+            let area = Rect::from_min_size(vec2(0.0, 0.0), vec2(512.0, 256.0));
+            let mut ui = Ui::new(ctx, layer, Id::new("page"), area);
+            ui.painter().fill(area, 0.0, Color::hex(0xF2F2F7));
+            for n in 0..24u32 {
+                let at = vec2((n % 8) as f32 * 62.3 + 3.7, (n / 8) as f32 * 80.0 + 5.3);
+                let place = Rect::from_min_size(at, vec2(54.5, 41.2));
+                ui.clip = if n % 3 == 0 { place.shrink(7.4) } else { Rect::EVERYTHING };
+                let whole = Rect::from_min_size(Vec2::ZERO, vec2(1.0, 1.0));
+                let tint = Color::hex(0x3366CC).alpha(0.4 + (n % 5) as f32 * 0.1);
+                ui.painter().shadow(place, 9.0, 6.0, Color::black(0.3));
+                match n % 4 {
+                    0 => ui.painter().fill(place, n as f32, tint),
+                    1 => ui.painter().image(place, n as f32 * 0.8, image, whole, Color::WHITE),
+                    2 => ui.painter().image(place, Corner::Capsule, image, whole, Color::white(0.7)),
+                    _ => ui.painter().fill(place, Corner::Capsule, tint),
+                }
+                ui.clip = Rect::EVERYTHING;
+                let text = ui.layout_text("Songs 123", &TextStyle::new(13.0));
+                ui.painter().text(at + vec2(0.0, 50.0), &text, Color::black(0.8));
+            }
+        }
+    }
+
+    #[test]
+    #[ignore = "requires a GPU"]
+    fn the_fast_shaders_draw_what_the_whole_one_does() {
+        let draw = |whole: bool| {
+            crate::gpu::WHOLE.store(whole, std::sync::atomic::Ordering::Relaxed);
+            let mut screen = Headless::new(1024, 512, 2.0).expect("a GPU");
+            let mut page = Page(None);
+            for _ in 0..3 {
+                screen.step(&mut page, 1.0 / 60.0, &[]);
+            }
+            crate::gpu::WHOLE.store(false, std::sync::atomic::Ordering::Relaxed);
+            screen.pixels()
+        };
+        let (fast, whole) = (draw(false), draw(true));
+        let off = fast.iter().zip(&whole).map(|(a, b)| a.abs_diff(*b));
+        let (most, many) = (off.clone().max().unwrap(), off.filter(|d| *d > 1).count());
+        assert!(whole.iter().any(|v| *v != whole[0]));
+        assert!(most <= 2 && many < 50, "off by {most}, {many} values");
+    }
+
+    struct Panes(Option<ImageId>, bool);
+
+    impl App for Panes {
+        fn update(&mut self, ctx: &mut Context, _: &FrameInfo) {
+            ctx.quality = crate::Quality::Low;
+            ctx.theme.dark = self.1;
+            let image = *self.0.get_or_insert_with(|| {
+                let pixel = |i: u32| [(i % 64 * 4) as u8, (i / 64 * 4) as u8, 120, 255];
+                ctx.add_image(64, 64, (0..64 * 64).flat_map(pixel).collect())
+            });
+            let area = Rect::from_min_size(vec2(0.0, 0.0), vec2(512.0, 256.0));
+            let layer = ctx.layer(Id::new("panes"), Order::Content);
+            let whole = Rect::from_min_size(Vec2::ZERO, vec2(1.0, 1.0));
+            let (regular, clear) = (ctx.theme.regular, ctx.theme.clear);
+            let mut painter = ctx.painter(layer, Rect::EVERYTHING);
+            painter.image(area, 0.0, image, whole, Color::WHITE);
+            for (x, material) in [(20.0, regular), (270.0, clear)] {
+                let bar = Rect::from_min_size(vec2(x, 30.0), vec2(220.0, 64.0));
+                painter.glass(&Glass::new(bar, 22.0, material));
+                let round = Rect::from_min_size(vec2(x, 140.0), vec2(80.0, 80.0));
+                painter.glass(&Glass::new(round, Corner::Capsule, material));
+            }
+        }
+    }
+
+    #[test]
+    #[ignore = "requires a GPU"]
+    fn the_low_glass_looks_like_the_whole_one_at_low_quality() {
+        for dark in [false, true] {
+            let draw = |whole: bool| {
+                crate::gpu::WHOLE.store(whole, std::sync::atomic::Ordering::Relaxed);
+                let mut screen = Headless::new(1024, 512, 2.0).expect("a GPU");
+                let mut panes = Panes(None, dark);
+                for _ in 0..3 {
+                    screen.step(&mut panes, 1.0 / 60.0, &[]);
+                }
+                crate::gpu::WHOLE.store(false, std::sync::atomic::Ordering::Relaxed);
+                screen.pixels()
+            };
+            let (low, whole) = (draw(false), draw(true));
+            let off: Vec<u32> = low.iter().zip(&whole).map(|(a, b)| u32::from(a.abs_diff(*b))).collect();
+            let far = off.iter().filter(|d| **d > 12).count() as f32 / off.len() as f32;
+            let mean = off.iter().sum::<u32>() as f32 / off.len() as f32;
+            println!("dark {dark}: mean {mean:.3}, {:.3}% far off, most {:?}", far * 100.0, off.iter().max());
+            assert!(mean < 0.5 && far < 0.01);
+        }
+    }
+}
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use crate::prelude::*;
