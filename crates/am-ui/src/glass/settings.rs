@@ -554,13 +554,19 @@ impl GlassApp {
         group(ui, "", |ui| {
             let mut looks = vec![Appearance::Light, Appearance::Dark];
             let mut labels = vec![tr("Light"), tr("Dark")];
-            // Only Windows tells which one it uses.
-            if cfg!(windows) {
+            // Not every system tells which one it uses.
+            if crate::system_theme::KNOWN {
                 looks.push(Appearance::System);
                 labels.push(tr("Auto"));
             }
             let on = looks.iter().position(|look| *look == app.appearance());
-            let text = tr("Auto follows Windows.");
+            let text = if cfg!(windows) {
+                tr("Auto follows Windows.")
+            } else if crate::system_theme::KNOWN {
+                tr("Auto follows your Mac.")
+            } else {
+                ""
+            };
             if let Some(index) = choice(ui, tr("Theme"), text, on.unwrap_or(0), &labels) {
                 self.send(Message::SetAppearance(looks[index]));
             }
