@@ -454,6 +454,10 @@ fn draw_words(painter: &mut Painter<'_>, words: &[Glyphs], base: Vec2, strength:
 
 impl GlassApp {
     pub(super) fn draw_lyrics(&mut self, ctx: &mut Context, app: &App, metrics: Metrics) {
+        // While the words scroll, most of the window and the glass of the
+        // player are drawn again: at the rate of a fast monitor that took half
+        // of an integrated graphics card. 60 frames a second are enough here.
+        ctx.cap_frame_rate(60);
         let left = if metrics.sidebar {
             sidebar_width() + 1.0
         } else {
