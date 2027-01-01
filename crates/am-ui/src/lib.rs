@@ -22,6 +22,7 @@ mod blocking;
 mod chrome;
 mod collection_menu;
 mod collections;
+mod connect;
 mod data_move;
 mod discord;
 mod download_groups;
@@ -408,6 +409,7 @@ pub enum Message {
     ResetSettings(preferences::Page),
 
     Update(UpdateMessage),
+    Connect(connect::ConnectAction),
     LastFm(lastfm::Action),
     DataMove(data_move::DataMoveMessage),
     Editor(local_editor::EditorMessage),
@@ -1517,6 +1519,7 @@ pub struct App {
     preferences: preferences::Destination,
     updater: update::Updater,
     lastfm: lastfm::LastFm,
+    connect: connect::ConnectState,
     /// Asked after the program was moved to another disk.
     data_move: Option<data_move::Ask>,
 }
@@ -1815,6 +1818,7 @@ impl App {
             listening_week: None,
             listening_request: 0,
             updater: Default::default(),
+            connect: Default::default(),
             data_move: None,
             discord_status: discord::Status::default(),
             saved_config: config,
@@ -1867,7 +1871,7 @@ impl App {
     }
 
     fn session_state(&self) -> session::SessionState {
-        session::SessionState {
+        let mut state = session::SessionState {
             window_size: self.window_size,
             screen: self.screen.clone(),
             queue: self.queue.clone(),
@@ -1885,7 +1889,22 @@ impl App {
             add_only_here: self.add_only_here,
             history_mode: self.history_mode,
             collapsed_sections: self.collapsed_sections.clone(),
+        };
+        // The queue of the device under control is not of this one.
+        if let Some(aside) = self.connect.aside() {
+            state.queue = aside.queue.clone();
+            state.queue_entries = aside.queue_entries.clone();
+            state.queue_index = aside.queue_index;
+            state.current_track = aside.now.clone();
+            state.position_ms = aside.position_ms;
+            state.shuffle = aside.shuffle;
+            state.unshuffled = aside.unshuffled.clone();
+            state.repeat = aside.repeat;
+            state.transport = session::SessionTransport::Paused;
+            state.station = aside.station.clone();
+            state.queue_source = aside.queue_source.clone();
         }
+        state
     }
 
     /// Writes the complete interface state, including the final playback
@@ -1930,6 +1949,8 @@ impl App {
         if self
             .last_session_save
             .is_some_and(|last| last.elapsed() < Duration::from_secs(2))
+            // Already saved, and it doesn't change until the control ends.
+            || self.is_remote_controlling()
         {
             return None;
         }
@@ -2531,6 +2552,9 @@ impl App {
     }
 
     fn update(&mut self, message: Message) -> Task<Message> {
+        if self.goes_to_remote(&message) {
+            return Task::none();
+        }
         // An explicit playback choice takes precedence over a playlist still loading.
         if self.play_after_load.is_some()
             && matches!(
@@ -3982,7 +4006,7 @@ impl App {
                 self.services.engine.reconfigure(self.open_mode(), device);
             }
             Message::LoadLyrics(id) => {
-                if am_applemusic::radio::is_radio(&id) {
+                if am_applemusic::radio::is_radio(&id) || am_connect::protocol::is_elsewhere(&id) {
                     self.lyrics_missing = true;
                     return Task::none();
                 }
@@ -4067,6 +4091,7 @@ impl App {
                 return Task::batch([screen_task, task]);
             }
             Message::Update(message) => return self.update_updater(message),
+            Message::Connect(action) => return self.update_connect(action),
             Message::LastFm(action) => {
                 let task = self.lastfm.update(action);
                 if let Some(text) = self.lastfm.take_feedback() {
@@ -4098,6 +4123,7 @@ impl App {
                     tasks.push(self.apply_engine_event(event));
                 }
                 tasks.extend(self.follow_lastfm());
+                tasks.push(self.poll_connect());
                 self.sync_preloader();
                 self.follow_diagnostics();
                 tasks.extend(self.follow_library_rules());
@@ -4683,6 +4709,11 @@ impl App {
     /// The returned task must be spawned by the caller: dropping it would leave the
     /// UI on the next track while the engine keeps playing the old one (or nothing).
     fn apply_engine_event(&mut self, event: Event) -> Task<Message> {
+        // The player shows another device: what is left of the song that was
+        // here must not change it.
+        if self.is_remote_controlling() {
+            return Task::none();
+        }
         // While a saved track is being restored, early engine events must not
         // replace its position or transport. SeekCompleted is the confirmation
         // emitted by the engine's atomic resume operation.
@@ -4931,6 +4962,9 @@ impl App {
     }
 
     fn play_with_end_reason(&mut self, track: Track, end_reason_type: u8) -> Task<Message> {
+        if self.is_remote_controlling() {
+            return self.play_tracks(vec![track], 0);
+        }
         // Any explicit play action supersedes a startup restore.
         self.cancel_restore();
         let end_reason_type = if self.transport == Transport::Ended {

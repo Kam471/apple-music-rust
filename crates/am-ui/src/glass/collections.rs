@@ -364,7 +364,7 @@ impl GlassApp {
             ui.ctx.request_repaint();
         }
         let upcoming = match queued {
-            Some(index) => index > app.queue_index() && app.queue_key(index).is_some(),
+            Some(index) => app.queue_key(index).is_some() && app.can_remove_queue_row(index),
             None => app
                 .queue()
                 .iter()
