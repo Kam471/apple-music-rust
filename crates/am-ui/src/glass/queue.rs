@@ -11,6 +11,7 @@ use crate::theme::{colors, spacing, Metrics};
 use crate::track_drag::{insertion, line_y, TrackDrag, SLOP};
 use crate::{widgets, App, Message, Repeat, Screen};
 
+mod edit;
 mod sidebar;
 pub(super) use sidebar::Sidebar;
 
@@ -174,14 +175,12 @@ impl GlassApp {
         let upcoming = app.upcoming();
         let chosen = app.chosen_upcoming();
         // Beside the first title, whichever it is.
-        if !upcoming.is_empty() {
-            let line = rect(ui.next_pos().x, ui.next_pos().y, ui.available_width(), 28.0);
-            self.clear_button(ui, app, line);
-        }
+        let line = rect(ui.next_pos().x, ui.next_pos().y, ui.available_width(), 28.0);
+        let buttons = self.queue_actions(ui, app, line);
         if chosen > 0 {
             let songs = &upcoming[..chosen];
             let from = source(app, songs).map(|name| fill("From {0}", &[&name]));
-            heading(ui, tr("Keep Listening"), from.as_deref(), app.dark);
+            heading(ui, tr("Keep Listening"), from.as_deref(), app.dark, buttons);
             self.queue_rows(ui, app, 0, songs);
             ui.space(spacing::LG);
         }
@@ -191,7 +190,13 @@ impl GlassApp {
             } else {
                 tr("They go on by themselves after this song")
             };
-            heading(ui, tr("Similar Songs"), Some(after), app.dark);
+            heading(
+                ui,
+                tr("Similar Songs"),
+                Some(after),
+                app.dark,
+                if chosen == 0 { buttons } else { 0.0 },
+            );
             self.queue_rows(ui, app, chosen, &upcoming[chosen..]);
         } else if upcoming.is_empty() {
             let (title, text) = if app.repeat != Repeat::Off {
@@ -215,17 +220,41 @@ impl GlassApp {
                     tr("Turn on ∞ to go on with similar songs"),
                 )
             };
-            heading(ui, title, Some(text), app.dark);
+            heading(ui, title, Some(text), app.dark, buttons);
         }
         self.drop_queued(ui, app);
     }
 
-    /// Empties the queue, at the right end of `line`.
-    fn clear_button(&mut self, ui: &mut Ui, app: &App, line: Rect) {
+    /// Returns the width to leave free at the end of the first heading.
+    fn queue_actions(&mut self, ui: &mut Ui, app: &App, line: Rect) -> f32 {
+        let mut reserved = 0.0;
+        if !app.queue_history.is_empty() {
+            for redo in [false, true] {
+                let x = line.max.x - if redo { 34.0 } else { 72.0 };
+                let button = rect(x, line.min.y - 2.0, 34.0, line.height());
+                self.queue_edit_button(
+                    ui,
+                    app.queue_history.command(redo),
+                    redo,
+                    button,
+                    None,
+                    1.0,
+                );
+            }
+            reserved = 78.0;
+        }
+        if app.upcoming().is_empty() {
+            return reserved;
+        }
         let style = TextStyle::new(13.5).weight(Weight::Semibold);
         let text = ui.layout_text(tr("Clear"), &style);
         let width = text.size.x + 24.0;
-        let pill = rect(line.max.x - width, line.min.y - 2.0, width, line.height());
+        let pill = rect(
+            line.max.x - reserved - width,
+            line.min.y - 2.0,
+            width,
+            line.height(),
+        );
         let id = ui.make_id("queue-clear");
         let response = ui.interact(id, pill, Sense::Click);
         queue_focus(ui, id);
@@ -251,6 +280,7 @@ impl GlassApp {
             self.track_drag = None;
             self.send(Message::QueueClear);
         }
+        reserved + width + 8.0
     }
 
     /// The play modes, as wide as the list.
@@ -582,11 +612,15 @@ fn source(app: &App, songs: &[am_core::Track]) -> Option<String> {
     })
 }
 
-fn heading(ui: &mut Ui, title: &str, subtitle: Option<&str>, dark: bool) {
+fn heading(ui: &mut Ui, title: &str, subtitle: Option<&str>, dark: bool, reserved: f32) {
     let width = ui.available_width();
     let area = ui.allocate(vec2(width, if subtitle.is_some() { 56.0 } else { 36.0 }));
     let ink = colors::label(dark);
-    widgets::text(ui, area.min, title, 18.0, Weight::Bold, ink);
+    let style = TextStyle::new(18.0)
+        .weight(Weight::Bold)
+        .truncate((width - reserved).max(0.0));
+    let title = ui.layout_text(title, &style);
+    ui.painter().text(area.min, &title, ink);
     if let Some(subtitle) = subtitle {
         let subtitle = widgets::fitted(subtitle, width, 14.0);
         let at = area.min + vec2(0.0, 25.0);

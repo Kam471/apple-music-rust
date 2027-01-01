@@ -299,11 +299,12 @@ impl App {
         let wait = wait.max(self.loading.pause(Instant::now()));
         let keys = self.services.key_source.clone();
         let ram_cache = self.services.ram_cache.clone();
-        let format = self.config().apple_music.format;
+        let preload_context = self.preload_context();
+        let format = preload_context.format();
         let slot = SourceSlot::new();
         let source = slot.clone();
         let id = track.id.0.clone();
-        let preloaded = self.preloader.take_for_playback(&id, format);
+        let preloaded = self.preloader.take_for_playback(&id, &preload_context);
         let opened = async move {
             if !wait.is_zero() {
                 tokio::time::sleep(wait).await;
