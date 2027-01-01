@@ -487,8 +487,43 @@ fn open_dialog(title: &str, extensions: &[&str]) -> Option<PathBuf> {
     Some(std::ffi::OsString::from_wide(&file[..length]).into())
 }
 
+/// Android Storage Access Framework document picker via `MainActivity`.
+#[cfg(target_os = "android")]
+fn open_dialog(_title: &str, _extensions: &[&str]) -> Option<PathBuf> {
+    use jni::objects::{JObject, JString, JValue};
+    use jni::JavaVM;
+
+    let (vm_ptr, act_ptr) = am_platform::android_activity()?;
+    let vm = unsafe { JavaVM::from_raw(vm_ptr.cast()) }.ok()?;
+    let mut env = vm.attach_current_thread().ok()?;
+    let activity = unsafe { JObject::from_raw(act_ptr.cast()) };
+    let mime = env.new_string("*/*").ok()?;
+    let result = env
+        .call_method(
+            &activity,
+            "pickFile",
+            "(Ljava/lang/String;)Ljava/lang/String;",
+            &[JValue::Object(&mime)],
+        )
+        .map_err(|_| {
+            let _ = env.exception_clear();
+        })
+        .ok()?;
+    let obj = result.l().ok()?;
+    if obj.is_null() {
+        return None;
+    }
+    let jstr = JString::from(obj);
+    let path: String = env.get_string(&jstr).ok()?.into();
+    if path.is_empty() {
+        None
+    } else {
+        Some(PathBuf::from(path))
+    }
+}
+
 /// Elsewhere the path is typed or the file is dropped on the window.
-#[cfg(not(any(windows, target_os = "linux")))]
+#[cfg(not(any(windows, target_os = "linux", target_os = "android")))]
 fn open_dialog(_title: &str, _extensions: &[&str]) -> Option<PathBuf> {
     None
 }

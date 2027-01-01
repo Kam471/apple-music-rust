@@ -282,6 +282,16 @@ impl GlassApp {
             return;
         };
         let screen = ctx.screen;
+        #[cfg(target_os = "android")]
+        if ctx.input.released
+            && ctx.input.pointer.is_some_and(|p| {
+                let delta = p - ctx.input.press_origin;
+                delta.y > 80.0 && delta.y > delta.x.abs() * 1.5
+            })
+        {
+            self.big_player.open = false;
+        }
+
         let area = screen.translate(vec2(0.0, screen.height() * (1.0 - shown)));
         let playing = app.transport == am_audio::Transport::Playing;
         let moving = !ctx.theme.reduce_motion;
@@ -425,7 +435,9 @@ impl GlassApp {
         } else {
             tr("Full Screen")
         };
-        if round_button(ui, buttons - vec2(40.0, 0.0), Icon::ChevronsUpDown, name) {
+        if !cfg!(target_os = "android")
+            && round_button(ui, buttons - vec2(40.0, 0.0), Icon::ChevronsUpDown, name)
+        {
             if full {
                 self.leave_full_screen(ui.ctx);
             } else {
@@ -433,10 +445,36 @@ impl GlassApp {
                 ui.ctx.request_repaint();
             }
         }
-        let options = buttons - vec2(if queue_button { 120.0 } else { 80.0 }, 0.0);
+        #[cfg(target_os = "android")]
+        for (offset, icon, label, page) in [
+            (40.0, Icon::Layers, "Queue", crate::Screen::Queue),
+            (80.0, Icon::Music, "Lyrics", crate::Screen::Lyrics),
+        ] {
+            if round_button(ui, buttons - vec2(offset, 0.0), icon, tr(label)) {
+                self.big_player.open = false;
+                self.send(Message::Navigate(page));
+            }
+        }
+        let options = buttons
+            - vec2(
+                if queue_button || cfg!(target_os = "android") {
+                    120.0
+                } else {
+                    80.0
+                },
+                0.0,
+            );
         if round_button(ui, options, Icon::Sliders, tr("Customize the Player")) {
             ui.ctx.toggle_popup(options_id());
         }
+        #[cfg(target_os = "android")]
+        ui.row_in_rect(
+            "phone-player-effects",
+            rect(buttons.x - 176.0, buttons.y - 22.0, 44.0, 44.0),
+            |ui| {
+                self.effects_button(ui, app, "phone-immersive");
+            },
+        );
         self.immersive_bar(ctx, app, bar, show);
         let width = 372.0_f32.min(area.width() - 32.0);
         // As dark as the bar: the words are white, and the video may not be.

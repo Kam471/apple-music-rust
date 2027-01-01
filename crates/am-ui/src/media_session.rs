@@ -287,10 +287,35 @@ pub(crate) fn sync(app: &App) {
     macos::sync(Shown::of(app));
 }
 
-#[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
+#[cfg(target_os = "android")]
+#[path = "media_session_android.rs"]
+pub mod android;
+
+#[cfg(target_os = "android")]
+pub(crate) fn install(window: &Window, send: impl Fn(Message) + Send + Sync + 'static) {
+    android::install(window, send);
+}
+
+/// Tells the system what `app` is doing, when that changed.
+#[cfg(target_os = "android")]
+pub(crate) fn sync(app: &App) {
+    android::sync_app(app);
+}
+
+#[cfg(not(any(
+    windows,
+    target_os = "linux",
+    target_os = "macos",
+    target_os = "android"
+)))]
 pub(crate) fn install(_window: &Window, _send: impl Fn(Message) + Send + Sync + 'static) {}
 
-#[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
+#[cfg(not(any(
+    windows,
+    target_os = "linux",
+    target_os = "macos",
+    target_os = "android"
+)))]
 pub(crate) fn sync(app: &App) {
     // Nobody to tell.
     let _ = Shown::of(app).map(|shown| shown.follows(&Shown::default(), 0));
