@@ -372,6 +372,14 @@ impl GlassApp {
         }
         if playable
             && ui
+                .add(MenuItem::new(tr("Play Next")).icon(Icon::Forward))
+                .clicked()
+        {
+            self.send(Message::QueueAddFirst(track.clone()));
+            close(ui);
+        }
+        if playable
+            && ui
                 .add(
                     MenuItem::new(tr("Add to Queue"))
                         .icon(Icon::Layers)

@@ -124,7 +124,15 @@ pub(super) fn row<R>(
     } else {
         tall.max(CONTROL)
     } + PAD.y * 2.0;
-    browser::target(ui, title, rect(start.x, start.y, width, height));
+    let whole = rect(start.x, start.y, width, height);
+    browser::target(ui, title, whole);
+    // With a remote the row its control is in stands out as a whole.
+    let chosen = ui.ctx.focus_rect().map(|at| at.center());
+    if ui.ctx.remote && chosen.is_some_and(|at| whole.contains(at)) {
+        let wash = whole.expand2(vec2(-5.0, -3.0));
+        ui.painter()
+            .fill(wash, Corner::Radius(10.0), ink.alpha(0.10));
+    }
     let mut at = start + PAD;
     if !below {
         at.y = start.y + (height - tall) * 0.5;
@@ -1065,7 +1073,10 @@ impl GlassApp {
             let start = ui.next_pos();
             let place = rect(start.x, start.y, width - VALUE, CONTROL);
             let moved = ui.in_rect("fade", place, |ui| {
-                let slider = Slider::new(&mut value, least..=most).width(width - VALUE);
+                // The length is in whole seconds, so a smaller press would be lost.
+                let slider = Slider::new(&mut value, least..=most)
+                    .key_step(1.0)
+                    .width(width - VALUE);
                 ui.add(slider).changed()
             });
             let value = value.round();

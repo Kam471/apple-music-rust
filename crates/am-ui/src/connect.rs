@@ -630,6 +630,7 @@ impl App {
     }
 
     fn clear_shown(&mut self) {
+        self.saved_queues.close();
         self.queue_history.clear();
         self.queue.clear();
         self.queue_entries = Default::default();
