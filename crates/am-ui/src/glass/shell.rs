@@ -944,6 +944,11 @@ impl GlassApp {
         if let Some(window) = self.window {
             window.set_frame(corner_radius(corners), system);
         }
+        ctx.window_corner = shown_corner_radius(
+            corners,
+            system,
+            self.window_maximized || self.fills_screen() || self.video.full,
+        );
         if system != (self.window_buttons == WindowButtons::System) {
             ctx.set_window_decorations(system);
         }
@@ -1056,6 +1061,16 @@ pub(super) fn corner_radius(corners: Corners) -> u32 {
         Corners::Round => 14,
         Corners::Soft => 8,
         Corners::Square => 0,
+    }
+}
+
+/// Radius the Linux window actually draws. Windows clips with a region
+/// instead, and a filled or system-framed window stays square.
+pub(super) fn shown_corner_radius(corners: Corners, system: bool, filled: bool) -> f32 {
+    if !cfg!(target_os = "linux") || system || filled {
+        0.0
+    } else {
+        corner_radius(corners) as f32
     }
 }
 
@@ -1198,6 +1213,27 @@ fn caption_buttons(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn window_corner_radius_matches_the_setting() {
+        assert_eq!(corner_radius(Corners::Round), 14);
+        assert_eq!(corner_radius(Corners::Soft), 8);
+        assert_eq!(corner_radius(Corners::Square), 0);
+    }
+
+    #[test]
+    fn linux_rounds_the_window_unless_it_fills_the_screen() {
+        let round = shown_corner_radius(Corners::Round, false, false);
+        if cfg!(target_os = "linux") {
+            assert_eq!(round, 14.0);
+            assert_eq!(shown_corner_radius(Corners::Soft, false, false), 8.0);
+            assert_eq!(shown_corner_radius(Corners::Square, false, false), 0.0);
+            assert_eq!(shown_corner_radius(Corners::Round, true, false), 0.0);
+            assert_eq!(shown_corner_radius(Corners::Round, false, true), 0.0);
+        } else {
+            assert_eq!(round, 0.0);
+        }
+    }
 
     #[test]
     fn nested_folder_members_share_one_lazy_lookup() {
