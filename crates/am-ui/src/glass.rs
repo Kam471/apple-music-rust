@@ -2213,6 +2213,9 @@ impl AppTrait for GlassApp {
         if self.track_drag.is_some() || self.queue_sidebar.carrying() {
             ctx.cursor = rust_glass::context::Cursor::Grab;
         }
+        if self.draw_saved_queues(ctx, &app) {
+            return;
+        }
         drop(app);
         let confirming_playlist_delete = self.draw_confirmation(ctx)
             | self.draw_playlist_deletion_confirmation(ctx)

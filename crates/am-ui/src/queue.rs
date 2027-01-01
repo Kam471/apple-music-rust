@@ -108,6 +108,7 @@ impl App {
     /// Number a newly received queue as a replacement. A late menu action
     /// from the previous snapshot must not use the same index in this one.
     pub(crate) fn number_received_queue(&mut self) {
+        self.saved_queues.close();
         self.queue_history.clear();
         self.queue_entries.replace(self.queue.len());
         if self.unshuffled.is_some() {
@@ -222,6 +223,42 @@ impl App {
         let wanted = wanted.choose(&mut rand::thread_rng());
         let start = wanted.copied().unwrap_or(0);
         self.play_tracks(tracks, start)
+    }
+
+    /// Stage an empty player without loading a source. A song playing on
+    /// its own must keep its place ahead of the first addition.
+    pub(super) fn add_saved_queue(&mut self, tracks: Vec<Track>) {
+        if self.is_remote_controlling() || tracks.is_empty() {
+            return;
+        }
+        if self.queue.is_empty() {
+            self.queue_index = 0;
+            self.unshuffled = None;
+            self.queue_history.clear();
+            if let Some(playing) = &self.now {
+                self.queue.push(playing.clone());
+            } else {
+                self.queue = tracks;
+                self.queue_entries.replace(self.queue.len());
+                self.now = self.queue.first().cloned();
+                self.duration_ms = self.now.as_ref().and_then(|song| song.duration_ms);
+                self.position_ms = 0;
+                self.transport = am_audio::Transport::Idle;
+                self.queue_source = None;
+                self.station = None;
+                if self.shuffle {
+                    self.queue_entries.remember();
+                    self.unshuffled = Some(self.queue.clone());
+                }
+                return;
+            }
+            self.queue_entries.replace(self.queue.len());
+            if self.shuffle {
+                self.queue_entries.remember();
+                self.unshuffled = Some(self.queue.clone());
+            }
+        }
+        self.enqueue(tracks);
     }
 
     pub(crate) fn enqueue(&mut self, tracks: Vec<Track>) {
