@@ -727,7 +727,7 @@ impl GlassApp {
             };
             let y = first + row as f32 * ROW;
             let area = place(rect(-5.0, y - 4.0, WIDTH, ROW - 1.0));
-            let id = ui.make_id(("queue-row", index, track.id.0.as_str()));
+            let id = super::queue::row_id(ui, app, "queue-row", index);
             let response = ui.interact(id, column.bounds(area), Sense::Click);
             ui.ctx.access_label(response.id, &track.title);
             // The card shades the first row, and the last one fades away.
@@ -762,7 +762,7 @@ impl GlassApp {
                 tilted_text(ui, column, text, at, room, &style, color);
             }
             if response.clicked {
-                self.send(Message::PlayQueued(index));
+                self.send(app.play_queue_row(index));
             }
             if response.secondary_clicked || ui.ctx.popup_open(response.id.with("ctx")) {
                 self.track_menu_at(ui, &response, track, app, Some(index));
@@ -1134,7 +1134,8 @@ impl GlassApp {
                     continue;
                 }
             }
-            let response = ui.interact(ui.make_id(("cover-flow", index)), hit, Sense::Click);
+            let id = super::queue::row_id(ui, app, "cover-flow", index);
+            let response = ui.interact(id, hit, Sense::Click);
             if compact {
                 // A wider player can already expose this song in the side queue.
                 if let Some(node) =
@@ -1151,7 +1152,7 @@ impl GlassApp {
                 if response.focused {
                     ui.ctx.input.take_key(rust_glass::input::Key::Space);
                 }
-                self.send(Message::PlayQueued(index));
+                self.send(app.play_queue_row(index));
             }
         }
         if compact {
