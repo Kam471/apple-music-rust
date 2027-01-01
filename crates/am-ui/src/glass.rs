@@ -2649,6 +2649,7 @@ pub(crate) mod preview_tests {
     mod golden_look;
     mod lyrics_still;
     mod mini;
+    mod mixing_pace;
     mod narrow_player;
     mod preferences;
     mod selected_label;
