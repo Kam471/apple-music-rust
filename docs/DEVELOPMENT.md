@@ -395,6 +395,7 @@ am-core and am-config are used everywhere
 | `am-applemusic` | catalogue client, HLS manifests, streaming, lyrics, artwork |
 | `am-cloudsync` | library sync and uploads |
 | `am-output` | devices: WASAPI, ALSA and CPAL |
+| `am-airplay` | finding AirPlay receivers and sending them sound (AirPlay 2, one at a time) |
 | `am-audio` | decoders, ring buffer, transport, equalizer, effects |
 | `am-analysis` | tempo, beats, key, energy, loudness, structure |
 | `am-automix` | chooses how two songs join, and renders it |
