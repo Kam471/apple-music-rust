@@ -113,7 +113,7 @@ async fn connect() -> io::Result<tokio::net::UnixStream> {
     use std::path::PathBuf;
     let dirs = ["XDG_RUNTIME_DIR", "TMPDIR", "TMP", "TEMP"]
         .into_iter()
-        .filter_map(std::env::var_os)
+        .flat_map(|name| socket_directories(name, std::env::var_os(name)))
         .map(PathBuf::from)
         .chain([PathBuf::from("/tmp")]);
     for dir in dirs.filter(|dir| dir.is_absolute()) {
@@ -293,4 +293,24 @@ async fn session(
             }
         }
     }
+}
+
+/// Keep native Discord first. The Linux Flatpak has a private runtime
+/// directory under XDG_RUNTIME_DIR, never under the temporary fallbacks.
+#[cfg(unix)]
+fn socket_directories(
+    name: &str,
+    value: Option<std::ffi::OsString>,
+) -> impl Iterator<Item = std::ffi::OsString> {
+    use std::path::Path;
+    let flatpak = if cfg!(target_os = "linux") && name == "XDG_RUNTIME_DIR" {
+        value
+            .as_deref()
+            .map(Path::new)
+            .filter(|root| root.is_absolute())
+            .map(|root| root.join("app/com.discordapp.Discord").into_os_string())
+    } else {
+        None
+    };
+    value.into_iter().chain(flatpak)
 }

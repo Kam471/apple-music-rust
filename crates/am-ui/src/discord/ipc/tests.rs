@@ -132,6 +132,30 @@ fn an_invalid_badge_retries_once_and_a_clear_takes_priority() {
     assert!(cleared.is_none());
 }
 
+#[cfg(unix)]
+#[test]
+fn discord_flatpak_follows_only_the_native_linux_runtime_directory() {
+    use std::path::PathBuf;
+    let dirs = |key, value: Option<&str>| {
+        socket_directories(key, value.map(Into::into))
+            .map(PathBuf::from)
+            .filter(|p| p.is_absolute())
+            .collect::<Vec<_>>()
+    };
+    let native = PathBuf::from("/run/user/1234");
+    let mut expected = vec![native.clone()];
+    if cfg!(target_os = "linux") {
+        expected.push(native.join("app/com.discordapp.Discord"));
+    }
+    assert_eq!(dirs("XDG_RUNTIME_DIR", Some("/run/user/1234")), expected);
+    for key in ["TMPDIR", "TMP", "TEMP"] {
+        assert_eq!(dirs(key, Some("/tmp")), [PathBuf::from("/tmp")]);
+    }
+    for bad in [None, Some(""), Some("relative")] {
+        assert!(dirs("XDG_RUNTIME_DIR", bad).is_empty());
+    }
+}
+
 #[tokio::test]
 async fn invalid_frames_are_bounded() {
     let (mut local, mut peer) = duplex(32);
