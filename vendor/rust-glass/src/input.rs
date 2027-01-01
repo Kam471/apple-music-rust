@@ -74,6 +74,7 @@ pub enum Event {
     PointerCancel,
     /// The secondary button went down.
     SecondaryDown,
+    #[cfg(any(target_os = "windows", test))]
     /// The middle button went down (`true`) or up (`false`) on Windows.
     Middle(bool),
     /// A button on the side of the mouse went down.
@@ -111,6 +112,7 @@ pub struct Preedit {
     pub cursor: Option<(usize, usize)>,
 }
 
+#[cfg(any(target_os = "windows", test))]
 /// A click latches vertical scrolling. Dragging before release makes it
 /// temporary. Only a scroll area can claim the gesture.
 #[derive(Clone, Copy, Debug)]
@@ -137,7 +139,9 @@ pub struct Input {
     pub released: bool,
     /// The secondary button went down this frame.
     pub secondary_clicked: bool,
+    #[cfg(any(target_os = "windows", test))]
     pub(crate) middle: Option<Middle>,
+    #[cfg(any(target_os = "windows", test))]
     /// Keep a held Escape that dismissed scrolling from also invoking Back.
     middle_escape: bool,
     /// The button on the side of the mouse that went down this frame.
@@ -196,6 +200,7 @@ impl Input {
             self.down = false;
         }
         for e in events {
+            #[cfg(any(target_os = "windows", test))]
             if let Some(m) = &mut self.middle {
                 match e {
                     Event::PointerMoved(p) => m.dragged |= m.held && (p.y - m.origin.y).abs() > SLOP,
@@ -252,6 +257,7 @@ impl Input {
                     }
                 }
                 Event::PointerCancel => self.cancel(),
+                #[cfg(any(target_os = "windows", test))]
                 Event::Middle(true) if self.focused && !self.down && !self.pressed && self.preedit.is_none() => {
                     self.touch = false;
                     self.last_press = -10.0;
@@ -263,15 +269,20 @@ impl Input {
                         dragged: false,
                     });
                 }
+                #[cfg(any(target_os = "windows", test))]
                 Event::Middle(_) => {}
                 Event::SecondaryDown => self.secondary_clicked = true,
                 Event::SideDown(button) => self.side = Some(*button),
                 Event::Scroll(d) => self.scroll += *d,
                 Event::Key(k) => {
-                    self.middle_escape = false;
+                    #[cfg(any(target_os = "windows", test))]
+                    {
+                        self.middle_escape = false;
+                    }
                     self.fresh.push(*k);
                     self.keys.push((*k, self.modifiers));
                 }
+                #[cfg(any(target_os = "windows", test))]
                 Event::KeyRepeat(Key::Escape) if self.middle_escape => {}
                 Event::KeyRepeat(k) => self.keys.push((*k, self.modifiers)),
                 Event::Text(t) => self.text.push_str(t),

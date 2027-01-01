@@ -513,6 +513,7 @@ impl Context {
         self.dt = ((time - self.time) as f32).clamp(0.0, 1.0 / 24.0);
         self.time = time;
         self.frame += 1;
+        #[cfg(any(target_os = "windows", test))]
         if self.input.middle.is_some() && (self.screen.size() != size || self.pixels_per_point != ppp) {
             self.input.middle = None;
         }
@@ -558,8 +559,11 @@ impl Context {
         self.hits.clear();
         self.hovered = None;
         self.scroll_target = [None; 2];
-        // Resolve both axes at the press, not at the moving pointer.
-        if let Some(p) = self.input.middle.map(|m| m.origin).or(self.input.pointer) {
+        let pointer = self.input.pointer;
+        // Resolve both axes at the original press throughout the gesture.
+        #[cfg(any(target_os = "windows", test))]
+        let pointer = self.input.middle.map(|m| m.origin).or(pointer);
+        if let Some(p) = pointer {
             let key = |h: &Hit, i: usize| {
                 let l = &self.layers[h.layer];
                 (l.order, l.z, i)
@@ -609,6 +613,7 @@ impl Context {
                 }
             }
         }
+        #[cfg(any(target_os = "windows", test))]
         if let Some(m) = &mut self.input.middle {
             let target = self.scroll_target[1];
             if target.is_none() || (m.owner.is_some() && m.owner != target)
@@ -705,6 +710,7 @@ impl Context {
     /// Ends the frame but for the draw list, and returns the layers drawn in
     /// it from the bottom up.
     fn finish(&mut self) -> Vec<usize> {
+        #[cfg(any(target_os = "windows", test))]
         if let Some(m) = self.input.middle
             && (!m.seen || self.layers.iter().any(|l| {
                 l.used == self.frame && matches!(l.order, Order::Modal | Order::Popup)
@@ -1541,6 +1547,7 @@ impl Context {
         )
     }
 
+    #[cfg(any(target_os = "windows", test))]
     /// Only a real vertical list can claim this, not a wheel-driven control.
     pub(crate) fn middle_origin(&mut self, id: Id, area: Rect) -> Option<Vec2> {
         let m = self.input.middle.as_mut()?;

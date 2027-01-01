@@ -55,7 +55,11 @@ mod tests {
 
     // A page with a horizontal shelf, and a separately clipped, virtual queue.
     fn frame(ctx: &mut Context, events: &[Event], reset: bool) -> (f32, f32) {
-        ctx.begin_frame(vec2(400., 200.), 1., ctx.time + 1.0 / 60.0, events);
+        timed(ctx, events, reset, 1.0 / 60.0)
+    }
+
+    fn timed(ctx: &mut Context, events: &[Event], reset: bool, dt: f64) -> (f32, f32) {
+        ctx.begin_frame(vec2(400., 200.), 1., ctx.time + dt, events);
         let page = region(ctx, "page", rect(0., 0., 240., 180.), |ui| {
             if reset {
                 set_scroll_offset(ui, "songs", Vec2::ZERO);
@@ -206,6 +210,34 @@ mod tests {
                 ctx.end_frame();
                 assert!(ctx.input.middle.is_none());
             }
+        }
+    }
+
+    #[test]
+    fn speed_follows_elapsed_time_and_relayout_adds_no_distance() {
+        let distance = |hz| {
+            let mut ctx = start(300., 48., true);
+            let moved = [Event::PointerMoved(vec2(300., 120.))];
+            let mut y = 0.;
+            for step in 0..hz {
+                let pointer: &[Event] = if step == 0 { &moved } else { &[] };
+                y = timed(&mut ctx, pointer, false, 1.0 / f64::from(hz)).1;
+            }
+            assert_eq!(timed(&mut ctx, &[], false, 0.).1, y);
+            y
+        };
+        let slow = distance(30);
+        assert!(slow > 0. && (slow - distance(144)).abs() < 1.);
+    }
+
+    #[test]
+    fn changing_window_size_or_display_scale_dismisses_the_marker() {
+        for (size, scale) in [(vec2(460., 200.), 1.), (vec2(400., 200.), 1.5)] {
+            let mut ctx = start(300., 48., true);
+            assert!(ctx.input.middle.is_some());
+            ctx.begin_frame(size, scale, ctx.time + 0.02, &[]);
+            assert!(ctx.input.middle.is_none());
+            ctx.end_frame();
         }
     }
 

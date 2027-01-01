@@ -574,6 +574,7 @@ impl<A: App> Host<A> {
         let suspended = self.suspension_requested();
         if suspended != self.suspended {
             self.suspended = suspended;
+            #[cfg(target_os = "windows")]
             if suspended {
                 self.events.retain(|event| !matches!(event, Event::Middle(_)));
             }
@@ -692,7 +693,10 @@ impl<A: App> Host<A> {
     }
 
     fn suspend_frame(&mut self) {
-        self.ctx.input.middle = None;
+        #[cfg(target_os = "windows")]
+        {
+            self.ctx.input.middle = None;
+        }
         self.redraw = false;
         self.wake_at = None;
         self.next_frame = None;
