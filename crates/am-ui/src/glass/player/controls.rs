@@ -126,7 +126,11 @@ impl GlassApp {
                             }
                             widgets::divider(ui);
                             if ui.add(MenuItem::new(tr("Restore"))).clicked() {
-                                buttons = PlayerButtons::default();
+                                buttons = if !immersive && crate::theme::golden() {
+                                    PlayerButtons::FEW
+                                } else {
+                                    PlayerButtons::default()
+                                };
                             }
                         });
                 });

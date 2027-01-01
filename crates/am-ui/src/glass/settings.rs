@@ -9,8 +9,8 @@ use crate::preferences::Page;
 use crate::update::{Status, UpdateMessage};
 use am_audio::{Limitation, PathReport, Transport};
 use am_config::{
-    Backdrop, Corners, DesignStyle, GlassClarity, ImmersiveConfig, MixLength, Transition,
-    WindowButtons,
+    Backdrop, Corners, DesignStyle, GlassClarity, ImmersiveConfig, InterfaceStyle, MixLength,
+    Transition, WindowButtons,
 };
 use am_core::AudioFormat;
 use rust_glass::prelude::*;
@@ -552,7 +552,8 @@ impl GlassApp {
                 self.send(Message::SetAppearance(looks[index]));
             }
             self.size_setting(ui, config);
-            self.choose_buttons(ui, false, config.ui.player_buttons);
+            self.interface_settings(ui, config);
+            self.choose_buttons(ui, false, config.ui.bar_buttons());
             self.style_settings(ui, config);
             let text = tr("Show artwork beside the album or playlist title in wide windows.");
             if switch(ui, tr("Square Covers"), text, config.ui.square_covers) {
@@ -602,6 +603,19 @@ impl GlassApp {
                 self.send(Message::ToggleSidebarPage(HIDEABLE[index].0));
             }
         });
+    }
+
+    /// The sidebar and the player bar: as they are, or as on macOS 27.
+    fn interface_settings(&mut self, ui: &mut Ui, config: &am_config::Config) {
+        let styles = [InterfaceStyle::Classic, InterfaceStyle::Golden];
+        let on = styles
+            .iter()
+            .position(|style| *style == config.ui.interface);
+        let text = tr("Of the sidebar and the player bar, in wide windows.");
+        let labels = [tr("Classic|layout"), "macOS 27"];
+        if let Some(index) = choice(ui, tr("Layout"), text, on.unwrap_or(0), &labels) {
+            self.send(Message::SetInterface(styles[index]));
+        }
     }
 
     /// The material of the bars and menus, and the frame of the window.

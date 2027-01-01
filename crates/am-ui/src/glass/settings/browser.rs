@@ -133,6 +133,7 @@ fn find(query: &str) -> Vec<Hit> {
             Appearance => &[
                 "Theme",
                 "App Size",
+                "Layout",
                 "Player Controls",
                 "Design",
                 "Transparency",
@@ -239,6 +240,7 @@ fn find(query: &str) -> Vec<Hit> {
                 "Pause Sharing" => "private privacy stop sharing",
                 "Open Settings" => "keyboard shortcuts ctrl command",
                 "App Size" => "scale zoom dpi",
+                "Layout" => "sidebar player bar macos golden interface look",
                 "Design" => "glass frosted solid",
                 "Square Covers" => "album playlist artwork cover art wide header",
                 "Queue in Sidebar" => "up next playing next history side panel dock right",

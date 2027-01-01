@@ -6,7 +6,7 @@
 
 use std::cell::Cell;
 
-use am_config::{DesignStyle, GlassClarity};
+use am_config::{DesignStyle, GlassClarity, InterfaceStyle};
 use rust_glass::prelude::*;
 
 pub mod colors {
@@ -108,11 +108,23 @@ pub mod typography {
 thread_local! {
     /// The style chosen in Settings, for the thread that draws.
     static STYLE: Cell<DesignStyle> = const { Cell::new(DesignStyle::LiquidGlass) };
+    /// The look of the sidebar and of the player bar.
+    static INTERFACE: Cell<InterfaceStyle> = const { Cell::new(InterfaceStyle::Classic) };
 }
 
 /// Draws every material made from now on in this style.
 pub fn set_style(style: DesignStyle) {
     STYLE.set(style);
+}
+
+/// Lays out every frame made from now on in this look.
+pub fn set_interface(style: InterfaceStyle) {
+    INTERFACE.set(style);
+}
+
+/// Whether the sidebar and the player bar follow Music on macOS 27.
+pub fn golden() -> bool {
+    INTERFACE.get() == InterfaceStyle::Golden
 }
 
 pub fn solid() -> bool {
@@ -263,6 +275,15 @@ pub fn lens() -> Material {
 }
 
 /// Width of the sidebar; its separator sits right after it.
+pub fn sidebar_width() -> f32 {
+    if golden() {
+        208.0
+    } else {
+        SIDEBAR_WIDTH
+    }
+}
+
+/// The width of the classic sidebar.
 pub const SIDEBAR_WIDTH: f32 = 240.0;
 
 #[derive(Debug, Clone, Copy)]
@@ -286,17 +307,19 @@ impl Metrics {
         let compact = width < 900.0;
         let sidebar = !compact;
         let content_x = if sidebar {
-            SIDEBAR_WIDTH + 28.0
+            sidebar_width() + 28.0
         } else {
             spacing::XL
         };
         let right = spacing::XL;
         let content_width = (width - content_x - right).max(0.0);
-        let player_height = if compact { 54.0 } else { 72.0 };
+        // The bar of macOS 27 is lower and narrower, and floats higher.
+        let golden = golden() && !compact;
+        let player_height = if compact || golden { 54.0 } else { 72.0 };
         let player_width = if compact {
             (width - 40.0).clamp(0.0, 640.0)
         } else {
-            content_width.min(1040.0)
+            content_width.min(if golden { 700.0 } else { 1040.0 })
         };
         let player_x = if compact {
             (width - player_width) * 0.5
@@ -306,10 +329,17 @@ impl Metrics {
         let player_y = if compact {
             (height - 137.0).max(80.0)
         } else {
-            (height - player_height - spacing::LG).max(80.0)
+            let gap = if golden { spacing::XL } else { spacing::LG };
+            (height - player_height - gap).max(80.0)
         };
         let tab_y = (height - 76.0).max(0.0);
-        let bottom_inset = if compact { 156.0 } else { 120.0 };
+        let bottom_inset = if compact {
+            156.0
+        } else if golden {
+            104.0
+        } else {
+            120.0
+        };
         Self {
             compact,
             sidebar,
