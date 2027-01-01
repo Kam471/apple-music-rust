@@ -40,7 +40,10 @@ pub(in crate::glass) fn button(
     group_ink: Option<Color>,
 ) -> Response {
     let response = ui.allocate_response(vec2(BUTTON, BUTTON), Sense::Click);
-    header_control(ui, &response, Role::Button, name);
+    // A remote has a button of its own to go back with.
+    if !(ui.ctx.remote && icon == Icon::ChevronLeft) {
+        header_control(ui, &response, Role::Button, name);
+    }
     if !response.rect.intersects(&ui.clip) {
         return response;
     }

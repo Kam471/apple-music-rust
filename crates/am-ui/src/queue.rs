@@ -4,13 +4,14 @@ mod entries;
 mod spacing;
 pub use entries::history::Command as EditCommand;
 pub(crate) use entries::history::History;
-pub(crate) use entries::Entries;
+pub(crate) use entries::{Entries, QueuedPlaylist};
 
 use crate::lang::tr;
 use am_connect::RemoteCommand;
 use am_core::Track;
 use rand::seq::SliceRandom;
 use rand::Rng;
+use std::collections::HashSet;
 
 use crate::{App, Message, Repeat, Task};
 
@@ -115,6 +116,7 @@ impl App {
     /// Number a newly received queue as a replacement. A late menu action
     /// from the previous snapshot must not use the same index in this one.
     pub(crate) fn number_received_queue(&mut self) {
+        self.saved_queues.close();
         self.queue_history.clear();
         self.queue_entries.replace(self.queue.len());
         if self.unshuffled.is_some() {
@@ -201,10 +203,12 @@ impl App {
             return Task::none();
         }
         self.skipped = 0;
+        let playlist = self.opened_playlist(&tracks);
         // A normal playlist or album replaces the station continuation.
         self.station = None;
         self.queue_source = None;
         self.queue_entries.replace(tracks.len());
+        self.queue_entries.come_from(playlist);
         self.queue_history.clear();
         self.queue = tracks;
         self.queue_index = start;
@@ -214,6 +218,42 @@ impl App {
         }
         let track = self.queue[self.queue_index].clone();
         self.play(track)
+    }
+
+    /// The playlist on screen, if `tracks` are songs of it and Apple knows it.
+    fn opened_playlist(&self, tracks: &[Track]) -> Option<QueuedPlaylist> {
+        let crate::Screen::Playlist(page) = &self.screen else {
+            return None;
+        };
+        if self
+            .detail_owner
+            .as_ref()
+            .is_some_and(|owner| owner != page)
+        {
+            return None;
+        }
+        let id = if page.starts_with("db:") {
+            let linked = self
+                .local_playlists
+                .iter()
+                .find(|playlist| crate::collections::local_playlist_id(playlist.id) == *page);
+            linked?.apple_id.clone()?
+        } else {
+            page.clone()
+        };
+        // Another list can be played from beside the page.
+        let songs: HashSet<&str> = self.detail_tracks.iter().map(|t| t.id.as_str()).collect();
+        if !tracks.iter().all(|track| songs.contains(track.id.as_str())) {
+            return None;
+        }
+        let shown = self.detail_playlist.as_ref();
+        Some(QueuedPlaylist {
+            id,
+            global: shown.and_then(|playlist| playlist.share_id.clone()),
+            title: self.detail_title.clone(),
+            artwork: self.detail_artwork.clone(),
+            keys: Vec::new(),
+        })
     }
 
     /// Turns shuffle on and plays `tracks`, beginning anywhere.
@@ -230,6 +270,42 @@ impl App {
         let wanted = wanted.choose(&mut rand::thread_rng());
         let start = wanted.copied().unwrap_or(0);
         self.play_tracks(tracks, start)
+    }
+
+    /// Stage an empty player without loading a source. A song playing on
+    /// its own must keep its place ahead of the first addition.
+    pub(super) fn add_saved_queue(&mut self, tracks: Vec<Track>) {
+        if self.is_remote_controlling() || tracks.is_empty() {
+            return;
+        }
+        if self.queue.is_empty() {
+            self.queue_index = 0;
+            self.unshuffled = None;
+            self.queue_history.clear();
+            if let Some(playing) = &self.now {
+                self.queue.push(playing.clone());
+            } else {
+                self.queue = tracks;
+                self.queue_entries.replace(self.queue.len());
+                self.now = self.queue.first().cloned();
+                self.duration_ms = self.now.as_ref().and_then(|song| song.duration_ms);
+                self.position_ms = 0;
+                self.transport = am_audio::Transport::Idle;
+                self.queue_source = None;
+                self.station = None;
+                if self.shuffle {
+                    self.queue_entries.remember();
+                    self.unshuffled = Some(self.queue.clone());
+                }
+                return;
+            }
+            self.queue_entries.replace(self.queue.len());
+            if self.shuffle {
+                self.queue_entries.remember();
+                self.unshuffled = Some(self.queue.clone());
+            }
+        }
+        self.enqueue(tracks);
     }
 
     pub(crate) fn enqueue(&mut self, tracks: Vec<Track>) {
