@@ -84,8 +84,8 @@ pub(crate) use collections::{
     local_playlist_id, Collections, CreatedPlaylist, NewPlaylist, NewPlaylistMessage,
 };
 pub(crate) use playlist_cover::CoverMessage;
-pub use session::HistoryMode;
 pub use session::SidebarSection;
+pub use session::{HistoryLimit, HistoryMode};
 pub use settings::{Listening, ListeningReport, Storage};
 
 pub use task::Task;
@@ -788,6 +788,7 @@ pub enum Message {
     ClearCovers,
     OpenLogs,
     SetHistoryMode(HistoryMode),
+    SetHistoryLimit(HistoryLimit),
     ClearHistory,
     LoadListening,
     PlayHighlights(u64),
@@ -1535,6 +1536,8 @@ pub struct App {
     played: Vec<Track>,
     recent: collections::History,
     local_playlists: Vec<am_db::Playlist>,
+    /// The library generation that supplied the local playlist links.
+    local_playlist_generation: u64,
     smart: smart_playlists::Playlists,
     /// Visible account playlist ID to the local copy made at creation.
     playlist_links: HashMap<String, i64>,
@@ -1851,8 +1854,9 @@ impl App {
             account_favourites_complete: false,
             favourite_ids: HashSet::new(),
             played: Vec::new(),
-            recent: Default::default(),
+            recent: collections::History::with_limit(session.history_limit),
             local_playlists: Vec::new(),
+            local_playlist_generation: 0,
             smart,
             playlist_links: HashMap::new(),
             removal_pending: HashSet::new(),
@@ -1937,6 +1941,7 @@ impl App {
             queue_source: self.queue_source.clone(),
             add_only_here: self.add_only_here,
             history_mode: self.history_mode,
+            history_limit: self.recent.limit(),
             collapsed_sections: self.collapsed_sections.clone(),
         };
         // The queue of the device under control is not of this one.
@@ -1984,6 +1989,7 @@ impl App {
             && state.repeat == self.repeat
             && state.add_only_here == self.add_only_here
             && state.history_mode == self.history_mode
+            && state.history_limit == self.recent.limit()
             && state.queue_source == self.queue_source
             && state.current_track == self.now
             && state.station == self.station
@@ -4266,6 +4272,7 @@ impl App {
             | Message::StorageMeasured(_)
             | Message::ClearCovers
             | Message::OpenLogs
+            | Message::SetHistoryLimit(_)
             | Message::ClearHistory
             | Message::LoadListening
             | Message::PlayHighlights(_)
