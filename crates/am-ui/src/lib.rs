@@ -660,6 +660,12 @@ pub enum Message {
     QueueAddFirst(Track),
     QueueAddRandom(Track),
     QueueRemove(String),
+    RemoveQueueRow(queue::Row),
+    PlayQueueRow(queue::Row),
+    MoveQueueRow {
+        from: queue::Row,
+        to: queue::Row,
+    },
     /// Takes every song to come out of the queue.
     QueueClear,
     /// Opens a playlist draft without changing the active queue.
@@ -3650,10 +3656,33 @@ impl App {
                 self.notify(Icon::Check, status);
             }
             Message::QueueRemove(id) => {
-                if self.remove_upcoming(&id) {
-                    let status = tr("Song removed from the queue").to_string();
-                    self.status = Some(status.clone());
-                    self.notify(Icon::Check, status);
+                self.remove_upcoming(&id);
+            }
+            Message::RemoveQueueRow(row) => {
+                if let Some(index) = row.resolve(&self.queue_entries, self.queue_index) {
+                    self.remove_upcoming_at(index);
+                }
+            }
+            Message::PlayQueueRow(row) => {
+                if let Some(index) = row.resolve(&self.queue_entries, self.queue_index) {
+                    // Immersive shows the whole queue when a standalone
+                    // song is playing. Don't restart a row that just began.
+                    if index == self.queue_index
+                        && self
+                            .now
+                            .as_ref()
+                            .zip(self.queue.get(index))
+                            .is_some_and(|(now, queued)| now.id == queued.id)
+                    {
+                        return Task::none();
+                    }
+                    return self.update(Message::PlayQueued(index));
+                }
+            }
+            Message::MoveQueueRow { from, to } => {
+                let place = |row: queue::Row| row.upcoming(&self.queue_entries, self.queue_index);
+                if let (Some(from), Some(to)) = (place(from), place(to)) {
+                    self.move_upcoming(from, to);
                 }
             }
             Message::QueueToPlaylist => return self.queue_to_playlist(),

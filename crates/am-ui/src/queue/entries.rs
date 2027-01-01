@@ -59,6 +59,10 @@ impl Entries {
         self.current = self.allocate(count).collect();
     }
 
+    pub(super) fn key_at(&self, index: usize) -> Option<u64> {
+        self.current.get(index).copied()
+    }
+
     pub(super) fn aligned(&self, queue: &[Track], original: Option<&[Track]>) -> bool {
         self.current.len() == queue.len()
             && self.original.len() == original.map_or(0, <[Track]>::len)

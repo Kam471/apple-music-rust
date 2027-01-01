@@ -11,6 +11,34 @@ use rand::Rng;
 
 use crate::{App, Message, Repeat, Task};
 
+/// A row can move between drawing a control and dispatching its action.
+/// The key belongs to the occurrence, the indices to that particular frame.
+#[derive(Clone, Copy, Debug)]
+pub struct Row {
+    index: usize,
+    key: u64,
+    current: usize,
+}
+
+impl Row {
+    fn capture(entries: &Entries, index: usize, current: usize) -> Option<Self> {
+        Some(Self {
+            index,
+            key: entries.key_at(index)?,
+            current,
+        })
+    }
+
+    pub(super) fn resolve(self, entries: &Entries, current: usize) -> Option<usize> {
+        (self.current == current && entries.key_at(self.index) == Some(self.key))
+            .then_some(self.index)
+    }
+
+    pub(super) fn upcoming(self, entries: &Entries, current: usize) -> Option<usize> {
+        self.resolve(entries, current)?.checked_sub(current + 1)
+    }
+}
+
 impl Repeat {
     pub(crate) fn label(self) -> &'static str {
         match self {
@@ -58,6 +86,29 @@ pub(crate) fn playable(track: &Track) -> bool {
 }
 
 impl App {
+    /// Number a newly received queue as a replacement. A late menu action
+    /// from the previous snapshot must not use the same index in this one.
+    pub(crate) fn number_received_queue(&mut self) {
+        self.queue_entries.replace(self.queue.len());
+        if self.unshuffled.is_some() {
+            self.queue_entries.remember();
+        }
+    }
+
+    pub(crate) fn queue_key(&self, index: usize) -> Option<u64> {
+        self.queue_entries.key_at(index)
+    }
+
+    pub(crate) fn queue_row(&self, index: usize) -> Option<Row> {
+        Row::capture(&self.queue_entries, index, self.queue_index)
+    }
+
+    pub(crate) fn play_queue_row(&self, index: usize) -> Message {
+        // Static previews populate the track list directly, without entry keys.
+        self.queue_row(index)
+            .map_or(Message::PlayQueued(index), Message::PlayQueueRow)
+    }
+
     fn align_entries(&mut self) {
         let original = self.unshuffled.as_deref();
         if !self.queue_entries.aligned(&self.queue, original) {
@@ -321,13 +372,38 @@ impl App {
         else {
             return false;
         };
-        if self.command_remote(RemoteCommand::Remove { id: id.into() }) {
-            return true;
+        self.remove_upcoming_at(index)
+    }
+
+    /// A remote Remove names a song and acts on the first upcoming copy.
+    /// Never offer that command for a different occurrence.
+    pub(crate) fn can_remove_queue_row(&self, index: usize) -> bool {
+        if index <= self.queue_index || index >= self.queue.len() {
+            return false;
         }
-        self.align_entries();
-        self.queue_entries.remove(index, self.unshuffled.as_mut());
-        self.queue.remove(index);
-        self.sync_preloader();
+        !self.is_remote_controlling()
+            || !self.queue[self.queue_index + 1..index]
+                .iter()
+                .any(|other| other.id == self.queue[index].id)
+    }
+
+    pub(super) fn remove_upcoming_at(&mut self, index: usize) -> bool {
+        if !self.can_remove_queue_row(index) {
+            return false;
+        }
+        if self.is_remote_controlling() {
+            self.command_remote(RemoteCommand::Remove {
+                id: self.queue[index].id.0.clone(),
+            });
+        } else {
+            self.align_entries();
+            self.queue_entries.remove(index, self.unshuffled.as_mut());
+            self.queue.remove(index);
+            self.sync_preloader();
+        }
+        let status = tr("Song removed from the queue").to_string();
+        self.status = Some(status.clone());
+        self.notify(rust_glass::icon::Icon::Check, status);
         true
     }
 
@@ -530,6 +606,56 @@ mod tests {
             assert_eq!(app.now, Some(track(0)));
         }
         app.services.engine.shutdown();
+    }
+
+    #[test]
+    fn removing_a_moved_copy_also_removes_that_copy_from_the_original_order() {
+        let mut original = [0, 1, 2, 1].map(track).to_vec();
+        let mut entries = Entries::default();
+        entries.replace(original.len());
+        entries.remember();
+        let first = entries.key_at(1).unwrap();
+        let second = entries.key_at(3).unwrap();
+        // Bring the last copy ahead of the first. Its menu still means that
+        // occurrence even though the two songs are identical.
+        entries.move_to(3, 1);
+        let row = Row::capture(&entries, 1, 0).unwrap();
+        assert_eq!(row.key, second);
+        let index = row.resolve(&entries, 0).unwrap();
+        entries.remove(index, Some(&mut original));
+        assert_eq!(entries.key_at(1), Some(first));
+        assert_eq!(row.resolve(&entries, 0), None);
+        assert_eq!(entries.restore_order(0), Some(0));
+        assert_eq!(original, [0, 1, 2].map(track));
+        assert_eq!(entries.key_at(1), Some(first));
+    }
+
+    #[test]
+    fn delayed_queue_actions_require_the_same_row_and_playhead() {
+        let mut entries = Entries::default();
+        entries.replace(4);
+        let from = Row::capture(&entries, 1, 0).unwrap();
+        let to = Row::capture(&entries, 3, 0).unwrap();
+        assert_eq!(from.upcoming(&entries, 0), Some(0));
+        assert_eq!(to.upcoming(&entries, 0), Some(2));
+        assert_eq!(from.resolve(&entries, 1), None);
+        assert_eq!(to.upcoming(&entries, 1), None);
+        let playing = Row::capture(&entries, 1, 1).unwrap();
+        assert_eq!(playing.upcoming(&entries, 1), None);
+
+        // Only the destination shifted. The drop must still be rejected.
+        entries.insert(2, None, 1);
+        assert_eq!(from.upcoming(&entries, 0), Some(0));
+        assert_eq!(to.upcoming(&entries, 0), None);
+        entries.insert(1, None, 1);
+        assert_eq!(from.resolve(&entries, 0), None);
+        assert_eq!(entries.key_at(2), Some(from.key));
+
+        // A replacement with the same song IDs and indices gets new keys.
+        let refreshed = Row::capture(&entries, 2, 0).unwrap();
+        entries.replace(6);
+        assert_eq!(refreshed.resolve(&entries, 0), None);
+        assert!(Row::capture(&entries, 6, 0).is_none());
     }
 
     #[test]
