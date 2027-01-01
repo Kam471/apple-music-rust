@@ -4473,6 +4473,7 @@ impl App {
             }
             Message::ConnectWeb(token) => {
                 self.cookie_input = token;
+                self.login_password.clear();
                 self.web_connect = true;
                 self.error = None;
                 return Task::done(Message::ConnectAccount);
@@ -4749,6 +4750,7 @@ impl App {
             Message::LoginCancelled => {
                 self.pending_2fa = None;
                 self.login_code.clear();
+                self.login_password.clear();
             }
             Message::SetLanguage(tag) => return self.set_language(tag),
             Message::LoginCodeSubmit => {
