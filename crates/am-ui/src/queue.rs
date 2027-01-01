@@ -577,6 +577,22 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn the_system_says_which_shuffle_and_repeat_it_wants() {
+        let (mut app, _) = App::new(crate::glass::preview_tests::services().await);
+        app.queue = (0..6).map(track).collect();
+        for on in [true, true, false, false] {
+            drop(app.update(Message::SetShuffle(on)));
+            assert_eq!(app.shuffle, on);
+        }
+        assert_eq!(app.queue, (0..6).map(track).collect::<Vec<_>>());
+        for repeat in [Repeat::One, Repeat::One, Repeat::Off, Repeat::All] {
+            drop(app.update(Message::SetRepeat(repeat)));
+            assert_eq!(app.repeat, repeat);
+        }
+        app.services.engine.shutdown();
+    }
+
+    #[tokio::test]
     async fn clearing_keeps_the_current_song_and_what_was_played() {
         let (mut app, _) = App::new(crate::glass::preview_tests::services().await);
         app.queue = (0..6).map(track).collect();

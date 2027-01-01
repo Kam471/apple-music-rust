@@ -391,9 +391,10 @@ pub enum Screen {
     Account,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Repeat {
+    #[default]
     Off,
     All,
     One,
@@ -723,6 +724,9 @@ pub enum Message {
     SetVolumeStep(f32),
     ToggleSlowNetwork,
     ToggleShuffle,
+    /// Asked for by the system, which says what it wants instead of the next state.
+    SetShuffle(bool),
+    SetRepeat(Repeat),
     PlayShuffled(Vec<Track>),
     CycleRepeat,
     /// Similar songs after the end of the queue.
@@ -3880,6 +3884,15 @@ impl App {
                 self.services.ram_cache.set_enabled(enabled);
             }
             Message::ToggleShuffle => self.toggle_shuffle(),
+            Message::SetShuffle(on) => {
+                if self.shuffle != on {
+                    self.toggle_shuffle();
+                }
+            }
+            Message::SetRepeat(repeat) => {
+                self.repeat = repeat;
+                self.sync_preloader();
+            }
             Message::CycleRepeat => {
                 self.repeat = match self.repeat {
                     Repeat::Off => Repeat::All,

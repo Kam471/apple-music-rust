@@ -163,12 +163,15 @@ async fn the_queue_here_comes_back_after_controlling_another_device() {
 
     // The controls act there and not here.
     a.send(Message::SetVolume(0.5));
-    a.send(Message::ToggleShuffle);
+    a.send(Message::SetShuffle(true));
+    a.send(Message::SetRepeat(Repeat::One));
     a.send(Message::QueueAdd(vec![track(20)]));
     a.send(Message::QueueAddFirst(track(21)));
     a.send(Message::Seek(90_000.0));
     until(&mut [&mut a, &mut b], |s| s[0].app.queue.len() == 4).await;
     until(&mut [&mut a, &mut b], |s| s[0].app.shuffle).await;
+    until(&mut [&mut a, &mut b], |s| s[0].app.repeat == Repeat::One).await;
+    assert_eq!(b.app.repeat, Repeat::One);
     assert_eq!(a.ids(), b.ids());
     assert!(b.app.shuffle);
     assert_eq!((b.app.volume, b.app.position_ms), (0.5, 90_000));
