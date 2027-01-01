@@ -634,8 +634,21 @@ impl AppleClient {
 
     /// One of the signed-in account's own playlists, including every track page.
     pub async fn library_playlist(&self, id: &str) -> Result<PlaylistResource> {
-        let resource = self.library_playlist_first_page(id).await?;
-        self.with_all_playlist_tracks(resource, true).await
+        let mut resource = self.library_playlist_first_page(id).await?;
+        // Edits can send the entire order back to Apple. Never replace it
+        // with a readable prefix, even if the two moved rows are both in it.
+        let mut tracks = resource.track_list().clone();
+        let complete = self.follow_track_pages(&mut tracks, true).await?;
+        if !complete
+            || resource
+                .attributes
+                .track_count
+                .is_some_and(|total| total as usize != tracks.data.len())
+        {
+            return Err(AppleError::IncompleteList);
+        }
+        resource.relationships.tracks = tracks;
+        Ok(resource)
     }
 
     pub(crate) async fn library_playlist_first_page(&self, id: &str) -> Result<PlaylistResource> {
@@ -728,26 +741,33 @@ impl AppleClient {
     /// hundred. A repeated link is ignored rather than spinning forever on a bad proxy.
     async fn fetch_track_pages(
         &self,
-        first: crate::model::ResourceList<SongResource>,
+        mut tracks: crate::model::ResourceList<SongResource>,
         needs_account: bool,
     ) -> Result<crate::model::ResourceList<SongResource>> {
-        let mut result = crate::model::ResourceList {
-            data: first.data,
-            next: None,
-            href: first.href,
-        };
-        let mut next = first.next;
+        self.follow_track_pages(&mut tracks, needs_account).await?;
+        Ok(tracks)
+    }
+
+    /// Browsing can still show the rows received. An edit needs to know
+    /// whether every continuation produced a page and the chain ended.
+    async fn follow_track_pages(
+        &self,
+        tracks: &mut crate::model::ResourceList<SongResource>,
+        needs_account: bool,
+    ) -> Result<bool> {
         let mut seen = HashSet::new();
-        while let Some(path) = next {
+        let mut complete = true;
+        while let Some(path) = tracks.next.take() {
             if !seen.insert(path.clone()) {
                 tracing::warn!(%path, "Apple playlist pagination loop ignored");
-                break;
+                return Ok(false);
             }
             let page = self.playlist_track_page(&path, needs_account).await?;
-            result.data.extend(page.data);
-            next = page.next;
+            complete &= !page.data.is_empty();
+            tracks.data.extend(page.data);
+            tracks.next = page.next;
         }
-        Ok(result)
+        Ok(complete)
     }
 
     /// Personalized recommendations (needs the account cookie).
