@@ -502,3 +502,14 @@ async fn a_finger_opens_the_greeting_at_any_frame_rate() {
         );
     }
 }
+
+#[tokio::test]
+async fn a_sign_in_given_up_leaves_no_password() {
+    let app = preview_app(services().await);
+    let mut app = app.app.lock();
+    for given_up in [Message::LoginCancelled, Message::ConnectWeb(String::new())] {
+        app.login_password = "secret".into();
+        drop(app.update(given_up));
+        assert!(app.login_password.is_empty());
+    }
+}
