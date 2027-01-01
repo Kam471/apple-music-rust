@@ -1867,6 +1867,19 @@ pt Ordem da playlist atualizada
 ko 플레이리스트 순서 업데이트됨
 tr Çalma listesi sırası güncellendi
 
+The playlist changed. The song wasn’t moved.
+it La playlist è cambiata. Il brano non è stato spostato.
+zh-Hans 歌单已更改。歌曲未移动。
+zh-Hant 播放列表已更改。歌曲未移動。
+ja プレイリストが変更されたため、曲は移動されませんでした。
+es La playlist ha cambiado. No se ha movido la canción.
+fr La playlist a changé. Le morceau n’a pas été déplacé.
+de Die Playlist wurde geändert. Der Titel wurde nicht verschoben.
+ru Плейлист изменился. Песня не была перемещена.
+pt A playlist mudou. A música não foi movida.
+ko 플레이리스트가 변경되어 노래가 이동되지 않았습니다.
+tr Çalma listesi değişti. Parça taşınmadı.
+
 Playlist not found on this PC
 it Playlist locale non trovata
 ru Плейлист не найден на этом ПК
