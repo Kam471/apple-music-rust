@@ -263,6 +263,20 @@ pub(crate) struct ImageUpload {
     pub rgba: Vec<u8>,
 }
 
+/// What is typed in a text field.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum TypedKind {
+    /// Anything.
+    #[default]
+    Text = 0,
+    /// An email address.
+    Email = 1,
+    /// A password, never learnt or shown.
+    Password = 2,
+    /// Digits only, such as a code.
+    Number = 3,
+}
+
 /// The state of one window. Every widget reads and writes it.
 ///
 /// [`App::update`](crate::App::update) gets it each frame. Most code reaches
@@ -309,6 +323,8 @@ pub struct Context {
     /// field leaves it empty, which turns the input method off, so it does not
     /// learn the password.
     pub ime_area: Option<Rect>,
+    /// What the focused field is for, which the keyboard of a phone or a TV follows.
+    pub typed_kind: TypedKind,
     next_image: u32,
     /// State by id: the value, and the frame and time it was last used.
     states: HashMap<(Id, TypeId), Stored>,
@@ -337,6 +353,10 @@ pub struct Context {
     /// to open the keyboard drawn on the screen.
     pub screen_keyboard: bool,
     pub(crate) keyboard: Option<crate::remote_keyboard::Keyboard>,
+    /// With a remote, the keyboard of the system is used in place of the one
+    /// drawn here: a phone that controls the TV can type only on that one.
+    pub system_keyboard: bool,
+    pub(crate) system: crate::remote_keyboard::SystemKeyboard,
     /// The keyboard of the remote was closed with its "OK" in this frame.
     pub(crate) keyboard_done: bool,
     /// Where the widgets of this frame are, for [`Self::remote`].
@@ -445,6 +465,7 @@ impl Context {
             uploads: Vec::new(),
             removed_images: Vec::new(),
             ime_area: None,
+            typed_kind: TypedKind::Text,
             next_image: 1,
             states: HashMap::new(),
             retention: 300.0,
@@ -466,6 +487,8 @@ impl Context {
             screen_keyboard: false,
             focus_rects: Vec::new(),
             keyboard: None,
+            system_keyboard: false,
+            system: Default::default(),
             keyboard_done: false,
             focus_list: Vec::new(),
             input_layer: 0,
@@ -529,6 +552,7 @@ impl Context {
         self.repaint_at = None;
         self.hidden = 0;
         self.ime_area = None;
+        self.typed_kind = TypedKind::Text;
         self.reveal_rect = None;
         self.input.begin(events, time);
         self.keyboard_input();
@@ -1328,6 +1352,10 @@ impl Context {
     pub fn set_focus(&mut self, id: Option<Id>) {
         self.focus = id;
         self.focus_seen = true;
+    }
+    /// Whether a widget has the keyboard focus.
+    pub fn anything_focused(&self) -> bool {
+        self.focus.is_some()
     }
     /// Gives keyboard focus to `id` the way the Tab key does: the focus ring
     /// shows, and a scroll area around the widget brings it into view. Use it

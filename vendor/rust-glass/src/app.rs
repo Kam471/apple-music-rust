@@ -264,6 +264,8 @@ struct Live {
     access: accesskit_winit::Adapter,
     /// Caret rectangle given to the input method, `None` while no field has focus.
     ime: Option<Rect>,
+    #[cfg(target_os = "android")]
+    ime_kind: crate::context::TypedKind,
     /// The touch that moves the pointer. Other fingers do nothing.
     finger: Option<u64>,
 }
@@ -393,6 +395,23 @@ static ANDROID_IME_QUEUE: std::sync::Mutex<Vec<AndroidImeInput>> = std::sync::Mu
 static ANDROID_PROXY: std::sync::Mutex<Option<EventLoopProxy<HostEvent>>> =
     std::sync::Mutex::new(None);
 
+/// How many pixels of the bottom of the window the keyboard covers.
+#[cfg(target_os = "android")]
+static ANDROID_KEYBOARD_COVER: std::sync::atomic::AtomicI32 = std::sync::atomic::AtomicI32::new(0);
+
+/// Android showed, hid or resized its keyboard.
+#[cfg(target_os = "android")]
+pub fn android_keyboard_cover(pixels: i32) {
+    ANDROID_KEYBOARD_COVER.store(pixels.max(0), std::sync::atomic::Ordering::Relaxed);
+    if let Some(proxy) = ANDROID_PROXY
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .as_ref()
+    {
+        let _ = proxy.send_event(HostEvent::Wake);
+    }
+}
+
 /// Enqueues committed soft-keyboard text from Android `InputConnection`.
 #[cfg(target_os = "android")]
 pub fn android_commit_text(text: String) {
@@ -446,7 +465,7 @@ pub(crate) fn android_activity() -> Option<(*mut std::ffi::c_void, *mut std::ffi
 }
 
 #[cfg(target_os = "android")]
-fn android_show_keyboard(show: bool) {
+fn android_show_keyboard(show: bool, kind: crate::context::TypedKind) {
     let Some((vm_ptr, act_ptr)) = android_activity() else {
         log::warn!("android_show_keyboard: ANDROID_APP not set");
         return;
@@ -469,8 +488,11 @@ fn android_show_keyboard(show: bool) {
     if let Err(e) = env.call_method(
         &activity,
         "showSoftKeyboard",
-        "(Z)V",
-        &[jni::objects::JValue::Bool(jni::sys::jboolean::from(show))],
+        "(ZI)V",
+        &[
+            jni::objects::JValue::Bool(jni::sys::jboolean::from(show)),
+            jni::objects::JValue::Int(kind as i32),
+        ],
     ) {
         let _ = env.exception_clear();
         log::warn!("android_show_keyboard({show}) JNI error: {e}");
@@ -527,6 +549,7 @@ pub fn run(options: Options, app: impl App + 'static) -> Result<(), String> {
     {
         ctx.remote = tv;
         ctx.screen_keyboard = !tv;
+        ctx.system_keyboard = tv;
     }
     let mut host = Host {
         app,
@@ -777,7 +800,17 @@ impl<A: App> Host<A> {
         self.show_deadline = self.show_pending.then(|| Instant::now() + Duration::from_millis(250));
         let graphics = Some(Graphics::new(&window, o)?);
         let cursor = Cursor::Default;
-        Ok(Live { window, graphics, failed: 0, cursor, access, ime: None, finger: None })
+        Ok(Live {
+            window,
+            graphics,
+            failed: 0,
+            cursor,
+            access,
+            ime: None,
+            #[cfg(target_os = "android")]
+            ime_kind: Default::default(),
+            finger: None,
+        })
     }
 
     /// Replaces a lost graphics device and everything made with it. A driver
@@ -857,6 +890,11 @@ impl<A: App> Host<A> {
         }
         let ppp = live.window.scale_factor() as f32 * self.ctx.zoom;
         let size = vec2(width as f32, height as f32) / ppp;
+        #[cfg(target_os = "android")]
+        if self.ctx.system_keyboard {
+            let pixels = ANDROID_KEYBOARD_COVER.load(std::sync::atomic::Ordering::Relaxed);
+            self.ctx.set_system_cover(pixels as f32 / ppp);
+        }
         let events = std::mem::take(&mut self.events);
         let time = (now - self.start).as_secs_f64();
         run_ui(&mut self.ctx, &mut self.app, &self.info, size, ppp, time, &events);
@@ -881,6 +919,14 @@ impl<A: App> Host<A> {
             let (ctx, title) = (&self.ctx, &self.options.title);
             live.access.update_if_active(|| ctx.access_update(title));
         }
+        // OK on the field again, after the keyboard was closed, or another kind of field.
+        #[cfg(target_os = "android")]
+        if (self.ctx.system.ask || live.ime_kind != self.ctx.typed_kind)
+            && live.ime.is_some()
+            && self.ctx.ime_area.is_some()
+        {
+            android_show_keyboard(true, self.ctx.typed_kind);
+        }
         if live.ime != self.ctx.ime_area {
             match self.ctx.ime_area {
                 Some(r) => {
@@ -888,7 +934,7 @@ impl<A: App> Host<A> {
                         #[cfg(not(target_os = "android"))]
                         live.window.set_ime_allowed(true);
                         #[cfg(target_os = "android")]
-                        android_show_keyboard(true);
+                        android_show_keyboard(true, self.ctx.typed_kind);
                     }
                     live.window.set_ime_cursor_area(
                         LogicalPosition::new(r.min.x, r.min.y),
@@ -899,10 +945,14 @@ impl<A: App> Host<A> {
                     #[cfg(not(target_os = "android"))]
                     live.window.set_ime_allowed(false);
                     #[cfg(target_os = "android")]
-                    android_show_keyboard(false);
+                    android_show_keyboard(false, self.ctx.typed_kind);
                 }
             }
             live.ime = self.ctx.ime_area;
+        }
+        #[cfg(target_os = "android")]
+        {
+            live.ime_kind = self.ctx.typed_kind;
         }
         let ui_done = Instant::now();
         let smooth = |old: f32, new: f32| if old == 0.0 { new } else { old * 0.9 + new * 0.1 };
@@ -1173,7 +1223,10 @@ impl<A: App> ApplicationHandler<HostEvent> for Host<A> {
                     for item in q.drain(..) {
                         match item {
                             AndroidImeInput::Text(t) => self.events.push(Event::Text(t)),
-                            AndroidImeInput::Key(key) => self.events.push(Event::Key(key)),
+                            AndroidImeInput::Key(key) => {
+                                self.ctx.system.done |= self.ctx.system_keyboard && key == Key::Enter;
+                                self.events.push(Event::Key(key));
+                            }
                         }
                     }
                 }
