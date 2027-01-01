@@ -469,6 +469,8 @@ struct GlassApp {
     turn: sound::Turn,
     waker: SharedWaker,
     pending_artwork: PendingArtwork,
+    /// Which window this is for `pending_artwork`.
+    artwork_window: u64,
     lyrics_view: lyrics::LyricsView,
     glow: glow::Glow,
     covers: artwork::ArtworkCache,
@@ -675,6 +677,9 @@ impl GlassApp {
     }
 
     fn upload_artwork(&mut self, ctx: &mut Context) {
+        if self.replaced() {
+            return;
+        }
         self.sweep_card_motion(ctx);
         let evicted = self.covers.next_frame(artwork::CAPACITY);
         if !evicted.is_empty() {
@@ -1940,7 +1945,9 @@ impl AppTrait for GlassApp {
 
     fn setup(&mut self, ctx: &mut Context) {
         tracing::info!("glass app setup");
-        *self.waker.lock() = ctx.waker();
+        if !self.replaced() {
+            *self.waker.lock() = ctx.waker();
+        }
         crate::tray::install(ctx.waker(), self.input.clone());
         if !self.install_fonts(ctx) {
             self.send(Message::LoadFonts);
@@ -2342,6 +2349,7 @@ pub fn run(services: Arc<Services>, link: Option<String>) -> Result<(), String> 
             input,
             waker,
             pending_artwork,
+            artwork_window: 0,
             lyrics_view: Default::default(),
             glow: Default::default(),
             covers: Default::default(),
@@ -2528,6 +2536,9 @@ pub fn run_android_ui(session: &AndroidSession, link: Option<String>) -> Result<
         low_power: true,
         ..Options::default()
     };
+    let artwork_window = session.pending_artwork.lock().open_window();
+    // This window holds none of the covers yet.
+    session.app.lock().artwork_loaded.clear();
     tracing::info!("starting Android UI event loop");
     let result = rust_glass::run(
         options,
@@ -2536,6 +2547,7 @@ pub fn run_android_ui(session: &AndroidSession, link: Option<String>) -> Result<
             input: session.input.clone(),
             waker: session.waker.clone(),
             pending_artwork: session.pending_artwork.clone(),
+            artwork_window,
             connect_name: None,
             lyrics_view: Default::default(),
             glow: Default::default(),
@@ -2582,7 +2594,9 @@ pub fn run_android_ui(session: &AndroidSession, link: Option<String>) -> Result<
             turn: Default::default(),
         },
     );
-    *session.waker.lock() = None;
+    if session.pending_artwork.lock().window() == artwork_window {
+        *session.waker.lock() = None;
+    }
     {
         let mut app = session.app.lock();
         app.save_config_if_changed();
@@ -2906,6 +2920,7 @@ pub(crate) mod preview_tests {
             sound: Default::default(),
             turn: Default::default(),
             pending_artwork: PendingArtwork::default(),
+            artwork_window: 0,
             lyrics_view: Default::default(),
             glow: Default::default(),
             covers: Default::default(),
@@ -4605,6 +4620,7 @@ pub(crate) mod preview_tests {
             sound: Default::default(),
             turn: Default::default(),
             pending_artwork: PendingArtwork::default(),
+            artwork_window: 0,
             lyrics_view: Default::default(),
             glow: Default::default(),
             covers: Default::default(),
