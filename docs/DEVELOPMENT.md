@@ -79,6 +79,14 @@ Later* (a day; a later version asks again at once). The button in the settings a
 - On Windows the program downloads `apple-music-rust-windows-<arch>.exe` beside itself, checks it
   against the SHA-256 digest GitHub gives, takes the place of the running file and restarts. On
   Linux and macOS the page of the release is opened.
+- The download waits beside the program under a name that can't be guessed, and is never written
+  over a file already there.
+- `packaging/windows/installer.iss` makes `apple-music-rust-windows-<arch>-setup.exe` with Inno Setup.
+  It installs for one user in `%LOCALAPPDATA%\Programs`, where the program can replace itself. At start
+  `installed.rs` writes the version in *Installed apps* again. The updates look for the exact name of
+  the standalone program, so never give that name to the installer.
+- The workflow attests where the files come from (`gh attestation verify`). The app doesn't check
+  it: that, or a signature of ours, still has to be done.
 - Only the program file changes: settings, database, session, logs and downloads are left alone.
 - The releases must be public, because the app carries no token.
 - To publish one, raise `version` in `Cargo.toml` and push a tag `v<version>`.
@@ -221,6 +229,12 @@ recent albums for a public cover. It never uploads artwork.
 The registered application's name is set in the portal and
 [buttons appear only to other people](https://docs.discord.com/developers/discord-social-sdk/development-guides/setting-rich-presence#setting-buttons).
 Run `cargo test -p am-ui --lib discord` for in-memory IPC and privacy tests.
+
+**`[connect]`**
+
+`enabled` is the control between devices of the same network. `local_programs` is a separate
+channel for programs on this computer, described in [LOCAL_CONTROL.md](LOCAL_CONTROL.md). Both are
+off by default.
 
 **`[ui]`**
 

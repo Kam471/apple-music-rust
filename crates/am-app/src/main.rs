@@ -463,6 +463,8 @@ fn run() -> Result<()> {
         storefront: parking_lot::Mutex::new(storefront),
     });
 
+    #[cfg(windows)]
+    am_ui::link_handler::mark_running();
     runtime.spawn(am_ui::link_handler::receive(|link| {
         am_ui::open_from_outside(link);
     }));

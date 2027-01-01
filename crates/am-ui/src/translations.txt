@@ -14948,6 +14948,58 @@ pt Controle a reprodução dos seus outros dispositivos na mesma rede e deixe qu
 ko 같은 네트워크에 있는 다른 기기의 재생을 제어하고 다른 기기가 이 기기를 제어하도록 허용합니다. 끄면 다른 기기에서 이 기기가 보이지 않습니다.
 tr Aynı ağdaki diğer aygıtlarınızın çalmasını denetleyin ve onların da bunu denetlemesine izin verin. Kapalıyken bu aygıt diğerlerine görünmez.
 
+Programs on This Computer
+it Programmi su questo computer
+zh-Hans 此电脑上的程序
+zh-Hant 此電腦上的程式
+ja このコンピュータのプログラム
+es Programas de este ordenador
+fr Programmes sur cet ordinateur
+de Programme auf diesem Computer
+ru Программы на этом компьютере
+pt Programas neste computador
+ko 이 컴퓨터의 프로그램
+tr Bu Bilgisayardaki Programlar
+
+Allow Other Programs
+it Consenti ad altri programmi
+zh-Hans 允许其他程序
+zh-Hant 允許其他程式
+ja ほかのプログラムを許可
+es Permitir otros programas
+fr Autoriser d’autres programmes
+de Andere Programme erlauben
+ru Разрешить другим программам
+pt Permitir outros programas
+ko 다른 프로그램 허용
+tr Diğer Programlara İzin Ver
+
+Programs on this computer, such as a now playing widget, can see and change the favourite and start your playlists. Nothing can be reached from the network.
+it I programmi su questo computer, come un widget della musica in riproduzione, possono vedere e cambiare il preferito e avviare le tue playlist. Dalla rete non si può raggiungere nulla.
+zh-Hans 此电脑上的程序（例如“正在播放”小组件）可以查看和更改喜爱状态，并播放你的歌单。无法从网络访问。
+zh-Hant 此電腦上的程式（例如「播放中」小工具）可以查看和更改喜愛狀態，並播放你的播放列表。無法從網絡存取。
+ja 再生中の曲を表示するウィジェットなど、このコンピュータのプログラムが、お気に入りの確認と変更、プレイリストの再生をできるようにします。ネットワークからはアクセスできません。
+es Los programas de este ordenador, como un widget de lo que suena, pueden ver y cambiar el favorito e iniciar tus playlists. No se puede acceder a nada desde la red.
+fr Les programmes de cet ordinateur, comme un widget du titre en cours, peuvent voir et modifier le favori et lancer vos playlists. Rien n’est accessible depuis le réseau.
+de Programme auf diesem Computer, etwa ein Widget für den aktuellen Titel, können den Favoriten sehen und ändern und deine Playlists starten. Aus dem Netzwerk ist nichts erreichbar.
+ru Программы на этом компьютере, например виджет текущей песни, могут видеть и менять отметку избранного и запускать ваши плейлисты. Из сети ничего не доступно.
+pt Programas neste computador, como um widget do que está tocando, podem ver e alterar o favorito e iniciar suas playlists. Nada pode ser acessado pela rede.
+ko 지금 재생 중 위젯 같은 이 컴퓨터의 프로그램이 즐겨찾기를 보고 변경하고 플레이리스트를 재생할 수 있습니다. 네트워크에서는 접근할 수 없습니다.
+tr Çalan parçayı gösteren bir araç takımı gibi bu bilgisayardaki programlar favoriyi görüp değiştirebilir ve listelerinizi çalabilir. Ağdan hiçbir şeye erişilemez.
+
+The channel for other programs did not start: {0}
+it Il canale per gli altri programmi non si è avviato: {0}
+zh-Hans 其他程序使用的通道未能启动：{0}
+zh-Hant 其他程式使用的通道未能啟動：{0}
+ja ほかのプログラム用のチャンネルを開始できませんでした: {0}
+es El canal para otros programas no se ha iniciado: {0}
+fr Le canal pour les autres programmes n’a pas démarré : {0}
+de Der Kanal für andere Programme wurde nicht gestartet: {0}
+ru Канал для других программ не запустился: {0}
+pt O canal para outros programas não iniciou: {0}
+ko 다른 프로그램용 채널을 시작하지 못함: {0}
+tr Diğer programlar için kanal başlatılamadı: {0}
+
 Control Between Devices
 it Controllo tra dispositivi
 zh-Hans 设备间控制
