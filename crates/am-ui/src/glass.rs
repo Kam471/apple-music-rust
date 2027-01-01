@@ -148,6 +148,7 @@ mod song_click;
 mod song_order;
 mod song_table;
 mod sound;
+mod traffic_lights;
 mod tray;
 mod tv;
 mod video;

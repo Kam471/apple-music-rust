@@ -4,7 +4,7 @@ use crate::lang::tr;
 use rust_glass::prelude::*;
 use std::collections::{BTreeSet, HashSet};
 
-use super::{logo, GlassApp, PlaylistDeletion};
+use super::{logo, traffic_lights, GlassApp, PlaylistDeletion};
 use crate::chrome::TITLE_BAR;
 use crate::theme::{self, colors, sidebar_width};
 use crate::widgets;
@@ -927,9 +927,9 @@ impl GlassApp {
         let (left, right) = title_insets(self.window_buttons);
         let left = left.max(taken);
         let drag = rect(left, 0.0, (width - left - right).max(0.0), TITLE_BAR);
-        let dots = rect(12.0, 10.0, 64.0, 20.0);
         if drag.contains(pointer)
-            && (self.window_buttons != WindowButtons::Mac || !dots.contains(pointer))
+            && (self.window_buttons != WindowButtons::Mac
+                || !traffic_lights::GROUP.contains(pointer))
         {
             if ctx.input.double_clicked {
                 self.window_maximized = !self.window_maximized;
@@ -996,7 +996,7 @@ impl GlassApp {
         let width = ctx.screen.width();
         let layer = ctx.layer(Id::new("window-buttons"), order);
         let place = match style {
-            WindowButtons::Mac => rect(12.0, 10.0, 70.0, 20.0),
+            WindowButtons::Mac => traffic_lights::GROUP,
             _ => rect(width - 3.0 * CAPTION.x, 0.0, 3.0 * CAPTION.x, CAPTION.y),
         };
         let mut ui = Ui::new(ctx, layer, Id::new("window-buttons"), place);
@@ -1010,15 +1010,15 @@ impl GlassApp {
         } else {
             tr("Maximise")
         };
+        let ink = if on_dark || self.big_player.risen {
+            Color::WHITE
+        } else {
+            Color::BLACK
+        };
         ui.scope(|ui| {
             if style == WindowButtons::Mac {
-                chosen = mac_buttons(ui, restore, maximized);
+                chosen = traffic_lights::traffic_lights(ui, restore, maximized, ink);
             } else {
-                let ink = if on_dark || self.big_player.risen {
-                    Color::WHITE
-                } else {
-                    Color::BLACK
-                };
                 // In the order of Windows: the one that closes is last.
                 chosen = caption_buttons(ui, place, restore, maximized, ink);
             }
@@ -1046,8 +1046,8 @@ impl GlassApp {
 /// Size of one of the buttons drawn as Windows does.
 const CAPTION: Vec2 = vec2(46.0, 32.0);
 
-#[derive(Clone, Copy)]
-enum Pressed {
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) enum Pressed {
     Close,
     Minimise,
     Maximise,
@@ -1089,66 +1089,6 @@ pub(super) fn title_insets(buttons: WindowButtons) -> (f32, f32) {
         WindowButtons::Windows => (0.0, 3.0 * CAPTION.x),
         WindowButtons::System => (0.0, 0.0),
     }
-}
-
-/// The three dots at the top left.
-fn mac_buttons(ui: &mut Ui, restore: &str, maximized: bool) -> Option<Pressed> {
-    let buttons = [
-        (
-            Pressed::Close,
-            tr("Close"),
-            Color::hex(0xFF5F57),
-            Icon::Close,
-        ),
-        (
-            Pressed::Minimise,
-            tr("Minimise"),
-            Color::hex(0xFEBC2E),
-            Icon::Minus,
-        ),
-        (
-            Pressed::Maximise,
-            restore,
-            Color::hex(0x28C840),
-            if maximized {
-                Icon::ChevronsUpDown
-            } else {
-                Icon::Plus
-            },
-        ),
-    ];
-    let group = rect(12.0, 10.0, 64.0, 20.0);
-    let group_hovered = ui
-        .ctx
-        .input
-        .pointer
-        .is_some_and(|pointer| group.contains(pointer));
-    let mut chosen = None;
-    for (index, (button, name, color, icon)) in buttons.into_iter().enumerate() {
-        let area = rect(12.0 + index as f32 * 22.0, 10.0, 20.0, 20.0);
-        let id = ui.make_id(("window-button", index));
-        let response = ui.interact(id, area, Sense::Click);
-        ui.ctx.focusable(response.id);
-        ui.ctx.access_label(response.id, name);
-        let pressed = ui
-            .ctx
-            .animate_bool(response.id, response.held, Tuning::PRESS);
-        let dot = Rect::from_center_size(area.center(), vec2(13.0, 13.0));
-        ui.painter().fill(
-            dot,
-            Corner::Capsule,
-            color.lerp(Color::hex(0x000000), pressed * 0.3),
-        );
-        if group_hovered {
-            ui.painter()
-                .icon(area.center(), 10.0, icon, Color::rgba(0.0, 0.0, 0.0, 0.65));
-        }
-        ui.focus_ring(response.id, area, Corner::Capsule);
-        if response.clicked {
-            chosen = Some(button);
-        }
-    }
-    chosen
 }
 
 /// Minimise, maximise and close at the top right, as Windows draws them.
