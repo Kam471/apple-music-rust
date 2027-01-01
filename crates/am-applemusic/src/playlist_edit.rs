@@ -32,6 +32,17 @@ impl AppleClient {
             .ok_or_else(|| AppleError::Manifest("playlist created without id".to_string()))
     }
 
+    /// Gives one of the account's own playlists another name, like the web player
+    /// does: `PATCH /v1/me/library/playlists/{id}`.
+    pub async fn rename_playlist(&self, playlist: &str, name: &str) -> Result<()> {
+        let body = serde_json::json!({ "attributes": { "name": name } });
+        let path = format!("/v1/me/library/playlists/{playlist}");
+        let _: serde_json::Value = self
+            .request(Method::PATCH, &path, &[], true, Some(body))
+            .await?;
+        Ok(())
+    }
+
     /// Links a library playlist to its catalog counterpart:
     /// `POST /v1/me/library/playlists/{id}/catalog`, like the web player does
     /// after creating a playlist. Without this call the playlist has no
@@ -259,6 +270,15 @@ mod tests {
         client.set_credentials(Credentials::new("developer"));
         client.set_user_token("user");
         (client, handle)
+    }
+
+    #[tokio::test]
+    async fn a_playlist_gets_another_name() {
+        let (client, handle) = server(vec![("204 No Content", String::new())]).await;
+        client.rename_playlist("p.1", "Trip").await.expect("rename");
+        let requests = handle.await.expect("server task");
+        assert!(requests[0].starts_with("PATCH /v1/me/library/playlists/p.1 "));
+        assert!(requests[0].ends_with(r#"{"attributes":{"name":"Trip"}}"#));
     }
 
     #[tokio::test]

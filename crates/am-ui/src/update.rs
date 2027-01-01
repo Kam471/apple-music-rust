@@ -2,7 +2,7 @@
 //!
 //! The app asks for the latest release and, when it is newer than itself, offers to
 //! install it now or later, with what changed since this version. It asks again every
-//! few minutes, so that a release published while it is open is offered too. On Windows the program replaces its own file: the new
+//! half hour, so that a release published while it is open is offered too. On Windows the program replaces its own file: the new
 //! one is downloaded beside it, checked against the digest GitHub gives, and put in
 //! its place. Elsewhere the page of the release is opened.
 //!
@@ -29,9 +29,9 @@ const VERSION: &str = env!("CARGO_PKG_VERSION");
 /// How long "later" lasts.
 const LATER: Duration = Duration::from_secs(24 * 60 * 60);
 /// How often a window left open asks again.
-/// GitHub answers 60 questions an hour to one address without a token,
-/// and counts also those whose answer is that nothing changed.
-const EVERY: Duration = Duration::from_secs(5 * 60);
+/// GitHub answers 60 questions an hour to one address without a token, and counts
+/// also those whose answer is that nothing changed. Many people can share an address.
+const EVERY: Duration = Duration::from_secs(30 * 60);
 /// What "later" wrote, in the data folder.
 const FILE: &str = "update.json";
 /// There once the Discord server has been announced, in the data folder.
@@ -625,7 +625,7 @@ impl App {
                 }
                 self.updater.checked = Some(Instant::now());
                 self.updater.in_flight = true;
-                let cached = self.updater.cached.take();
+                let cached = self.updater.cached.clone();
                 let request = async move { check(&client()?, &releases_url(), cached).await };
                 return Task::perform(request, move |result| {
                     Message::Update(UpdateMessage::Checked { asked, result })
@@ -731,12 +731,12 @@ mod tests {
     use super::*;
 
     #[test]
-    fn an_open_window_waits_five_minutes_between_checks() {
+    fn an_open_window_waits_half_an_hour_between_checks() {
         let now = Instant::now();
         let mut updater = Updater::default();
         assert!(!updater.due_at(now));
         updater.checked = Some(now);
-        let next = now + Duration::from_secs(300);
+        let next = now + Duration::from_secs(1800);
         assert!(!updater.due_at(next - Duration::from_secs(1)));
         assert!(updater.due_at(next));
         updater.in_flight = true;

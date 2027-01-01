@@ -2656,6 +2656,8 @@ pub(crate) mod preview_tests {
     mod full_screen;
     mod golden_look;
     mod lyrics_still;
+    #[cfg(windows)]
+    mod memory;
     mod mini;
     mod mixing_pace;
     mod narrow_player;

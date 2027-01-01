@@ -9,6 +9,7 @@ mod custom;
 
 pub use custom::{embedded_cover, load_custom, save_custom, CustomError, CustomTrack};
 
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
 use am_core::{ChannelLayout, Codec, SampleKind, SourceQuality};
@@ -54,6 +55,8 @@ pub struct ScanReport {
     pub visited: usize,
     pub imported: usize,
     pub skipped: usize,
+    /// Songs of the folder that are no longer in it, taken out of the library.
+    pub removed: usize,
     pub errors: Vec<String>,
 }
 
@@ -84,6 +87,8 @@ pub async fn scan_folder(
     }
     let mut report = ScanReport::default();
     db.add_folder(&folder.display().to_string()).await?;
+    let mut seen = Vec::new();
+    let mut read_whole = true;
 
     for entry in WalkDir::new(folder)
         .max_depth(config.max_depth)
@@ -96,6 +101,7 @@ pub async fn scan_folder(
             Ok(e) => e,
             Err(e) => {
                 report.errors.push(format!("{e}"));
+                read_whole = false;
                 continue;
             }
         };
@@ -107,6 +113,7 @@ pub async fn scan_folder(
             continue;
         }
         report.visited += 1;
+        seen.push(path.to_path_buf());
 
         match import_file(db, path, config).await {
             Ok(true) => report.imported += 1,
@@ -117,7 +124,33 @@ pub async fn scan_folder(
             }
         }
     }
+    // A folder without music, or that can't be read, may be on a disk that is not
+    // connected: its songs stay.
+    if read_whole && report.visited > 0 {
+        report.removed = forget_missing(db, folder, &seen).await?;
+    }
     Ok(report)
+}
+
+/// Removes the songs of `folder` whose file is gone. `seen` are the files just found:
+/// a name that differs from one of them only by its capitals, where the disk makes no
+/// difference, is that file before it was renamed.
+async fn forget_missing(db: &Db, folder: &Path, seen: &[PathBuf]) -> Result<usize, DbError> {
+    let exact: HashSet<&Path> = seen.iter().map(PathBuf::as_path).collect();
+    let lower = |path: &Path| path.to_string_lossy().to_lowercase();
+    let names: HashSet<String> = seen.iter().map(|path| lower(path)).collect();
+    let mut removed = 0;
+    for track in db.list_local_tracks().await? {
+        let path = Path::new(&track.path);
+        if !path.starts_with(folder) || exact.contains(path) {
+            continue;
+        }
+        // A file that can't be asked about is not a missing one.
+        if matches!(path.try_exists(), Ok(false)) || names.contains(&lower(path)) {
+            removed += db.delete_local_track(&track.path).await? as usize;
+        }
+    }
+    Ok(removed)
 }
 
 /// Imports one file. `Ok(false)` means "skipped on purpose".
@@ -192,17 +225,6 @@ fn track_from_tags(path: &Path, tags: &am_meta::Tags, size_bytes: u64) -> LocalT
         bitrate: quality.bitrate,
         size_bytes,
     }
-}
-
-/// Removes database rows whose file is gone.
-pub async fn prune_missing(db: &Db) -> Result<usize, DbError> {
-    let mut removed = 0;
-    for track in db.list_local_tracks().await? {
-        if !Path::new(&track.path).exists() {
-            removed += db.delete_local_track(&track.path).await? as usize;
-        }
-    }
-    Ok(removed)
 }
 
 /// Path helper used by the UI to show a folder compactly.

@@ -72,7 +72,7 @@ from inside the app. `vendor/` holds local copies of the libraries that leave tv
 
 ## Updates
 
-At start, and every five minutes, `crates/am-ui/src/update.rs` asks GitHub for the latest release of
+At start, and every half hour, `crates/am-ui/src/update.rs` asks GitHub for the latest release of
 the repository named in `Cargo.toml`. A newer version is offered with *Install Now* or *Remind Me
 Later* (a day; a later version asks again at once). The button in the settings asks on demand.
 
