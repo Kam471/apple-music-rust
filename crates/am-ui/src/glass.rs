@@ -3997,6 +3997,7 @@ pub(crate) mod preview_tests {
             app.app.lock().dark = dark;
             app.big_player = Default::default();
             let mut headless = Headless::new(1280, 800, 1.0).expect("GPU headless renderer");
+            headless.ctx.set_accessibility(true);
             app.setup(&mut headless.ctx);
             app.covers = Default::default();
             let cover = headless.ctx.add_image(256, 256, cover_pixels());
@@ -4041,6 +4042,34 @@ pub(crate) mod preview_tests {
             step(&mut app, &[Event::PointerDown], 1);
             step(&mut app, &[Event::PointerUp], 150);
             assert!(app.big_player.open && app.big_player.covers);
+
+            // The same cover, in the bar of the immersive player, closes it. The
+            // round button above the bar is still there.
+            let mut closing: Vec<Rect> = headless
+                .ctx
+                .access_nodes()
+                .iter()
+                .filter(|node| node.label == tr("Close the Player"))
+                .map(|node| node.rect)
+                .collect();
+            closing.sort_by(|a, b| a.min.y.total_cmp(&b.min.y));
+            let [_, cover] = closing[..] else {
+                panic!("the button and the cover: {closing:?}");
+            };
+            let mut step = |app: &mut GlassApp, events: &[Event], frames: usize| {
+                headless.step(app, 1.0 / 60.0, events);
+                for _ in 0..frames {
+                    headless.step(app, 1.0 / 60.0, &[]);
+                }
+                headless.pixels()
+            };
+            save(
+                step(&mut app, &[Event::PointerMoved(cover.center())], 30),
+                "immersive-arrow",
+            );
+            step(&mut app, &[Event::PointerDown], 1);
+            step(&mut app, &[Event::PointerUp], 150);
+            assert!(!app.big_player.open && !app.big_player.risen);
         }
         services.engine.shutdown();
     }
