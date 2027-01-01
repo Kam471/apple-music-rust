@@ -370,6 +370,8 @@ pub struct TextEngine {
     /// The atlases were emptied since the renderer last uploaded, so what it
     /// shows from the last frame is no longer valid.
     pub(crate) atlas_reset: bool,
+    /// Counts the times the glyphs moved.
+    pub(crate) atlas_age: u32,
     grown: bool,
 }
 
@@ -560,6 +562,7 @@ impl TextEngine {
             time: 0.0,
             atlas_size: ATLAS_SIZE,
             atlas_reset: false,
+            atlas_age: 0,
             grown: false,
         }
     }
@@ -729,6 +732,7 @@ impl TextEngine {
             self.sprite_shelf = Shelf::new(SPRITE_ATLAS_SIZE);
             self.uploads.clear();
             self.atlas_reset = true;
+            self.atlas_age += 1;
         }
         if self.frame.is_multiple_of(240) {
             let (f, now, keep) = (self.frame, self.time, self.retention);
@@ -1003,6 +1007,7 @@ impl TextEngine {
     /// pixels in the top left quarter; the renderer copies them over.
     fn grow_atlas(&mut self) {
         self.grown = true;
+        self.atlas_age += 1;
         self.atlas_size *= 2;
         self.shelf.size = self.atlas_size;
         for e in self.atlas.values_mut().flatten() {
