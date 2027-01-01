@@ -1555,9 +1555,9 @@ impl GlassApp {
             "mini-lyric-line",
             text_area,
             &segments,
-            &style,
-            color,
+            (&style, color),
             true,
+            app.transport,
         );
         if alpha > 0.55 {
             let resp = ui.interact(ui.make_id("mini-lyric-open"), area, Sense::Click);
