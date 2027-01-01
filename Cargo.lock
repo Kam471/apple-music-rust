@@ -205,6 +205,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "am-airplay"
+version = "0.3.1"
+dependencies = [
+ "chacha20poly1305",
+ "hmac",
+ "mdns-sd",
+ "num-bigint",
+ "plist",
+ "rand 0.8.8",
+ "sha2",
+ "thiserror 2.0.21",
+ "tracing",
+]
+
+[[package]]
 name = "am-analysis"
 version = "0.3.1"
 dependencies = [
@@ -495,6 +510,7 @@ name = "am-output"
 version = "0.3.1"
 dependencies = [
  "alsa",
+ "am-airplay",
  "am-core",
  "cpal",
  "libc",
