@@ -9405,18 +9405,31 @@ pt As novas reproduções não serão salvas aqui. Os ajustes de compartilhament
 ko 새로운 재생 기록이 이 기기에 저장되지 않습니다. 공유 설정은 변경되지 않습니다.
 tr Yeni dinlemeler buraya kaydedilmez. Paylaşım ayarları değişmez.
 
-Detailed also saves listening time and songs finished on this PC.
-it Con Dettagli, su questo PC vengono salvati anche il tempo di ascolto e i brani ascoltati fino alla fine.
-zh-Hans 选择“详细”还会在此电脑上保存收听时长和听完的歌曲数。
-zh-Hant 選擇「詳細」也會在此電腦上儲存聆聽時間和聽完的歌曲數。
-ja 「詳細」では、このPCでの再生時間と最後まで聴いた曲数も保存します。
-es Con Detalles, también se guardan en este PC el tiempo de escucha y las canciones escuchadas hasta el final.
-fr Avec Détails, la durée d’écoute et les morceaux écoutés jusqu’au bout sont aussi enregistrés sur ce PC.
-de Unter „Details“ werden auch die Hördauer und vollständig gehörte Titel auf diesem PC erfasst.
-ru В режиме «Подробно» на этом ПК также сохраняются время прослушивания и число дослушанных песен.
-pt Com Detalhes, o tempo de reprodução e as músicas ouvidas até o fim também são salvos neste PC.
-ko 상세를 선택하면 이 PC에서 음악을 들은 시간과 끝까지 들은 노래 수도 저장됩니다.
-tr Ayrıntılı seçeneği bu bilgisayarda dinleme süresini ve sonuna kadar dinlenen parçaları da kaydeder.
+Detailed also saves listening time, songs finished and skips with Next on this PC.
+it Con Dettagli, questo PC salva anche il tempo di ascolto, i brani completati e quelli saltati con Successivo.
+zh-Hans 选择“详细”还会在此电脑上记录收听时长、听完的歌曲数和按“下一首”跳过的歌曲数。
+zh-Hant 選擇「詳細」也會在這部電腦上記錄聆聽時間、聽完的歌曲數和按「下一首」略過的歌曲數。
+ja 「詳細」では、このPCでの再生時間、最後まで聴いた曲数、「次へ」でスキップした曲数も保存します。
+es Con Detalles, este PC también guarda el tiempo de escucha y las canciones terminadas u omitidas con Siguiente.
+fr Avec Détails, ce PC enregistre aussi la durée d’écoute, les titres écoutés en entier et ceux passés avec Suivant.
+de Unter „Details“ erfasst dieser PC auch die Hördauer, vollständig gehörte und mit „Weiter“ übersprungene Titel.
+ru В режиме «Подробно» на этом ПК также сохраняются время прослушивания, число дослушанных песен и пропусков кнопкой «Следующая».
+pt Com Detalhes, este PC também salva o tempo de reprodução e as músicas concluídas ou puladas com Próxima.
+ko 상세를 선택하면 이 PC에서 음악을 들은 시간과 끝까지 들은 노래 수, 다음 버튼으로 건너뛴 노래 수도 저장됩니다.
+tr Ayrıntılı seçeneği, bu bilgisayarda dinleme süresini, tamamlanan parçaları ve Sonraki ile atlananları da kaydeder.
+
+Skipped {0}
+it Saltati {0}
+zh-Hans 跳过 {0} 首
+zh-Hant 略過 {0} 首
+ja スキップ {0}曲
+es Omitidas {0}
+fr Titres passés {0}
+de Übersprungen {0}
+ru Пропущено {0}
+pt Puladas {0}
+ko 건너뜀 {0}곡
+tr Atlanan {0}
 
 Listening time {0} · Finished {1}
 it Tempo di ascolto {0} · Completati {1}
@@ -14090,3 +14103,68 @@ pt Com que frequência procurar músicas, álbuns e favoritos alterados em outro
 ko 다른 기기에서 변경된 노래, 앨범, 즐겨찾기를 확인하는 간격입니다. 앱을 시작할 때와 변경한 후에도 읽습니다.
 en-US How often to look for songs, albums and favorites changed on other devices. They are also read when the app starts and after a change.
 tr Diğer aygıtlarda değiştirilen şarkıların, albümlerin ve favorilerin ne sıklıkta aranacağı. Uygulama başladığında ve bir değişiklikten sonra da okunurlar.
+
+Queue in Sidebar
+it Coda nella barra laterale
+zh-Hans 在侧边栏中显示队列
+zh-Hant 在側邊欄顯示待播清單
+ja サイドバーにキューを表示
+es Cola en la barra lateral
+fr File d’attente dans la barre latérale
+de Warteschlange in der Seitenleiste
+ru Очередь в боковом меню
+pt Fila na barra lateral
+ko 사이드바에 대기 목록 표시
+tr Kenar Çubuğunda Sıra
+
+Open the queue beside the current page in wide windows.
+it Nelle finestre ampie, apri la coda accanto alla pagina corrente.
+zh-Hans 在宽窗口中，将队列显示在当前页面旁。
+zh-Hant 在寬視窗中，於目前頁面旁開啟待播清單。
+ja ウインドウが広いときは、現在のページの横にキューを開きます。
+es En ventanas anchas, abre la cola junto a la página actual.
+fr Dans les fenêtres larges, affiche la file d’attente à côté de la page active.
+de In breiten Fenstern die Warteschlange neben der aktuellen Seite öffnen.
+ru В широком окне очередь открывается рядом с текущей страницей.
+pt Em janelas largas, abra a fila ao lado da página atual.
+ko 창이 넓으면 현재 페이지 옆에 대기 목록을 엽니다.
+tr Geniş pencerelerde sırayı geçerli sayfanın yanında aç.
+
+Playing Next
+it In coda
+zh-Hans 待播清单
+zh-Hant 待播清單
+ja 次に再生
+es A continuación
+fr À suivre
+de Als Nächstes
+ru Далее
+pt A Seguir
+ko 다음 재생
+tr Sıradaki
+
+Close Queue
+it Chiudi coda
+zh-Hans 关闭队列
+zh-Hant 關閉待播清單
+ja キューを閉じる
+es Cerrar cola
+fr Fermer la file d’attente
+de Warteschlange schließen
+ru Закрыть очередь
+pt Fechar fila
+ko 대기 목록 닫기
+tr Sırayı Kapat
+
+No upcoming songs.
+it Nessun brano in coda.
+zh-Hans 没有待播放的歌曲。
+zh-Hant 沒有待播歌曲。
+ja 次に再生する曲はありません。
+es No hay canciones en cola.
+fr Aucun morceau à suivre.
+de Keine weiteren Titel.
+ru В очереди нет песен.
+pt Nenhuma música na fila.
+ko 다음 재생할 노래가 없습니다.
+tr Sırada parça yok.

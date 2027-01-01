@@ -85,8 +85,17 @@ impl Clock {
 struct Occurrence {
     id: String,
     expected: Option<String>,
+    /// A press on Next that needs another page before it can advance.
+    waiting_for: Option<u64>,
     clock: Clock,
     row: oneshot::Receiver<StartedPlay>,
+}
+
+#[derive(PartialEq)]
+enum End {
+    Natural,
+    Next,
+    Interrupted,
 }
 
 #[derive(Default)]
@@ -113,6 +122,7 @@ impl ListeningTime {
         self.current = Some(Occurrence {
             id: id.to_owned(),
             expected: Some(label),
+            waiting_for: None,
             clock: Clock::default(),
             row,
         });
@@ -162,9 +172,38 @@ impl ListeningTime {
         }
     }
 
+    pub fn finish(&mut self, natural: bool) {
+        self.end(if natural {
+            End::Natural
+        } else {
+            End::Interrupted
+        });
+    }
+
+    pub fn skip(&mut self) {
+        self.end(End::Next);
+    }
+
+    pub fn wait_for_next(&mut self, generation: u64) {
+        if let Some(play) = &mut self.current {
+            play.waiting_for = Some(generation);
+        }
+    }
+
+    /// A background refill, an old page and an empty page aren't skips.
+    pub fn advanced(&mut self, generation: u64) {
+        if self
+            .current
+            .as_ref()
+            .is_some_and(|play| play.waiting_for == Some(generation))
+        {
+            self.skip();
+        }
+    }
+
     /// Only track changes initiate writes. No SQL, channel or allocation
     /// on an ordinary position event or on the audio callback.
-    pub fn finish(&mut self, natural: bool) {
+    fn end(&mut self, end: End) {
         let Some(play) = self.current.take() else {
             return;
         };
@@ -182,14 +221,19 @@ impl ListeningTime {
             tracing::warn!("listening updates are still pending");
             return;
         }
-        let completed = play.clock.completed(natural);
+        let completed = play.clock.completed(end == End::Natural);
         let Ok(runtime) = tokio::runtime::Handle::try_current() else {
             return;
         };
         self.writes.spawn_on(
             async move {
                 if let Ok(row) = play.row.await {
-                    if let Err(error) = row.finish(heard, completed).await {
+                    let result = if end == End::Next {
+                        row.skipped(heard).await
+                    } else {
+                        row.finish(heard, completed).await
+                    };
+                    if let Err(error) = result {
                         tracing::warn!(%error, "could not save listening time");
                     }
                 }
@@ -272,6 +316,61 @@ mod tests {
         clock.observe(120_250, at + ms(300), 1.5);
         assert_eq!(clock.heard, ms(200));
         assert!(!clock.completed(true));
+    }
+
+    #[tokio::test]
+    async fn skips_need_advancing_audio_and_an_accepted_next() {
+        let db = am_db::Db::open_memory().await.unwrap();
+        let mut log = ListeningTime::default();
+        let at = Instant::now();
+        for n in 0..7 {
+            let row = db.begin_play("track", "same").await.unwrap();
+            let receipt = log.begin("same", "deck".into()).unwrap();
+            assert!(receipt.send(row).is_ok());
+            log.prepared("deck");
+            if n != 0 {
+                let clock = &mut log.current.as_mut().unwrap().clock;
+                clock.observe(0, at, 1.0);
+                clock.observe(100, at + ms(100), 1.0);
+            }
+            match n {
+                0 | 1 => log.skip(),
+                2 => log.finish(false),
+                3 => {
+                    log.seek(59_900);
+                    log.finish(true);
+                }
+                4 => {
+                    log.wait_for_next(7);
+                    log.advanced(6);
+                    log.finish(true);
+                }
+                5 => {
+                    log.wait_for_next(8);
+                    log.advanced(8);
+                    log.advanced(8);
+                }
+                _ => {
+                    log.wait_for_next(9);
+                    log.cancel();
+                    log.advanced(9);
+                }
+            }
+        }
+        let mut writes = log.close();
+        while let Some(result) = writes.join_next().await {
+            result.unwrap();
+        }
+        let today = chrono::Local::now().date_naive();
+        assert_eq!(
+            am_db::listening::skips(&db, "track", today).await.unwrap()[0],
+            2
+        );
+        let summary = db.play_summary("track", None, 0).await.unwrap();
+        assert_eq!(
+            (summary.plays, summary.listened_ms, summary.finished),
+            (7, 500, 1)
+        );
     }
 
     #[test]

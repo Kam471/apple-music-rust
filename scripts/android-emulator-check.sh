@@ -75,6 +75,15 @@ adb shell input keyevent HOME
 shot 5 09-home
 adb shell am start -W -n "$package/.MainActivity"
 shot 8 10-back-in-the-app
+# A change of theme makes Android put a new activity in the same process. The
+# old one has to end, or the app stays frozen until the system kills it.
+overlay=com.android.internal.display.cutout.emulation.corner
+started=$(grep -c 'starting Android UI event loop' "$out/live.txt" || true)
+adb shell cmd overlay enable "$overlay" || true
+shot 25 10-new-activity
+adb shell cmd overlay disable "$overlay" || true
+sleep 5
+echo "windows made after the change: $(($(grep -c 'starting Android UI event loop' "$out/live.txt" || true) - started))"
 # Swiped away from the recent apps and opened again: it has to be a new process,
 # the engine of the old one is shut down.
 before=$(adb shell pidof "$package" || true)
@@ -94,6 +103,10 @@ grep -E 'ActivityManager|ActivityTaskManager|ANR ' "$out/logcat.txt" | grep -i a
 grep -E 'AppleMusicRust|Fatal signal|F DEBUG' "$out/logcat.txt" | tail -80 || true
 if grep -E 'AppleMusicRust.*(panicked|could not start)' "$out/logcat.txt" >/dev/null; then
     echo "the app failed, see the log"
+    exit 1
+fi
+if grep "ANR in $package" "$out/logcat.txt"; then
+    echo "the app stopped answering, see the log"
     exit 1
 fi
 adb shell pidof "$package" || {

@@ -562,6 +562,14 @@ impl GlassApp {
             if switch(ui, tr("Square Covers"), text, config.ui.square_covers) {
                 self.send(Message::SetSquareCovers(!config.ui.square_covers));
             }
+            if switch(
+                ui,
+                tr("Queue in Sidebar"),
+                tr("Open the queue beside the current page in wide windows."),
+                config.ui.queue_sidebar,
+            ) {
+                self.send(Message::SetQueueSidebar(!config.ui.queue_sidebar));
+            }
             self.font_settings(ui, config);
         });
         self.sidebar_settings(ui, config);
@@ -1094,7 +1102,7 @@ impl GlassApp {
             let text = if app.history_mode == Off {
                 tr("New plays won’t be saved here. Sharing settings are unchanged.")
             } else {
-                tr("Detailed also saves listening time and songs finished on this PC.")
+                tr("Detailed also saves listening time, songs finished and skips with Next on this PC.")
             };
             let labels = [tr("Off"), tr("Plays"), tr("Detailed")];
             if let Some(index) = choice(ui, tr("Listening History"), text, selected, &labels) {
