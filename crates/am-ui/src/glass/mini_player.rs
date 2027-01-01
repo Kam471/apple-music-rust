@@ -2576,6 +2576,57 @@ mod tests {
             .any(|cmd| matches!(cmd, HostCommand::ResizeMini { .. })));
     }
 
+    #[tokio::test]
+    async fn only_lyrics_for_the_current_song_expand_the_card() {
+        use crate::glass::preview_tests::{services, track};
+        use rust_glass::context::HostCommand;
+
+        let services = services().await;
+        let (mut app, _) = App::new(services.clone());
+        let mut local = track(0);
+        local.id = am_core::Id::new("local:1");
+        app.now = Some(local);
+        let mut mini = MiniPlayer::default();
+        let mut ctx = Context::new();
+        let cfg = MiniPlayerConfig {
+            show_lyrics: true,
+            lyrics_style: MiniLyricsStyle::Single,
+            ..Default::default()
+        };
+        mini.read_lyrics(&app);
+        mini.enter(&mut ctx, cfg, None);
+        assert_eq!(mini.applied_size, Some(BASE_SIZE));
+
+        let line = LyricLine {
+            text: "Line".into(),
+            ..Default::default()
+        };
+        for (id, lines, visible) in [
+            ("previous", vec![line.clone()], false),
+            ("local:1", vec![], false),
+            ("local:1", vec![line], true),
+            ("previous", vec![], true),
+        ] {
+            ctx.host_commands.clear();
+            drop(app.dispatch(Message::LyricsLoaded {
+                id: id.into(),
+                result: Ok(lines),
+            }));
+            let changed = visible != mini.lyrics_open();
+            mini.read_lyrics(&app);
+            mini.sync_window(&mut ctx, None, true);
+            assert_eq!(mini.lyrics_open(), visible);
+            let requests = ctx
+                .host_commands
+                .iter()
+                .filter(|cmd| matches!(cmd, HostCommand::ResizeMini { .. }))
+                .count();
+            assert_eq!(requests, usize::from(changed));
+            assert!(mini.to_config().show_lyrics);
+        }
+        services.engine.shutdown();
+    }
+
     #[test]
     fn lyrics_can_return_before_the_card_finishes_closing() {
         use rust_glass::context::HostCommand;
