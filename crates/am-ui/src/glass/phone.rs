@@ -97,6 +97,17 @@ fn back_area(buttons: WindowButtons) -> Rect {
     )
 }
 
+/// Where a page starts: on a phone below the arrow back, if it has one.
+pub(super) fn page_top(app: &App, metrics: Metrics, buttons: WindowButtons) -> f32 {
+    // The lyrics leave room for the arrow on their own.
+    let arrow = metrics.compact && needs_back(app) && app.screen != Screen::Lyrics;
+    if cfg!(target_os = "android") && arrow {
+        back_area(buttons).max.y
+    } else {
+        TITLE_BAR
+    }
+}
+
 /// The end of the strip taken by the arrow back, where the window isn't dragged.
 pub(super) fn back_inset(app: &App, metrics: Metrics, buttons: WindowButtons) -> f32 {
     if metrics.compact && needs_back(app) {

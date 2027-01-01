@@ -2080,6 +2080,7 @@ impl AppTrait for GlassApp {
         );
         let mut metrics = Metrics::new(width - dock.reserved, height);
         metrics.grid_width = (metrics.content_width + dock.reserved - dock.grid).max(0.0);
+        let page_top = phone::page_top(&app, metrics, self.window_buttons);
         ctx.theme.dark = app.dark;
         self.draw_glow(ctx, &app);
         ctx.theme.accent = crate::song_tone::fill(colors::SYSTEM_BLUE);
@@ -2139,9 +2140,9 @@ impl AppTrait for GlassApp {
                 "page-content",
                 rect(
                     metrics.content_x + dock.page_offset,
-                    TITLE_BAR,
+                    page_top,
                     metrics.content_width,
-                    height - TITLE_BAR,
+                    height - page_top,
                 ),
                 |ui| {
                     ui.opacity *= dock.opacity;
