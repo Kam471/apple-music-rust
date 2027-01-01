@@ -1226,6 +1226,7 @@ mod tests {
         if cfg!(target_os = "linux") {
             assert_eq!(round, 14.0);
             assert_eq!(shown_corner_radius(Corners::Soft, false, false), 8.0);
+            assert_eq!(shown_corner_radius(Corners::Square, false, false), 0.0);
             assert_eq!(shown_corner_radius(Corners::Round, true, false), 0.0);
             assert_eq!(shown_corner_radius(Corners::Round, false, true), 0.0);
         } else {
