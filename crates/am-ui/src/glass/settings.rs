@@ -286,6 +286,8 @@ fn keyboard_shortcuts(ui: &mut Ui) {
         shortcut(ui, tr("Seek 5 Seconds"), "← / →");
         shortcut(ui, tr("Volume"), "+ / −");
         shortcut(ui, tr("Mute"), "M");
+        #[cfg(windows)]
+        shortcut(ui, tr("Switch to Mini Player"), "Ctrl + Shift + M");
         shortcut(ui, tr("Shuffle"), "S");
         shortcut(ui, tr("Repeat"), "R");
     });
@@ -437,7 +439,12 @@ impl GlassApp {
             Page::Immersive => {
                 let config = app.config();
                 group(ui, "", |ui| {
-                    self.choose_buttons(ui, true, config.ui.immersive_buttons);
+                    self.choose_buttons(
+                        ui,
+                        true,
+                        config.ui.immersive_buttons,
+                        config.connect.enabled,
+                    );
                     self.immersive_settings(ui, config.ui.immersive);
                 });
             }
@@ -458,6 +465,7 @@ impl GlassApp {
                         self.send(Message::PauseSharing(!config.paused_sharing));
                     }
                 });
+                self.connect_settings(ui, app);
                 self.lastfm_settings(ui, app);
                 self.discord_settings(ui, app, &config, app.discord_status);
             }
@@ -553,7 +561,7 @@ impl GlassApp {
             }
             self.size_setting(ui, config);
             self.interface_settings(ui, config);
-            self.choose_buttons(ui, false, config.ui.bar_buttons());
+            self.choose_buttons(ui, false, config.ui.bar_buttons(), config.connect.enabled);
             self.style_settings(ui, config);
             let text = tr("Show artwork beside the album or playlist title in wide windows.");
             if switch(ui, tr("Square Covers"), text, config.ui.square_covers) {

@@ -24,6 +24,7 @@ fn trailing(area: Rect, show: PlayerButtons) -> Rect {
         show.quality,
         show.favourite,
         show.effects,
+        show.connect,
         show.lyrics,
         show.queue,
         show.volume,
@@ -44,7 +45,7 @@ fn song_area(area: Rect, show: PlayerButtons) -> Rect {
 
 impl GlassApp {
     pub(super) fn player_golden(&mut self, ui: &mut Ui, app: &App, area: Rect) {
-        let show = app.services.config.lock().ui.bar_buttons();
+        let show = crate::glass::connect::buttons(app);
         ui.row_in_rect("player-transport", transport(area, show), |ui| {
             if show.shuffle {
                 self.shuffle_button(ui, app);
@@ -66,6 +67,9 @@ impl GlassApp {
             }
             if show.effects {
                 self.effects_button(ui, app, "bar");
+            }
+            if show.connect {
+                self.connect_button(ui, app, "bar");
             }
             if show.lyrics {
                 self.lyrics_button(ui, app);
