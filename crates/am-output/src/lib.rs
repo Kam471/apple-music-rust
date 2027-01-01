@@ -24,6 +24,7 @@ pub mod priority;
 #[cfg(target_os = "linux")]
 mod reserve;
 pub mod shared;
+mod watch;
 pub mod wire;
 
 use std::fmt as stdfmt;
@@ -33,6 +34,7 @@ use thiserror::Error;
 use tracing::warn;
 
 pub use fmt::DeviceFormat;
+pub use watch::DefaultWatch;
 
 /// The rates a device is asked about.
 pub const DIRECT_RATES: [u32; 8] = [
@@ -256,6 +258,16 @@ pub fn find_for(mode: OpenMode, key: Option<&str>) -> Result<Option<DeviceInfo>,
         OpenMode::Shared => shared::find(key),
         OpenMode::Exclusive => Ok(wanted(&enumerate_for(mode)?, key).cloned()),
     }
+}
+
+/// The default output of the system, if it can be opened in `mode`. On Linux
+/// [`find_for`] names a card even when the default output has none.
+pub fn system_default(mode: OpenMode) -> Option<DeviceInfo> {
+    #[cfg(target_os = "linux")]
+    if mode == OpenMode::Exclusive {
+        return alsa_hw::system_default();
+    }
+    find_for(mode, None).ok().flatten()
 }
 
 /// The sound card in the name of an ALSA device.
