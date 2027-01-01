@@ -234,12 +234,47 @@ impl CachedAsset {
     }
 }
 
+struct InFlightTask {
+    id: u64,
+    token: CancellationToken,
+}
+
+fn cancel_all(tokens: Vec<CancellationToken>) {
+    for token in tokens {
+        token.cancel();
+    }
+}
+
+struct PreloadJob {
+    req: PreloadRequest,
+    key: CacheKey,
+    task_id: u64,
+    token: CancellationToken,
+    existing_plan: Option<Arc<StreamPlan>>,
+    fetched_at: Instant,
+    ttl: Duration,
+}
+
+struct InFlightGuard {
+    state: Arc<Mutex<PreloadState>>,
+    key: CacheKey,
+    task_id: u64,
+}
+
+impl Drop for InFlightGuard {
+    fn drop(&mut self) {
+        let mut guard = self.state.lock();
+        guard.finish_task(&self.key, self.task_id);
+    }
+}
+
 struct PreloadState {
     entries: HashMap<CacheKey, CachedAsset>,
     total_bytes: usize,
     active_window: Vec<PreloadRequest>,
     active_context: Option<PreloadContext>,
-    generation: CancellationToken,
+    in_flight_tasks: HashMap<CacheKey, InFlightTask>,
+    next_task_id: u64,
     in_flight: usize,
     backoff_until: Option<Instant>,
     max_cache_bytes: usize,
@@ -254,13 +289,83 @@ impl PreloadState {
             total_bytes: 0,
             active_window: Vec::new(),
             active_context: None,
-            generation: CancellationToken::new(),
+            in_flight_tasks: HashMap::new(),
+            next_task_id: 0,
             in_flight: 0,
             backoff_until: None,
             max_cache_bytes,
             max_hot_entry_bytes,
             max_ttl: max_ttl.min(MAX_TTL),
         }
+    }
+
+    fn register_task(&mut self, key: CacheKey) -> (u64, CancellationToken) {
+        self.next_task_id = self.next_task_id.wrapping_add(1);
+        let id = self.next_task_id;
+        let token = CancellationToken::new();
+        self.in_flight_tasks.insert(
+            key,
+            InFlightTask {
+                id,
+                token: token.clone(),
+            },
+        );
+        self.in_flight += 1;
+        (id, token)
+    }
+
+    fn finish_task(&mut self, key: &CacheKey, task_id: u64) {
+        if self
+            .in_flight_tasks
+            .get(key)
+            .is_some_and(|task| task.id == task_id)
+        {
+            self.in_flight_tasks.remove(key);
+        }
+        self.in_flight = self.in_flight.saturating_sub(1);
+    }
+
+    fn take_all_in_flight(&mut self) -> Vec<CancellationToken> {
+        self.in_flight_tasks
+            .drain()
+            .map(|(_, task)| task.token)
+            .collect()
+    }
+
+    fn take_dropped_in_flight(
+        &mut self,
+        keep: &HashSet<&str>,
+        context: &PreloadContext,
+    ) -> Vec<CancellationToken> {
+        let dropped: Vec<CacheKey> = self
+            .in_flight_tasks
+            .keys()
+            .filter(|key| &key.context != context || !keep.contains(key.song_id.as_str()))
+            .cloned()
+            .collect();
+        let mut tokens = Vec::with_capacity(dropped.len());
+        for key in dropped {
+            if let Some(task) = self.in_flight_tasks.remove(&key) {
+                tokens.push(task.token);
+            }
+        }
+        tokens
+    }
+
+    fn take_mismatched_in_flight(&mut self, context: &PreloadContext) -> Vec<CancellationToken> {
+        let dropped: Vec<CacheKey> = self
+            .in_flight_tasks
+            .keys()
+            .filter(|key| &key.context != context)
+            .cloned()
+            .collect();
+        let mut tokens = Vec::with_capacity(dropped.len());
+        for key in dropped {
+            if let Some(task) = self.in_flight_tasks.remove(&key) {
+                tokens.push(task.token);
+            }
+        }
+        tokens
     }
 
     fn remove_entry(&mut self, key: &CacheKey) -> Option<CachedAsset> {
@@ -411,41 +516,46 @@ impl PreloadManager {
     /// Cancels all in-flight preload tasks immediately without dropping fresh cache entries.
     /// The window is forgotten, so that the next one is asked for even if it is the same.
     pub fn cancel_in_flight(&self) {
-        let mut state = self.state.lock();
-        state.generation.cancel();
-        state.generation = CancellationToken::new();
-        state.active_window.clear();
+        let tokens = {
+            let mut state = self.state.lock();
+            state.active_window.clear();
+            state.take_all_in_flight()
+        };
+        cancel_all(tokens);
     }
 
     /// Cancels all in-flight tasks and clears every cached plan and segment.
     pub fn clear(&self) {
-        let mut state = self.state.lock();
-        state.generation.cancel();
-        state.generation = CancellationToken::new();
-        state.entries.clear();
-        state.total_bytes = 0;
-        state.active_window.clear();
-        state.active_context = None;
+        let tokens = {
+            let mut state = self.state.lock();
+            state.entries.clear();
+            state.total_bytes = 0;
+            state.active_window.clear();
+            state.active_context = None;
+            state.take_all_in_flight()
+        };
+        cancel_all(tokens);
     }
 
     /// Drops cached entries and cancels in-flight work whose format, exclusive mode,
     /// or device no longer matches `context`.
     pub fn invalidate_mismatched(&self, context: &PreloadContext) {
-        let stale_token = {
+        let tokens = {
             let mut state = self.state.lock();
             let dropped = state.drop_mismatched(context);
+            let tokens = state.take_mismatched_in_flight(context);
             let context_changed = state
                 .active_context
                 .as_ref()
                 .is_some_and(|active| active != context);
-            if !context_changed && dropped == 0 {
+            if !context_changed && dropped == 0 && tokens.is_empty() {
                 return;
             }
             state.active_window.clear();
             state.active_context = Some(context.clone());
-            std::mem::replace(&mut state.generation, CancellationToken::new())
+            tokens
         };
-        stale_token.cancel();
+        cancel_all(tokens);
     }
 
     /// Returns the tier and declared quality of a fresh cached entry, if present.
@@ -503,9 +613,10 @@ impl PreloadManager {
 
     /// Synchronizes the preloader with the current upcoming queue window.
     ///
-    /// Cancels in-flight tasks immediately whenever the window or format changes,
-    /// evicts entries outside the new window, promotes surviving Warm entries to Hot
-    /// without re-resolving manifests/keys, and schedules missing fetches capped by
+    /// Computes a set diff against the previous window, cancels only dropped or
+    /// mismatched in-flight tasks via per-entry [`CancellationToken`]s, keeps
+    /// surviving cached and in-flight tracks, promotes Warm entries to Hot
+    /// without re-resolving manifests/keys, and caps active network fetches at
     /// `Semaphore(2)`.
     pub fn sync_window(
         &self,
@@ -515,7 +626,6 @@ impl PreloadManager {
         keys: Arc<dyn KeySource>,
         ram_cache: Option<Arc<RamCachePolicy>>,
     ) {
-        let format = context.format();
         let mut deduped: Vec<PreloadRequest> =
             Vec::with_capacity(window.len().min(MAX_PRELOAD_COUNT));
         let mut seen: HashSet<&str> = HashSet::new();
@@ -537,7 +647,7 @@ impl PreloadManager {
         }
 
         let now = Instant::now();
-        let (token, jobs, max_hot_entry_bytes, max_ttl) = {
+        let (cancelled_tokens, jobs, max_hot_entry_bytes, max_ttl) = {
             let mut state = self.state.lock();
             state.purge_expired(now);
             let same_window =
@@ -545,152 +655,250 @@ impl PreloadManager {
             if same_window {
                 return;
             }
-            // Window or output context changed: cancel previous in-flight work immediately.
-            state.generation.cancel();
-            state.generation = CancellationToken::new();
+            let keep: HashSet<&str> = deduped.iter().map(|req| req.song_id.as_str()).collect();
+            let cancelled_tokens = state.take_dropped_in_flight(&keep, context);
+            state.retain_window(&keep, context);
             state.active_window = deduped.clone();
             state.active_context = Some(context.clone());
 
-            let keep: HashSet<&str> = deduped.iter().map(|req| req.song_id.as_str()).collect();
-            state.retain_window(&keep, context);
-
             if state.backoff_until.is_some_and(|until| now < until) {
+                (
+                    cancelled_tokens,
+                    Vec::new(),
+                    state.max_hot_entry_bytes,
+                    state.max_ttl,
+                )
+            } else {
+                let state = &mut *state;
+                let mut jobs: Vec<PreloadJob> = Vec::new();
+                for req in &deduped {
+                    let key = CacheKey::new(req.song_id.clone(), context.clone());
+                    let mut byte_delta: Option<(usize, usize)> = None;
+                    let spawn_plan = match state.entries.get_mut(&key) {
+                        Some(existing) if existing.tier >= req.tier => {
+                            existing.last_used = now;
+                            // If a Hot entry moved back to Warm (e.g. Play Next), shed
+                            // its buffered segments so RAM stays focused on N+1.
+                            if existing.tier == PreloadTier::Hot && req.tier == PreloadTier::Warm {
+                                let old_bytes = existing.byte_size;
+                                existing.hot_segments.clear();
+                                existing.tier = PreloadTier::Warm;
+                                existing.recompute_bytes();
+                                byte_delta = Some((old_bytes, existing.byte_size));
+                            }
+                            None
+                        }
+                        Some(existing) => {
+                            existing.last_used = now;
+                            if state.in_flight_tasks.contains_key(&key) {
+                                None
+                            } else {
+                                // Promote Warm -> Hot reusing the resolved manifest & keys.
+                                Some((
+                                    Some(existing.plan.clone()),
+                                    existing.fetched_at,
+                                    existing.ttl,
+                                ))
+                            }
+                        }
+                        None => {
+                            if state.in_flight_tasks.contains_key(&key) {
+                                // Keep the surviving task running; its commit loop reads desired tier.
+                                None
+                            } else {
+                                Some((None, now, state.max_ttl))
+                            }
+                        }
+                    };
+                    if let Some((old_bytes, new_bytes)) = byte_delta {
+                        state.total_bytes = state
+                            .total_bytes
+                            .saturating_sub(old_bytes)
+                            .saturating_add(new_bytes);
+                    }
+                    if let Some((existing_plan, fetched_at, ttl)) = spawn_plan {
+                        let (task_id, token) = state.register_task(key.clone());
+                        jobs.push(PreloadJob {
+                            req: req.clone(),
+                            key,
+                            task_id,
+                            token,
+                            existing_plan,
+                            fetched_at,
+                            ttl,
+                        });
+                    }
+                }
+                (
+                    cancelled_tokens,
+                    jobs,
+                    state.max_hot_entry_bytes,
+                    state.max_ttl,
+                )
+            }
+        };
+
+        cancel_all(cancelled_tokens);
+
+        for job in jobs {
+            self.spawn_job(
+                job,
+                context.clone(),
+                max_hot_entry_bytes,
+                max_ttl,
+                client.clone(),
+                keys.clone(),
+                ram_cache.clone(),
+            );
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn spawn_job(
+        &self,
+        job: PreloadJob,
+        context: PreloadContext,
+        max_hot_entry_bytes: usize,
+        max_ttl: Duration,
+        client: Arc<AppleClient>,
+        keys: Arc<dyn KeySource>,
+        ram_cache: Option<Arc<RamCachePolicy>>,
+    ) {
+        let PreloadJob {
+            req,
+            key,
+            task_id,
+            token,
+            existing_plan,
+            fetched_at,
+            ttl: existing_ttl,
+        } = job;
+        let format = context.format();
+        let state = self.state.clone();
+        let semaphore = self.semaphore.clone();
+        tokio::spawn(async move {
+            let _in_flight = InFlightGuard {
+                state: state.clone(),
+                key: key.clone(),
+                task_id,
+            };
+            let _permit = tokio::select! {
+                biased;
+                () = token.cancelled() => return,
+                permit = semaphore.acquire() => match permit {
+                    Ok(permit) => permit,
+                    Err(_) => return,
+                },
+            };
+            if token.is_cancelled() {
                 return;
             }
 
-            let mut jobs: Vec<(PreloadRequest, Option<Arc<StreamPlan>>, Instant, Duration)> =
-                Vec::new();
-            for req in &deduped {
-                let key = CacheKey::new(req.song_id.clone(), context.clone());
-                let mut byte_delta: Option<(usize, usize)> = None;
-                match state.entries.get_mut(&key) {
-                    Some(existing) if existing.tier >= req.tier => {
-                        existing.last_used = now;
-                        // If a Hot entry moved back to Warm (e.g. queue insertion), shed
-                        // its buffered segments so RAM stays focused on N+1.
-                        if existing.tier == PreloadTier::Hot && req.tier == PreloadTier::Warm {
-                            let old_bytes = existing.byte_size;
-                            existing.hot_segments.clear();
-                            existing.tier = PreloadTier::Warm;
-                            existing.recompute_bytes();
-                            byte_delta = Some((old_bytes, existing.byte_size));
+            let resolved = match existing_plan {
+                Some(plan) => Ok((plan, fetched_at, existing_ttl)),
+                None => {
+                    let work = async {
+                        let http = client.http_client();
+                        let resolved =
+                            stream::resolve_playlist(&client, keys, &req.song_id, None, format)
+                                .await?;
+                        if resolved.live.is_some() {
+                            return Err(AppleError::NoRendition("live stream".into()));
                         }
-                    }
-                    Some(existing) => {
-                        // Promote Warm -> Hot reusing the already resolved manifest & keys.
-                        existing.last_used = now;
-                        jobs.push((
-                            req.clone(),
-                            Some(existing.plan.clone()),
-                            existing.fetched_at,
-                            existing.ttl,
-                        ));
-                    }
-                    None => {
-                        jobs.push((req.clone(), None, now, state.max_ttl));
+                        let plan = StreamPlan::from_resolved(http, resolved, ram_cache);
+                        let ttl = derive_ttl(&plan, max_ttl);
+                        if ttl.is_zero() {
+                            return Err(AppleError::Manifest("signed URL already expired".into()));
+                        }
+                        Ok::<_, AppleError>((plan, Instant::now(), ttl))
+                    };
+                    tokio::select! {
+                        biased;
+                        () = token.cancelled() => return,
+                        result = work => result,
                     }
                 }
-                if let Some((old_bytes, new_bytes)) = byte_delta {
-                    state.total_bytes = state
-                        .total_bytes
-                        .saturating_sub(old_bytes)
-                        .saturating_add(new_bytes);
-                }
-            }
-            (
-                state.generation.clone(),
-                jobs,
-                state.max_hot_entry_bytes,
-                state.max_ttl,
-            )
-        };
+            };
 
-        for (req, existing_plan, fetched_at, existing_ttl) in jobs {
-            let state = self.state.clone();
-            let semaphore = self.semaphore.clone();
-            let token = token.clone();
-            let client = client.clone();
-            let keys = keys.clone();
-            let ram_cache = ram_cache.clone();
-            let context = context.clone();
-            tokio::spawn(async move {
-                let _permit = tokio::select! {
-                    biased;
-                    () = token.cancelled() => return,
-                    permit = semaphore.acquire() => match permit {
-                        Ok(permit) => permit,
-                        Err(_) => return,
-                    },
-                };
-                if token.is_cancelled() {
+            let (plan, fetched_at, ttl) = match resolved {
+                Ok(ok) => ok,
+                Err(AppleError::Busy { retry_after, .. }) => {
+                    let wait = retry_after.unwrap_or(DEFAULT_BUSY_BACKOFF);
+                    let mut guard = state.lock();
+                    guard.backoff_until = Some(Instant::now() + wait);
+                    tracing::warn!(
+                        song_id = %req.song_id,
+                        ?wait,
+                        "preloader backing off after busy response"
+                    );
                     return;
                 }
-                {
+                Err(error) => {
+                    tracing::debug!(song_id = %req.song_id, %error, "preload resolve failed");
+                    return;
+                }
+            };
+
+            let mut hot_segments = Vec::new();
+            let mut tier = PreloadTier::Warm;
+            let mut hot_attempted = false;
+
+            loop {
+                let need_hot = {
+                    let now = Instant::now();
                     let mut guard = state.lock();
-                    guard.in_flight += 1;
-                }
-                struct InFlightGuard(Arc<Mutex<PreloadState>>);
-                impl Drop for InFlightGuard {
-                    fn drop(&mut self) {
-                        let mut guard = self.0.lock();
-                        guard.in_flight = guard.in_flight.saturating_sub(1);
+                    if token.is_cancelled() || guard.active_context.as_ref() != Some(&context) {
+                        return;
                     }
-                }
-                let _in_flight = InFlightGuard(state.clone());
-
-                let resolved = match existing_plan {
-                    Some(plan) => Ok((plan, fetched_at, existing_ttl)),
-                    None => {
-                        let work = async {
-                            let http = client.http_client();
-                            let resolved =
-                                stream::resolve_playlist(&client, keys, &req.song_id, None, format)
-                                    .await?;
-                            if resolved.live.is_some() {
-                                return Err(AppleError::NoRendition("live stream".into()));
-                            }
-                            let plan = StreamPlan::from_resolved(http, resolved, ram_cache);
-                            let ttl = derive_ttl(&plan, max_ttl);
-                            if ttl.is_zero() {
-                                return Err(AppleError::Manifest(
-                                    "signed URL already expired".into(),
-                                ));
-                            }
-                            Ok::<_, AppleError>((plan, Instant::now(), ttl))
-                        };
-                        tokio::select! {
-                            biased;
-                            () = token.cancelled() => return,
-                            result = work => result,
+                    let Some(desired) = guard
+                        .active_window
+                        .iter()
+                        .find(|item| item.song_id == req.song_id)
+                        .map(|item| item.tier)
+                    else {
+                        return;
+                    };
+                    if desired == PreloadTier::Hot && !hot_attempted {
+                        true
+                    } else {
+                        if desired == PreloadTier::Warm {
+                            hot_segments.clear();
+                            tier = PreloadTier::Warm;
                         }
-                    }
-                };
-
-                let (plan, fetched_at, ttl) = match resolved {
-                    Ok(ok) => ok,
-                    Err(AppleError::Busy { retry_after, .. }) => {
-                        let wait = retry_after.unwrap_or(DEFAULT_BUSY_BACKOFF);
-                        let mut guard = state.lock();
-                        guard.backoff_until = Some(Instant::now() + wait);
-                        tracing::warn!(
-                            song_id = %req.song_id,
-                            ?wait,
-                            "preloader backing off after busy response"
-                        );
-                        return;
-                    }
-                    Err(error) => {
-                        tracing::debug!(song_id = %req.song_id, %error, "preload resolve failed");
+                        let mut entry = CachedAsset {
+                            tier,
+                            plan: plan.clone(),
+                            hot_segments,
+                            fetched_at,
+                            ttl,
+                            last_used: now,
+                            byte_size: 0,
+                        };
+                        if !entry.is_expired(now) {
+                            entry.recompute_bytes();
+                            guard.insert_or_replace(key, entry, now);
+                        }
                         return;
                     }
                 };
 
-                let mut hot_segments = Vec::new();
-                let mut tier = PreloadTier::Warm;
-                if req.tier == PreloadTier::Hot {
+                if need_hot {
+                    hot_attempted = true;
                     let count = hot_segment_target(plan.segments());
                     let mut seg_bytes = 0usize;
                     for index in 0..count {
+                        let still_hot = {
+                            let guard = state.lock();
+                            !token.is_cancelled()
+                                && guard.active_context.as_ref() == Some(&context)
+                                && guard.active_window.iter().any(|item| {
+                                    item.song_id == req.song_id && item.tier == PreloadTier::Hot
+                                })
+                        };
+                        if !still_hot {
+                            hot_segments.clear();
+                            break;
+                        }
                         let fetched = tokio::select! {
                             biased;
                             () = token.cancelled() => return,
@@ -730,47 +938,8 @@ impl PreloadManager {
                         tier = PreloadTier::Hot;
                     }
                 }
-
-                if token.is_cancelled() {
-                    return;
-                }
-                let now = Instant::now();
-                let mut guard = state.lock();
-                if guard.active_context.as_ref() != Some(&context)
-                    || !guard
-                        .active_window
-                        .iter()
-                        .any(|item| item.song_id == req.song_id)
-                {
-                    return;
-                }
-                // Respect the active tier if the queue shifted while we waited.
-                let desired = guard
-                    .active_window
-                    .iter()
-                    .find(|item| item.song_id == req.song_id)
-                    .map_or(PreloadTier::Warm, |item| item.tier);
-                if desired == PreloadTier::Warm {
-                    hot_segments.clear();
-                    tier = PreloadTier::Warm;
-                }
-                let mut entry = CachedAsset {
-                    tier,
-                    plan,
-                    hot_segments,
-                    fetched_at,
-                    ttl,
-                    last_used: now,
-                    byte_size: 0,
-                };
-                if entry.is_expired(now) {
-                    return;
-                }
-                entry.recompute_bytes();
-                let key = CacheKey::new(req.song_id, context);
-                guard.insert_or_replace(key, entry, now);
-            });
-        }
+            }
+        });
     }
 }
 
