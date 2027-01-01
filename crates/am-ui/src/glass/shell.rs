@@ -172,16 +172,18 @@ fn lit(app: &App, entries: &[Entry<'_>]) -> Option<usize> {
         })
     };
     find(&|screen| selected(app, screen)).or_else(|| {
-        let inside = theme::golden()
-            && matches!(
-                app.screen,
-                Screen::Album(_)
-                    | Screen::Playlist(_)
-                    | Screen::Artist(_)
-                    | Screen::DownloadedGroup(_)
-            );
+        // These never have a row: no need to look for one.
+        let rowless = |page: &Screen| {
+            matches!(
+                page,
+                Screen::Album(_) | Screen::Artist(_) | Screen::DownloadedGroup(_)
+            )
+        };
+        let inside =
+            theme::golden() && (rowless(&app.screen) || matches!(app.screen, Screen::Playlist(_)));
         let opened = |page: &Screen| find(&|screen| screen == page);
-        app.history.iter().rev().filter(|_| inside).find_map(opened)
+        let pages = app.history.iter().rev().filter(|_| inside);
+        pages.filter(|page| !rowless(page)).find_map(opened)
     })
 }
 
