@@ -13,6 +13,8 @@ use crate::ui::Ui;
 use crate::widgets::press::{finger_speed, rubber_band};
 use crate::widgets::progress::{PETALS, petals, turning};
 
+mod middle;
+
 /// Scrolling with smooth wheel steps, elastic ends and overlay scroll bars.
 /// Vertical by default; [`Self::horizontal`] lays the content out in a row
 /// and [`Self::both`] scrolls on two axes. `fade` dissolves content at the
@@ -351,6 +353,12 @@ impl<'a> ScrollArea<'a> {
         let pointer = [pointer.x, pointer.y];
         let trigger = TRIGGER.0.min(h * TRIGGER.1);
         let refreshing = self.refresh.as_ref().is_some_and(|r| **r);
+        if ui.ctx.input.middle.is_some() && self.y && max[1] > 1.0 && ui.live()
+            && !refreshing && !s.refreshing && s.axes[1].motion != Motion::Finger
+            && let Some(origin) = ui.ctx.middle_origin(id, area)
+        {
+            middle::scroll(ui, area, &mut s, origin, max[1]);
+        }
         let (began, ended) = (refreshing && !s.refreshing, !refreshing && s.refreshing);
         s.refreshing = refreshing;
         if began {
@@ -628,6 +636,7 @@ pub fn scroll_offset(ui: &mut Ui, id: &'static str) -> Vec2 {
 /// Moves the area `id` inside `ui` to `offset` as the wheel does, gliding there.
 pub fn scroll_to(ui: &mut Ui, id: &'static str, offset: Vec2) {
     let id: Id = ui.make_id(id);
+    middle::cancel(ui, id);
     let mut s: State = ui.ctx.get(id);
     for (a, v) in [offset.x, offset.y].into_iter().enumerate() {
         s.axes[a].motion = Motion::Wheel;
@@ -639,6 +648,7 @@ pub fn scroll_to(ui: &mut Ui, id: &'static str, offset: Vec2) {
 /// Jump the area `id` inside `ui` to `offset`. Call before the area is shown.
 pub fn set_scroll_offset(ui: &mut Ui, id: &'static str, offset: Vec2) {
     let id: Id = ui.make_id(id);
+    middle::cancel(ui, id);
     let mut s: State = ui.ctx.get(id);
     for (a, v) in [offset.x, offset.y].into_iter().enumerate() {
         s.axes[a].motion = Motion::Wheel;

@@ -574,6 +574,9 @@ impl<A: App> Host<A> {
         let suspended = self.suspension_requested();
         if suspended != self.suspended {
             self.suspended = suspended;
+            if suspended {
+                self.events.retain(|event| !matches!(event, Event::Middle(_)));
+            }
             self.app
                 .window_visibility_changed(&mut self.ctx, !suspended);
         }
@@ -689,6 +692,7 @@ impl<A: App> Host<A> {
     }
 
     fn suspend_frame(&mut self) {
+        self.ctx.input.middle = None;
         self.redraw = false;
         self.wake_at = None;
         self.next_frame = None;
@@ -1232,6 +1236,10 @@ impl<A: App> ApplicationHandler<HostEvent> for Host<A> {
                 (ElementState::Pressed, MouseButton::Left) => self.events.push(Event::PointerDown),
                 (ElementState::Released, MouseButton::Left) => self.events.push(Event::PointerUp),
                 (ElementState::Pressed, MouseButton::Right) => self.events.push(Event::SecondaryDown),
+                #[cfg(target_os = "windows")]
+                (state, MouseButton::Middle) if !self.suspended => {
+                    self.events.push(Event::Middle(state == ElementState::Pressed));
+                }
                 (ElementState::Pressed, MouseButton::Back) => {
                     self.events.push(Event::SideDown(SideButton::Back));
                 }
