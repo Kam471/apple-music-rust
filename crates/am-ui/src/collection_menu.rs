@@ -89,15 +89,13 @@ impl App {
                 return self.added_to_apple_library(&id, result);
             }
             CollectionMessage::QueueNext(tracks) => {
-                let count = tracks.len();
-                // Each one goes right after the current song: last one first.
-                for track in tracks.into_iter().rev() {
-                    self.enqueue_first(track);
+                let count = self.enqueue_next_batch(tracks);
+                if count > 0 {
+                    self.notify(
+                        Icon::Check,
+                        fill("Next in the queue: {0}", &[&songs(count)]),
+                    );
                 }
-                self.notify(
-                    Icon::Check,
-                    fill("Next in the queue: {0}", &[&songs(count)]),
-                );
             }
             CollectionMessage::AddToLocal { playlist, tracks } => {
                 let db = self.db();
