@@ -901,6 +901,7 @@ pub enum Message {
     SetSquareCovers(bool),
     SetQueueSidebar(bool),
     SetImmersive(am_config::ImmersiveConfig),
+    SetMiniPlayer(am_config::MiniPlayerConfig),
     /// Jumps to a place of the queue, which stays as it is.
     PlayQueued(usize),
     CreatePlaylist,
@@ -4074,6 +4075,7 @@ impl App {
             Message::SetSquareCovers(on) => self.services.config.lock().ui.square_covers = on,
             Message::SetQueueSidebar(on) => self.services.config.lock().ui.queue_sidebar = on,
             Message::SetImmersive(shown) => self.services.config.lock().ui.immersive = shown,
+            Message::SetMiniPlayer(shown) => self.services.config.lock().ui.mini_player = shown,
             Message::ToggleSidebarSection(section) => {
                 if !self.collapsed_sections.remove(&section) {
                     self.collapsed_sections.insert(section);

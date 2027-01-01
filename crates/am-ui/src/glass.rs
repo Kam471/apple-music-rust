@@ -106,8 +106,6 @@ mod collaborators;
 mod collection_menu;
 mod collections;
 mod connect;
-#[cfg(windows)]
-mod desktop_mini;
 mod discord;
 mod downloads;
 mod effects;
@@ -126,6 +124,7 @@ mod logo;
 mod lyrics;
 mod marquee;
 mod mini;
+mod mini_player;
 mod motion;
 mod new_playlist;
 mod phone;
@@ -388,6 +387,11 @@ async fn dispatch_loop(
             }
         }
         // Here rather than in a frame: a minimised window draws none.
+        if crate::chrome::has_pending_hotkey() {
+            if let Some(waker) = waker.lock().clone() {
+                waker.wake();
+            }
+        }
         let app = app.lock();
         let can_favourite = app.now.is_some() && !app.on_radio();
         let favourite = can_favourite
@@ -473,8 +477,6 @@ struct GlassApp {
     /// Thumbnails already asked for, so a frame does not ask twice.
     artwork_requested: RefCell<requests::Requests>,
     window: Option<WindowHandle>,
-    #[cfg(windows)]
-    desktop_mini: desktop_mini::Mini,
     window_maximized: bool,
     /// The window buttons on screen.
     window_buttons: am_config::WindowButtons,
@@ -500,6 +502,7 @@ struct GlassApp {
     /// The playlist folders open in the sidebar.
     open_folders: HashSet<String>,
     big_player: big_player::BigPlayer,
+    mini_player: mini_player::MiniPlayer,
     full_screen: full_screen::FullScreen,
     mini: mini::Mini,
     card_motion: card_motion::CardMotion,
@@ -541,10 +544,6 @@ impl GlassApp {
     /// unit used to create the window, so DPI changes do not create a second
     /// source of truth for the saved size.
     fn capture_window_size(&mut self, window: &rust_glass::winit::window::Window) {
-        #[cfg(windows)]
-        if self.desktop_mini.active() {
-            return;
-        }
         let logical = window.inner_size().to_logical::<f32>(window.scale_factor());
         let size = (logical.width, logical.height);
         if size.0.is_finite()
@@ -555,6 +554,7 @@ impl GlassApp {
             // The size to come back to is the one before filling the monitor.
             && !self.fills_screen()
             && !self.is_mini()
+            && !self.mini_player.open
         {
             self.last_window_size = Some(size);
             self.send(Message::WindowResized(size.0, size.1));
@@ -1725,7 +1725,7 @@ impl GlassApp {
         }
     }
 
-    fn handle_keyboard(&self, ctx: &mut Context) {
+    fn handle_keyboard(&mut self, ctx: &mut Context) {
         self.reveal_playing(ctx);
         self.queue_edit_shortcut(ctx);
         use rust_glass::input::Key;
@@ -1733,6 +1733,17 @@ impl GlassApp {
             self.send(Message::Navigate(Screen::Settings));
         }
         if ctx.input.preedit.is_some() {
+            return;
+        }
+        if mini_player::OFFERED
+            && !self.text_editing
+            && !ctx.popup_shown()
+            && take_command_shift(&mut ctx.input, Key::Char('m'))
+        {
+            let cfg = self.app.lock().config().ui.mini_player;
+            if let Some(saved) = self.mini_player.toggle(ctx, cfg, self.window) {
+                self.send(Message::SetMiniPlayer(saved));
+            }
             return;
         }
         // A modifier can already have been released by the end of the
@@ -1816,16 +1827,25 @@ fn take_command(input: &mut rust_glass::input::Input, key: rust_glass::input::Ke
     fresh
 }
 
+fn take_command_shift(input: &mut rust_glass::input::Input, key: rust_glass::input::Key) -> bool {
+    if input.preedit.is_some()
+        || !input
+            .keys
+            .iter()
+            .any(|(k, m)| *k == key && m.command && !m.alt && m.shift)
+    {
+        return false;
+    }
+    let fresh = input.key_once(key);
+    input.take_key(key);
+    fresh
+}
+
 fn app_dark(ui: &Ui) -> bool {
     ui.ctx.theme.dark
 }
 
 impl AppTrait for GlassApp {
-    #[cfg(windows)]
-    fn window_attached(&mut self, window: std::sync::Weak<rust_glass::winit::window::Window>) {
-        self.desktop_mini.window = window;
-    }
-
     fn window_created(&mut self, window: &rust_glass::winit::window::Window) {
         tracing::info!("native window created");
         self.window = WindowHandle::of(window);
@@ -1914,8 +1934,6 @@ impl AppTrait for GlassApp {
         let size = self
             .last_window_size
             .unwrap_or((self.window_points.x, self.window_points.y));
-        #[cfg(windows)]
-        let size = self.desktop_mini.normal_size().unwrap_or(size);
         if size.0.is_finite() && size.1.is_finite() && size.0 > 0.0 && size.1 > 0.0 {
             app.window_size = Some(size);
         }
@@ -1995,12 +2013,7 @@ impl AppTrait for GlassApp {
                 ui.queue_sidebar,
             )
         };
-        #[cfg(windows)]
-        if self.desktop_mini.active() {
-            self.show_desktop_mini(ctx);
-            return;
-        }
-        self.chosen_zoom = if self.is_mini() {
+        self.chosen_zoom = if self.is_mini() || self.mini_player.open {
             1.0
         } else {
             zoom_in(self.window_points, scale)
@@ -2053,6 +2066,7 @@ impl AppTrait for GlassApp {
         if self.last_window_size != Some(window_size)
             && !self.fills_screen()
             && !self.is_mini()
+            && !self.mini_player.open
             && !self.video.full
         {
             self.last_window_size = Some(window_size);
@@ -2098,6 +2112,19 @@ impl AppTrait for GlassApp {
             self.draw_window_buttons(ctx, app.dark);
             let (left, right) = shell::title_insets(self.window_buttons);
             chrome::set_title_bar_insets(left, right);
+            return;
+        }
+
+        if let Some(handle) = self.window {
+            let toggle = app.config().ui.mini_player.global_hotkey;
+            // A locked window takes no click, so its key has to be there.
+            handle.set_global_hotkeys(toggle, toggle || self.mini_player.click_through);
+        }
+        self.poll_global_hotkeys(ctx, &app);
+
+        if self.draw_mini_player(ctx, &app) {
+            drop(app);
+            self.handle_keyboard(ctx);
             return;
         }
 
@@ -2220,10 +2247,6 @@ impl AppTrait for GlassApp {
                 side_buttons::Scene::Page
             };
             self.follow_side_buttons(ctx, scene);
-            #[cfg(windows)]
-            if self.enter_desktop_mini(ctx) {
-                return;
-            }
             self.handle_keyboard(ctx);
         }
     }
@@ -2322,8 +2345,6 @@ pub fn run(services: Arc<Services>, link: Option<String>) -> Result<(), String> 
     let result = rust_glass::run(
         options,
         GlassApp {
-            #[cfg(windows)]
-            desktop_mini: desktop_mini::Mini::new(min_size),
             app: shared_app,
             input,
             waker,
@@ -2352,6 +2373,7 @@ pub fn run(services: Arc<Services>, link: Option<String>) -> Result<(), String> 
             smart_page: None,
             open_folders: Default::default(),
             big_player: Default::default(),
+            mini_player: Default::default(),
             full_screen: Default::default(),
             mini: Default::default(),
             card_motion: Default::default(),
@@ -2549,6 +2571,7 @@ pub fn run_android_ui(session: &AndroidSession, link: Option<String>) -> Result<
             smart_page: None,
             open_folders: Default::default(),
             big_player: Default::default(),
+            mini_player: Default::default(),
             full_screen: Default::default(),
             mini: Default::default(),
             card_motion: Default::default(),
@@ -2890,8 +2913,6 @@ pub(crate) mod preview_tests {
         app.transport = am_audio::Transport::Paused;
         let (input, _receiver) = tokio::sync::mpsc::unbounded_channel();
         GlassApp {
-            #[cfg(windows)]
-            desktop_mini: Default::default(),
             app: Arc::new(Mutex::new(app)),
             input,
             waker: Arc::new(Mutex::new(None)),
@@ -2923,6 +2944,7 @@ pub(crate) mod preview_tests {
             smart_page: None,
             open_folders: Default::default(),
             big_player: Default::default(),
+            mini_player: Default::default(),
             full_screen: Default::default(),
             mini: Default::default(),
             card_motion: Default::default(),
@@ -4553,8 +4575,6 @@ pub(crate) mod preview_tests {
             editable: true,
         });
         let mut app = GlassApp {
-            #[cfg(windows)]
-            desktop_mini: Default::default(),
             app: Arc::new(Mutex::new(state)),
             input,
             waker: Arc::new(Mutex::new(None)),
@@ -4586,6 +4606,7 @@ pub(crate) mod preview_tests {
             smart_page: None,
             open_folders: Default::default(),
             big_player: Default::default(),
+            mini_player: Default::default(),
             full_screen: Default::default(),
             mini: Default::default(),
             card_motion: Default::default(),
