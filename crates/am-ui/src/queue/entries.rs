@@ -204,6 +204,7 @@ impl Entries {
 
     pub(super) fn spread_artists(&mut self, queue: &mut [Track], first: usize) {
         super::spacing::spread(&mut queue[first..], &mut self.current[first..]);
+        self.refresh_tail();
     }
 
     pub(super) fn move_to(&mut self, from: usize, to: usize) {

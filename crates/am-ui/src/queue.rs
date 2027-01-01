@@ -125,6 +125,8 @@ impl App {
         });
         if space_artists {
             entries.spread_artists(&mut shuffled, first);
+            // The similar songs still come after the chosen ones.
+            entries.group_upcoming(&mut shuffled, first + 1);
         }
         self.unshuffled = Some(std::mem::replace(&mut self.queue, shuffled));
         self.queue_entries = entries;
@@ -873,6 +875,33 @@ mod tests {
         assert_eq!(saved.restore_order(0), Some(0));
         assert_eq!(original, [0, 1].map(track));
         assert_eq!(visible, original);
+    }
+
+    #[tokio::test]
+    async fn spacing_artists_keeps_the_similar_songs_after_the_chosen_ones() {
+        let (mut app, _) = App::new(crate::glass::preview_tests::services().await);
+        let by = |id, name: &str| Track {
+            artist: name.into(),
+            artist_id: None,
+            ..track(id)
+        };
+        app.space_artists = true;
+        let _ = app.play_tracks((0..4).map(|id| by(id, "A")).collect(), 0);
+        app.append_tracks((4..8).map(|id| by(id, "B")).collect(), true);
+        app.toggle_shuffle();
+        assert_eq!(app.chosen_upcoming(), 3);
+        assert!(app.queue[1..4].iter().all(|song| song.artist == "A"));
+        // A new round mixes everything, so the boundary is counted again.
+        app.repeat = Repeat::All;
+        app.queue_index = app.queue.len() - 1;
+        let _ = app.advance();
+        let last = app
+            .upcoming()
+            .iter()
+            .rposition(|song| song.artist == "A")
+            .map_or(0, |at| at + 1);
+        assert_eq!(app.chosen_upcoming(), last);
+        app.services.engine.shutdown();
     }
 
     #[tokio::test]
