@@ -381,7 +381,21 @@ impl App {
         };
         let activity_track = track.clone();
         let radio_container = radio_activity_container(self.station.as_ref());
-        let activity_container = radio_container.or_else(|| match &self.screen {
+        // What was opened, not the album of each song. A song added to the queue
+        // since then still counts for its own.
+        let current = self.queue.get(self.queue_index);
+        let playlist = current
+            .filter(|current| radio_container.is_none() && current.id == track.id)
+            .and_then(|_| self.queue_entries.playlist_at(self.queue_index));
+        let playlist_container = playlist.map(|playlist| {
+            self.home.playlist_played(playlist, track);
+            am_applemusic::activity::ActivityContainer::Playlist {
+                id: playlist.id.clone(),
+                global: playlist.global.clone(),
+            }
+        });
+        let opened = radio_container.or(playlist_container);
+        let activity_container = opened.or_else(|| match &self.screen {
             // Only when it was started here: the next song of the queue may
             // begin while the page of another album is open.
             Screen::Album(id) if self.detail_tracks.iter().any(|t| t.id == track.id) => Some(

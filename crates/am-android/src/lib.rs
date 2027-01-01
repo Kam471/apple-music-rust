@@ -255,6 +255,15 @@ pub extern "system" fn Java_dev_applemusicrust_MainActivity_nativeImeKey(
 }
 
 #[no_mangle]
+pub extern "system" fn Java_dev_applemusicrust_MainActivity_nativeKeyboardCover(
+    _env: JNIEnv<'_>,
+    _class: JClass<'_>,
+    pixels: jint,
+) {
+    rust_glass::app::android_keyboard_cover(pixels);
+}
+
+#[no_mangle]
 pub extern "system" fn Java_dev_applemusicrust_PlaybackService_nativeShutdown(
     _env: JNIEnv<'_>,
     _class: JClass<'_>,

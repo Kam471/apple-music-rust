@@ -11,6 +11,7 @@ use am_applemusic::lyrics::{active_line, LyricLine};
 use am_config::ImmersiveConfig;
 use chrono::{Datelike, Timelike};
 use rust_glass::prelude::*;
+use rust_glass::text::TextEngine;
 use rust_glass::Tilt;
 
 use super::lyrics::INTERLUDE;
@@ -52,6 +53,9 @@ pub(super) struct Immersive {
     beat: f32,
     /// The song whose lyrics were asked for from here.
     lyrics_requested: String,
+    /// The face of the words, and the song and line for which it was chosen.
+    face: Option<&'static str>,
+    face_for: (String, usize),
 }
 
 /// Whether the player fills the monitor: as the setting says, unless it was
@@ -398,7 +402,13 @@ impl GlassApp {
         }
         if let Some((line, group, chunk)) = words.filter(|_| parts.lyrics && covers_shown < 0.6) {
             let alpha = 1.0 - covers_shown / 0.6;
-            draw_words(ui, stage, (line, group), &chunk, position, alpha);
+            let immersive = &mut self.big_player.immersive;
+            if immersive.face_for.0 != track.id.0 || immersive.face_for.1 != line {
+                immersive.face = words_face(&mut ui.ctx.text, app.lyrics());
+                immersive.face_for = (track.id.0.clone(), line);
+            }
+            let face = immersive.face;
+            draw_words(ui, stage, (line, group), &chunk, face, position, alpha);
             if moving && playing {
                 // Every frame while a word appears, then the next word.
                 let wait = chunk
@@ -1424,12 +1434,25 @@ fn visual_order(chunk: &Chunk) -> Vec<unicode_bidi::Level> {
     super::lyrics::prepare_words(&parts).1
 }
 
+/// The faces for the words, the one they are designed for first.
+const FACES: [&str; 3] = ["Georgia", "Cambria", "Times New Roman"];
+
+/// The first face with every letter of the song, so that no word is drawn in two
+/// fonts: Georgia often lacks most of those of Vietnamese. Without any, the words
+/// are in the font of the interface.
+fn words_face(text: &mut TextEngine, lines: &[LyricLine]) -> Option<&'static str> {
+    FACES
+        .into_iter()
+        .find(|face| lines.iter().all(|line| text.has_latin(face, &line.text)))
+}
+
 /// Shows the words sung so far among the ones of the group.
 fn draw_words(
     ui: &mut Ui,
     stage: Rect,
     (line, group): (usize, usize),
     chunk: &Chunk,
+    face: Option<&'static str>,
     position: f64,
     alpha: f32,
 ) {
@@ -1453,7 +1476,10 @@ fn draw_words(
         }
     };
     let style = |size: f32| {
-        let style = TextStyle::new(size).weight(Weight::Bold).family("Georgia");
+        let style = TextStyle {
+            family: face,
+            ..TextStyle::new(size).weight(Weight::Bold)
+        };
         if dress == Dress::Shout {
             style
         } else {
@@ -1589,6 +1615,28 @@ mod tests {
         };
         assert_eq!(seen(&["صباح", "الخير"]), [1, 0]);
         assert_eq!(seen(&["good", "day"]), [0, 1]);
+    }
+
+    #[test]
+    fn the_words_are_in_a_face_with_all_their_letters() {
+        let mut text = TextEngine::new();
+        let song = |lines: &[&str]| -> Vec<LyricLine> {
+            let line = |text: &&str| LyricLine {
+                text: (*text).into(),
+                ..LyricLine::default()
+            };
+            lines.iter().map(line).collect()
+        };
+        // One line is enough: the face stays the same for the whole song.
+        let vietnamese = ["Paper lanterns", "Mưa vẫn rơi trên những mái phố cũ"];
+        let face = words_face(&mut text, &song(&vietnamese));
+        assert!(face.is_none_or(|face| text.has_latin(face, vietnamese[1])));
+        if text.has_family("Georgia") {
+            assert_eq!(words_face(&mut text, &song(&["Déjà vu"])), Some("Georgia"));
+            // Other alphabets have fonts of their own, whatever the face.
+            let mixed = song(&["오늘 밤 tonight", "صباح الخير"]);
+            assert_eq!(words_face(&mut text, &mixed), Some("Georgia"));
+        }
     }
 
     #[test]

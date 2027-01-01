@@ -55,6 +55,7 @@ mod playlist_refresh;
 mod playlist_view;
 mod preferences;
 mod queue;
+mod saved_queues;
 mod search;
 mod session;
 mod settings;
@@ -739,6 +740,7 @@ pub enum Message {
     ToggleSlowNetwork,
     ToggleShuffle,
     SetArtistSpacing(bool),
+    SetQueueFirst(bool),
     PlayShuffled(Vec<Track>),
     CycleRepeat,
     /// Asked for by the system, which says what it wants instead of the next state.
@@ -870,6 +872,7 @@ pub enum Message {
     AlbumNotFound(Option<String>),
     NewPlaylist(NewPlaylistMessage),
     SmartPlaylist(smart_playlists::Change),
+    SavedQueue(saved_queues::Change),
     PlaylistCover(CoverMessage),
     SetPlaylistSort(String, playlist_view::PlaylistSort),
     /// Prefer Shuffle for a playlist without changing the current queue.
@@ -1489,6 +1492,7 @@ pub struct App {
     stats: Option<LiveStats>,
     shuffle: bool,
     space_artists: bool,
+    queue_first: bool,
     /// Stable while a transition and its preload are being prepared.
     shuffle_draw: usize,
     /// The queue in its own order, while shuffle is on.
@@ -1549,6 +1553,7 @@ pub struct App {
     /// The library generation that supplied the local playlist links.
     local_playlist_generation: u64,
     smart: smart_playlists::Playlists,
+    saved_queues: saved_queues::Shelf,
     /// Visible account playlist ID to the local copy made at creation.
     playlist_links: HashMap<String, i64>,
     /// Local tracks on their way to (or just arrived in) the cloud library.
@@ -1588,6 +1593,7 @@ impl App {
         );
         let restore_library = library_cache.restore();
         let smart = smart_playlists::Playlists::load(&services, account.as_ref());
+        let saved_queues = saved_queues::Shelf::new(&services, account.as_ref());
         drop(account);
         let library_link = if web_only {
             LibraryLink::Ready
@@ -1820,6 +1826,7 @@ impl App {
             stats: None,
             shuffle: if resume { session.shuffle } else { false },
             space_artists: session.space_artists,
+            queue_first: session.queue_first,
             shuffle_draw: rand::random(),
             unshuffled: if resume {
                 session.unshuffled.clone()
@@ -1869,6 +1876,7 @@ impl App {
             local_playlists: Vec::new(),
             local_playlist_generation: 0,
             smart,
+            saved_queues,
             playlist_links: HashMap::new(),
             removal_pending: HashSet::new(),
             uploads: std::collections::HashMap::new(),
@@ -1945,6 +1953,7 @@ impl App {
             progress_id: None,
             shuffle: self.shuffle,
             space_artists: self.space_artists,
+            queue_first: self.queue_first,
             unshuffled: self.unshuffled.clone(),
             repeat: self.repeat,
             transport: self.transport.into(),
@@ -1997,6 +2006,7 @@ impl App {
             && state.queue_index == session::queue_index(self.queue_index, self.queue.len())
             && state.shuffle == self.shuffle
             && state.space_artists == self.space_artists
+            && state.queue_first == self.queue_first
             && state.repeat == self.repeat
             && state.add_only_here == self.add_only_here
             && state.history_mode == self.history_mode
@@ -2235,6 +2245,7 @@ impl App {
     /// Drops what was read from the account: it is another one, or none.
     fn forget_account_library(&mut self) {
         self.clear_listening();
+        self.saved_queues = Default::default();
         self.library_cache.leave();
         self.listening_time.finish(false);
         self.cover_uploads.clear();
@@ -2832,6 +2843,7 @@ impl App {
                 }
             }
             Message::SmartPlaylist(change) => return self.update_smart_playlist(change),
+            Message::SavedQueue(change) => return self.change_saved_queue(change),
             Message::PlaylistEdit(message) => return self.update_playlist_edit(message),
             Message::PlaylistFolder(message) => return self.update_playlist_folders(message),
             Message::ArtistPictures(message) => return self.update_artist_pictures(message),
@@ -3987,6 +3999,7 @@ impl App {
             }
             Message::ToggleShuffle => self.toggle_shuffle(),
             Message::SetArtistSpacing(on) => self.space_artists = on,
+            Message::SetQueueFirst(on) => self.set_queue_first(on),
             Message::CycleRepeat => {
                 self.repeat = match self.repeat {
                     Repeat::Off => Repeat::All,
@@ -4954,6 +4967,13 @@ impl App {
                 self.path.source = Some(quality);
             }
             Event::PathChanged(path) => self.path = path,
+            Event::DefaultOutputChanged => {
+                // The list of the outputs says which one it is.
+                let page = self.preferences.page;
+                if self.screen == Screen::Settings && page == Some(preferences::Page::Quality) {
+                    return Task::done(Message::LoadDevices);
+                }
+            }
             Event::Stats {
                 quality,
                 sink_format,
