@@ -36,7 +36,7 @@ impl Headless {
         let ppp = pixels_per_point;
         let gpu = Gpu::new(Gpu::cards(), None, true)?;
         let format = wgpu::TextureFormat::Rgba8Unorm;
-        let renderer = Renderer::new(&gpu, format);
+        let renderer = Renderer::new(&gpu, format, true);
         let mut ctx = Context::new();
         ctx.quality = crate::Quality::Full;
         let target = gpu.device.create_texture(&wgpu::TextureDescriptor {
@@ -337,6 +337,30 @@ mod tests {
         let (clean, reused) = (draw(false), draw(true));
         let wrong = clean.iter().zip(&reused).filter(|(a, b)| a.abs_diff(**b) > 2).count();
         assert_eq!(wrong, 0, "values left over from the old letters");
+    }
+
+    struct Rounded;
+
+    impl App for Rounded {
+        fn update(&mut self, ctx: &mut Context, _: &FrameInfo) {
+            ctx.clear_color = Color::hex(0x3366CC);
+            ctx.window_corner = 16.0;
+        }
+    }
+
+    #[test]
+    #[ignore = "requires a GPU"]
+    fn a_rounded_window_leaves_the_corners_clear() {
+        let mut headless = Headless::new(80, 60, 1.0).expect("GPU");
+        headless.step(&mut Rounded, 0.016, &[]);
+        let pixels = headless.pixels();
+        let at = |x: u32, y: u32| {
+            let i = ((y * 80 + x) * 4) as usize;
+            [pixels[i], pixels[i + 1], pixels[i + 2], pixels[i + 3]]
+        };
+        assert_eq!(at(0, 0)[3], 0, "the corner stayed opaque");
+        assert_eq!(at(40, 30)[3], 255, "the middle of the window went clear");
+        assert_eq!(at(40, 0)[3], 255, "the top edge went clear");
     }
 }
 

@@ -482,7 +482,7 @@ pub enum WindowButtons {
     System,
 }
 
-/// The corners of the window on Windows.
+/// The corners of the window on Windows and Linux.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum Corners {
