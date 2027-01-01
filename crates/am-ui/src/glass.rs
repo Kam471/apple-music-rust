@@ -2604,6 +2604,7 @@ pub(crate) mod preview_tests {
     mod selected_label;
     mod side_buttons;
     mod smart_playlist_pages;
+    mod song_menu;
     mod square_covers;
     use super::*;
     use rust_glass::headless::Headless;
