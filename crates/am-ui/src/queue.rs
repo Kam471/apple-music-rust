@@ -65,14 +65,12 @@ impl App {
         }
     }
 
-    fn shuffle_from(&mut self, start: usize, first: usize) {
+    fn shuffle_from(&mut self, start: usize, first: usize, space_artists: bool) {
         let mut entries = std::mem::take(&mut self.queue_entries);
         let mut shuffled = shuffled_from(&self.queue, &mut entries, start, first, |track| {
             self.left_out_of_shuffle(track)
         });
-        // The station chooses its own sequence. Lists keep the first song
-        // and the entire already played prefix, including skipped entries.
-        if self.space_artists && self.station.is_none() {
+        if space_artists {
             entries.spread_artists(&mut shuffled, first);
         }
         self.unshuffled = Some(std::mem::replace(&mut self.queue, shuffled));
@@ -81,7 +79,26 @@ impl App {
     }
 
     /// Replaces the queue and starts the track at `start`.
-    pub(crate) fn play_tracks(&mut self, mut tracks: Vec<Track>, start: usize) -> Task<Message> {
+    pub(crate) fn play_tracks(&mut self, tracks: Vec<Track>, start: usize) -> Task<Message> {
+        self.start_list(tracks, start, self.space_artists)
+    }
+
+    /// The caller restores the station after replacing the queue. Keep its
+    /// usual shuffle even on the first page, while no station is attached.
+    pub(crate) fn play_station_tracks(
+        &mut self,
+        tracks: Vec<Track>,
+        start: usize,
+    ) -> Task<Message> {
+        self.start_list(tracks, start, false)
+    }
+
+    fn start_list(
+        &mut self,
+        mut tracks: Vec<Track>,
+        start: usize,
+        space_artists: bool,
+    ) -> Task<Message> {
         if tracks.is_empty() {
             return Task::none();
         }
@@ -102,7 +119,7 @@ impl App {
         self.queue_index = start;
         self.unshuffled = None;
         if self.shuffle {
-            self.shuffle_from(start, 0);
+            self.shuffle_from(start, 0, space_artists);
         }
         let track = self.queue[self.queue_index].clone();
         self.play(track)
@@ -338,7 +355,11 @@ impl App {
         self.shuffle = !self.shuffle;
         if self.shuffle {
             if self.queue_index < self.queue.len() {
-                self.shuffle_from(self.queue_index, self.queue_index);
+                self.shuffle_from(
+                    self.queue_index,
+                    self.queue_index,
+                    self.space_artists && self.station.is_none(),
+                );
             }
         } else if let Some(original) = self.unshuffled.take() {
             // An edited snapshot can be missing the current occurrence.

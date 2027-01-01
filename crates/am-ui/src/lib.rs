@@ -3565,7 +3565,11 @@ impl App {
                 } else {
                     self.page_title()
                 };
-                let task = self.play_tracks(tracks, start);
+                let task = if replay_station.is_some() {
+                    self.play_station_tracks(tracks, start)
+                } else {
+                    self.play_tracks(tracks, start)
+                };
                 self.queue_source = source;
                 if let Some(mut station) = replay_station {
                     // A pending refill must not override this explicit choice.
