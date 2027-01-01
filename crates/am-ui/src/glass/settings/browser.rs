@@ -205,7 +205,7 @@ fn find(query: &str) -> Vec<Hit> {
                 "Global Hotkey (Ctrl+Shift+M)",
                 "Show Lyrics by Default",
                 "Show Queue by Default",
-                "Layout",
+                "Layout|mini player",
                 "Lyrics Style",
                 "Backdrop Strength",
                 "Window Opacity",
@@ -276,6 +276,7 @@ fn find(query: &str) -> Vec<Hit> {
                 "Open Settings" => "keyboard shortcuts ctrl command",
                 "App Size" => "scale zoom dpi",
                 "Layout" => "sidebar player bar macos golden interface look",
+                "Layout|mini player" => "miniplayer card compact strip",
                 "Design" => "glass frosted solid",
                 "Square Covers" => "album playlist artwork cover art wide header",
                 "Queue in Sidebar" => "up next playing next history side panel dock right",
@@ -296,12 +297,17 @@ fn find(query: &str) -> Vec<Hit> {
                 "Hide When Minimised" => "system tray minimize background",
                 _ => "",
             };
-            let option = match key {
-                "Song Transitions" => tr("Crossfade"),
-                "Mix Length" => tr("Automatic"),
-                _ => "",
+            let (option, other) = match key {
+                "Song Transitions" => (tr("Crossfade"), ""),
+                "Mix Length" => (tr("Automatic"), ""),
+                "Layout" => (tr("Classic|layout"), "macOS 27"),
+                "Layout|mini player" => (tr("Card"), tr("Compact Strip")),
+                _ => ("", ""),
             };
-            let words = search_fold(&format!("{title} {key} {} {synonyms} {option}", tr(key)));
+            let words = search_fold(&format!(
+                "{title} {key} {} {synonyms} {option} {other}",
+                tr(key)
+            ));
             if text.split_whitespace().all(|word| words.contains(word)) {
                 out.push(Hit {
                     page,
@@ -813,6 +819,34 @@ mod tests {
             assert!(hits.iter().any(found), "{term}");
         }
         assert!(find("  ").is_empty());
+    }
+
+    #[test]
+    fn layout_options_open_the_page_they_belong_to() {
+        for language in crate::glass::LANGUAGES {
+            crate::lang::tests::only_here(language.tag);
+            let layout = |query, page, key| {
+                find(query)
+                    .iter()
+                    .any(|hit| hit.page == page && hit.key == Some(key))
+            };
+            for term in [tr("Layout"), tr("Classic|layout"), "macOS 27"] {
+                assert!(
+                    layout(term, Page::Appearance, "Layout"),
+                    "{} {term}",
+                    language.tag
+                );
+            }
+            assert!(!find("macos").iter().any(|h| h.page == Page::MiniPlayer));
+            for term in ["compact strip", tr("Card"), tr("Compact Strip")] {
+                assert_eq!(
+                    layout(term, Page::MiniPlayer, "Layout|mini player"),
+                    offered(Page::MiniPlayer),
+                    "{} {term}",
+                    language.tag
+                );
+            }
+        }
     }
 
     #[test]
