@@ -9444,6 +9444,110 @@ pt Músicas baixadas
 ko 다운로드한 노래
 tr İndirilen Şarkılar
 
+Keep History
+it Conserva cronologia
+zh-Hans 保留历史记录
+zh-Hant 保留記錄
+ja 履歴の保存期間
+es Conservar historial
+fr Conserver l’historique
+de Verlauf behalten
+ru Хранить историю
+pt Manter histórico
+ko 기록 보관 기간
+tr Geçmişi Sakla
+
+How long to keep plays and listening statistics on this PC.
+it Per quanto tempo conservare gli ascolti e le statistiche su questo PC.
+zh-Hans 在这台电脑上保留播放记录和收听统计数据的时长。
+zh-Hant 在這部電腦上保留播放記錄和聆聽統計資料的時間。
+ja このPCに再生履歴と視聴統計を保存する期間です。
+es Durante cuánto tiempo se guardan las reproducciones y las estadísticas en este PC.
+fr Durée de conservation des écoutes et des statistiques sur ce PC.
+de So lange bleiben Wiedergaben und Hörstatistiken auf diesem PC gespeichert.
+ru Срок хранения прослушиваний и статистики на этом ПК.
+pt Por quanto tempo manter as reproduções e estatísticas neste PC.
+ko 이 PC에 재생 기록과 감상 통계를 보관할 기간입니다.
+tr Bu bilgisayardaki çalma geçmişinin ve dinleme istatistiklerinin saklanacağı süre.
+
+Forever
+it Per sempre
+zh-Hans 永久
+zh-Hant 永久
+ja 無期限
+es Siempre
+fr Toujours
+de Unbegrenzt
+ru Бессрочно
+pt Para sempre
+ko 계속
+tr Süresiz
+
+30 Days
+it 30 giorni
+zh-Hans 30 天
+zh-Hant 30 天
+ja 30日間
+es 30 días
+fr 30 jours
+de 30 Tage
+ru 30 дней
+pt 30 dias
+ko 30일
+tr 30 Gün
+
+90 Days
+it 90 giorni
+zh-Hans 90 天
+zh-Hant 90 天
+ja 90日間
+es 90 días
+fr 90 jours
+de 90 Tage
+ru 90 дней
+pt 90 dias
+ko 90일
+tr 90 Gün
+
+365 Days
+it 365 giorni
+zh-Hans 365 天
+zh-Hant 365 天
+ja 365日間
+es 365 días
+fr 365 jours
+de 365 Tage
+ru 365 дней
+pt 365 dias
+ko 365일
+tr 365 Gün
+
+Keep only the last {0} days?
+it Conservare solo gli ultimi {0} giorni?
+zh-Hans 只保留最近 {0} 天的记录？
+zh-Hant 只保留最近 {0} 天的記錄？
+ja 過去{0}日間のみ保存しますか？
+es ¿Conservar solo los últimos {0} días?
+fr Ne conserver que les {0} derniers jours ?
+de Nur die letzten {0} Tage behalten?
+ru Оставить только последние {0} дней?
+pt Manter apenas os últimos {0} dias?
+ko 최근 {0}일간의 기록만 보관하겠습니까?
+tr Yalnızca son {0} gün saklansın mı?
+
+Older plays and their statistics will be permanently deleted from this PC as you use the app. Your history on Apple Music and Last.fm won’t change.
+it Quando usi l’app, gli ascolti meno recenti e le relative statistiche verranno eliminati definitivamente da questo PC. La cronologia su Apple Music e Last.fm non cambierà.
+zh-Hans 使用本应用时，较早的播放记录和相关统计数据将从这台电脑上永久删除。Apple Music 和 Last.fm 上的历史记录不会改变。
+zh-Hant 使用此 App 時，較早的播放記錄和相關統計資料將從這部電腦永久刪除。Apple Music 和 Last.fm 上的記錄不會變更。
+ja アプリの使用時に、保存期間を過ぎた再生履歴と統計がこのPCから完全に削除されます。Apple MusicとLast.fmの履歴は変わりません。
+es Al usar la app, las reproducciones anteriores y sus estadísticas se eliminarán permanentemente de este PC. Tu historial de Apple Music y Last.fm no cambiará.
+fr Lorsque vous utilisez l’app, les écoutes plus anciennes et leurs statistiques sont définitivement supprimées de ce PC. Votre historique sur Apple Music et Last.fm reste inchangé.
+de Bei der Nutzung der App werden ältere Wiedergaben und ihre Statistiken dauerhaft von diesem PC gelöscht. Dein Verlauf bei Apple Music und Last.fm bleibt erhalten.
+ru При использовании приложения более старые прослушивания и их статистика будут безвозвратно удалены с этого ПК. История в Apple Music и Last.fm не изменится.
+pt Ao usar o app, as reproduções mais antigas e suas estatísticas serão excluídas permanentemente deste PC. Seu histórico no Apple Music e no Last.fm não mudará.
+ko 앱을 사용할 때 이전 재생 기록과 해당 통계가 이 PC에서 영구적으로 삭제됩니다. Apple Music 및 Last.fm의 기록은 변경되지 않습니다.
+tr Uygulamayı kullandıkça eski çalma kayıtları ve istatistikleri bu bilgisayardan kalıcı olarak silinir. Apple Music ve Last.fm geçmişiniz değişmez.
+
 Listening History
 it Cronologia ascolti
 zh-Hans 收听历史

@@ -1326,7 +1326,7 @@ mod tests {
         }
     }
 
-#[tokio::test]
+    #[tokio::test]
     async fn an_mp3_local_track_round_trips() {
         let db = Db::open_memory().await.expect("db");
         let mut t = sample_track("/music/a.mp3");
