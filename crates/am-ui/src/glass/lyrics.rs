@@ -459,7 +459,8 @@ impl GlassApp {
         } else {
             0.0
         };
-        let area = rect(left, 0.0, ctx.screen.width() - left, ctx.screen.height());
+        let right = metrics.content_x + metrics.content_width + crate::theme::spacing::XL;
+        let area = rect(left, 0.0, right - left, ctx.screen.height());
         // The picture reaches under the sidebar, whose words must stay above it:
         // among layers of the same order, the page just opened would cover them.
         let window = rect(0.0, 0.0, area.max.x, area.height());

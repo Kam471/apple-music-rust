@@ -71,6 +71,7 @@ impl App {
                     self.update(Message::SetWindowButtons(ui.window_buttons)),
                     self.update(Message::SetCorners(ui.corners)),
                     self.update(Message::SetSquareCovers(ui.square_covers)),
+                    self.update(Message::SetQueueSidebar(ui.queue_sidebar)),
                     self.update(Message::SetFont(ui.font)),
                     self.update(Message::SetEmoji(ui.emoji)),
                 ])

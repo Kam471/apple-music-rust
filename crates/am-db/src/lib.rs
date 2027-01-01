@@ -702,7 +702,12 @@ impl Db {
     }
 
     pub async fn clear_history(&self) -> Result<(), DbError> {
-        sqlx::query("DELETE FROM plays").execute(&self.pool).await?;
+        let mut tx = self.pool.begin().await?;
+        sqlx::query("DELETE FROM plays").execute(&mut *tx).await?;
+        sqlx::query("DELETE FROM key_value WHERE key GLOB 'play_skip:*'")
+            .execute(&mut *tx)
+            .await?;
+        tx.commit().await?;
         Ok(())
     }
 

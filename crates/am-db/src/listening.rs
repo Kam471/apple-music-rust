@@ -1,8 +1,61 @@
-//! A rolling week of play counts, using the same local dates as Most Played.
+//! Listening on this computer, using the same local dates as Most Played.
 use crate::{Db, DbError};
 use am_core::Track;
 use chrono::{Days, NaiveDate};
 use sqlx::Row;
+
+impl crate::StartedPlay {
+    /// The listener went forward with Next after some of this play was heard.
+    /// Store just the occurrence number. Older clients still see an ordinary
+    /// partial play, and a repeat of the same track has a different number.
+    pub async fn skipped(self, heard: std::time::Duration) -> Result<(), DbError> {
+        let ms = i64::try_from(heard.as_millis()).unwrap_or(i64::MAX);
+        if ms == 0 {
+            return Ok(());
+        }
+        let mut tx = self.db.pool().begin().await?;
+        let changed = sqlx::query("UPDATE plays SET ms_played = ?1 WHERE id = ?2")
+            .bind(ms)
+            .bind(self.row)
+            .execute(&mut *tx)
+            .await?;
+        // An earlier Clear History may already have removed the entire play.
+        if changed.rows_affected() == 1 {
+            sqlx::query("INSERT INTO key_value (key, value) VALUES ('play_skip:' || ?1, '')")
+                .bind(self.row)
+                .execute(&mut *tx)
+                .await?;
+        }
+        tx.commit().await?;
+        Ok(())
+    }
+}
+
+/// Count Next actions for all time, this year and this month together.
+/// Scan the sparse range of markers, then look up only those plays by row id.
+/// A start without a completion flag is never itself evidence of a skip.
+pub async fn skips(db: &Db, kind: &str, today: NaiveDate) -> Result<[i64; 3], DbError> {
+    let row = sqlx::query(
+        "SELECT COUNT(*) AS total,
+                COUNT(*) FILTER (WHERE played_at >= datetime(?2, 'start of year', 'utc')
+                    AND played_at < datetime(?2, 'start of year', '+1 year', 'utc')) AS year,
+                COUNT(*) FILTER (WHERE played_at >= datetime(?2, 'start of month', 'utc')
+                    AND played_at < datetime(?2, 'start of month', '+1 month', 'utc')) AS month
+         FROM key_value AS marker CROSS JOIN plays
+         WHERE marker.key GLOB 'play_skip:*'
+           AND plays.id = CAST(substr(marker.key, length('play_skip:') + 1) AS INTEGER)
+           AND entity_kind = ?1",
+    )
+    .bind(kind)
+    .bind(today)
+    .fetch_one(db.pool())
+    .await?;
+    Ok([
+        row.try_get("total")?,
+        row.try_get("year")?,
+        row.try_get("month")?,
+    ])
+}
 
 #[derive(Debug, Clone)]
 pub struct Day {
@@ -105,6 +158,68 @@ mod tests {
 
     fn day() -> NaiveDate {
         NaiveDate::from_ymd_opt(2025, 1, 3).unwrap()
+    }
+
+    #[tokio::test]
+    async fn only_recorded_skips_in_the_local_period_count() {
+        use std::time::Duration;
+        let db = Db::open_memory().await.unwrap();
+        db.record_play("track", "same", 0, false).await.unwrap();
+        db.record_play("track", "same", 123, false).await.unwrap();
+        db.set_kv("track_meta:same", "keep").await.unwrap();
+        let heard = Duration::from_secs(5);
+        for date in [
+            "2024-12-31",
+            "2025-01-01",
+            "2025-01-31",
+            "2025-02-01",
+            "2026-01-01",
+        ] {
+            let row = db.begin_play("track", "same").await.unwrap();
+            sqlx::query("UPDATE plays SET played_at = datetime(?1, 'utc') WHERE id = ?2")
+                .bind(date)
+                .bind(row.row)
+                .execute(db.pool())
+                .await
+                .unwrap();
+            row.skipped(heard).await.unwrap();
+        }
+        db.begin_play("other", "same")
+            .await
+            .unwrap()
+            .skipped(heard)
+            .await
+            .unwrap();
+        db.begin_play("track", "same")
+            .await
+            .unwrap()
+            .skipped(Duration::ZERO)
+            .await
+            .unwrap();
+        assert_eq!(skips(&db, "track", day()).await.unwrap(), [5, 3, 2]);
+        let summary = db.play_summary("track", None, 0).await.unwrap();
+        assert_eq!((summary.listened_ms, summary.finished), (25_123, 0));
+
+        let late = db.begin_play("track", "same").await.unwrap();
+        db.clear_history().await.unwrap();
+        db.begin_play("track", "same")
+            .await
+            .unwrap()
+            .finish(heard, true)
+            .await
+            .unwrap();
+        late.skipped(heard).await.unwrap();
+        assert_eq!(skips(&db, "track", day()).await.unwrap(), [0; 3]);
+        let marks: i64 =
+            sqlx::query_scalar("SELECT COUNT(*) FROM key_value WHERE key GLOB 'play_skip:*'")
+                .fetch_one(db.pool())
+                .await
+                .unwrap();
+        assert_eq!(marks, 0);
+        assert_eq!(
+            db.get_kv("track_meta:same").await.unwrap().as_deref(),
+            Some("keep")
+        );
     }
 
     async fn cache(db: &Db, id: &str) {

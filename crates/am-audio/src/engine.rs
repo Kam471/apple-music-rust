@@ -1333,22 +1333,27 @@ pub(crate) fn map_channels(
             return;
         }
     }
-    for frame in 0..frames {
-        for channel in 0..to {
-            // Mono duplicates, anything else copies or repeats the last.
-            let source = if from == 1 {
-                0
-            } else if channel < from {
-                channel
-            } else {
-                from - 1
-            };
-            let src_at = (frame * from + source) * width;
-            let dst_at = (frame * to + channel) * width;
-            if dst_at + width <= out.len() && src_at + width <= input.len() {
-                out[dst_at..dst_at + width].copy_from_slice(&input[src_at..src_at + width]);
-            }
-        }
+    if from == 0 || to == 0 {
+        return;
+    }
+    // Keep stereo in the front pair. Copying the last channel into every
+    // spare speaker also sends it to the centre, subwoofer and surrounds.
+    let silence = if kind == SampleKind::U8 { 128 } else { 0 };
+    let common = from.min(to) * width;
+    for (src, dst) in input
+        .chunks_exact(from * width)
+        .zip(out.chunks_exact_mut(to * width))
+        .take(frames)
+    {
+        dst[..common].copy_from_slice(&src[..common]);
+        let extra = if from == 1 {
+            // Mono also feeds front right. Equal counts returned above.
+            dst[width..2 * width].copy_from_slice(src);
+            &mut dst[2 * width..]
+        } else {
+            &mut dst[common..]
+        };
+        extra.fill(silence);
     }
 }
 
@@ -3289,6 +3294,52 @@ mod tests {
     }
 
     #[test]
+    fn stereo_uses_only_the_front_channels_on_wider_outputs() {
+        for kind in [
+            SampleKind::U8,
+            SampleKind::S16,
+            SampleKind::S24,
+            SampleKind::S32,
+            SampleKind::F32,
+            SampleKind::F64,
+        ] {
+            let width = kind.bytes();
+            let mut input = Vec::new();
+            for level in [0.5, 0.0, 0.0, -0.5] {
+                let (bytes, _) = am_output::fmt::encode_f32(level, kind);
+                input.extend_from_slice(&bytes[..width]);
+            }
+            for channels in 3..=8 {
+                // A reused buffer can contain audio from the previous callback.
+                let stride = channels * width;
+                let mut out = vec![0x55; 3 * stride];
+                map_channels(&input, 2, kind, 2, channels, &mut out);
+                for (pair, frame) in input.chunks_exact(2 * width).zip(out.chunks_exact(stride)) {
+                    assert_eq!(&frame[..2 * width], pair);
+                    for sample in frame[2 * width..].chunks_exact(width) {
+                        assert_eq!(
+                            am_output::fmt::to_f32(sample, kind),
+                            0.0,
+                            "{kind:?} {channels}ch"
+                        );
+                    }
+                }
+                assert!(out[2 * stride..].iter().all(|b| *b == 0x55));
+            }
+        }
+    }
+
+    #[test]
+    fn mono_feeds_both_front_channels_only() {
+        for channels in [2, 6, 8] {
+            let mut out = [0x55; 8];
+            map_channels(&[200], 1, SampleKind::U8, 1, channels, &mut out);
+            assert_eq!(&out[..2], &[200, 200]);
+            assert!(out[2..channels].iter().all(|b| *b == 128));
+        }
+    }
+
+    #[test]
     fn surround_folds_down_to_stereo_with_its_centre_and_surrounds() {
         use am_core::SampleKind;
         for kind in [SampleKind::F32, SampleKind::S16, SampleKind::S24] {
@@ -3323,6 +3374,29 @@ mod tests {
                 }
                 let (left, right) = play(Some(channels - 1));
                 assert!(right > 0.15 && (channels == 3 || left.abs() < 0.001));
+            }
+        }
+    }
+
+    #[test]
+    fn stereo_bridge_keeps_surround_channels_silent_at_the_device_rate() {
+        for rate in [44_100, 48_000] {
+            // Right only, with or without a sample rate change on the way to the sink.
+            let data = [0, 0, 0, 32].repeat(2048);
+            let source = PatternSource::new(data).with_rate(rate);
+            let deck = Deck::start(Box::new(source), 32_768);
+            wait_for_fill(&deck, 2048 * 4);
+            let mut mixer = Mixer::new(1.0);
+            mixer.a = Some(deck);
+            let sink = DeviceFormat::new(SampleKind::S16, 48_000, 8);
+            let (mut packer, _) = MixerPacker::new(Arc::new(Mutex::new(mixer)), sink);
+            let mut out = vec![0x55; 512 * 8 * MIXED.bytes()];
+            let produced = packer.fill(&mut out, 512);
+            let samples = shorts(&out[..produced * 8 * MIXED.bytes()]);
+            assert!(samples.chunks_exact(8).any(|frame| frame[1] > 8000));
+            for frame in samples.chunks_exact(8) {
+                assert_eq!(frame[0], 0);
+                assert_eq!(&frame[2..], &[0; 6]);
             }
         }
     }

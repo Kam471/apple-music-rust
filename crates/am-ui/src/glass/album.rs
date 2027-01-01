@@ -359,7 +359,7 @@ impl GlassApp {
     ) -> f32 {
         let screen = ui.ctx.screen;
         let left = if metrics.sidebar { SIDEBAR_WIDTH } else { 0.0 };
-        let width = screen.width() - left;
+        let width = metrics.content_x + metrics.content_width + spacing::XL - left;
         let side = width.min((screen.height() * 0.55).clamp(280.0, 520.0));
         let top = ui.next_pos().y - ABOVE;
 

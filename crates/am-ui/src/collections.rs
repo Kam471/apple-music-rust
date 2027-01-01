@@ -4,6 +4,9 @@
 //! enters one of them is stored next to it: an Apple track can then be listed
 //! after a restart without asking the catalogue again.
 
+mod history;
+pub(crate) use history::History;
+
 use crate::lang::{fill, tr};
 use crate::library_lists::List;
 use std::collections::HashMap;
@@ -16,14 +19,11 @@ use crate::{playlist_cover, App, Message, Screen, Task};
 
 pub(crate) const KIND: &str = "track";
 const PLAYLIST_PREFIX: &str = "db:";
-/// Rows shown in the history page.
-const HISTORY_LIMIT: u32 = 100;
 
 /// What the collection pages show.
 #[derive(Debug, Clone, Default)]
 pub struct Collections {
     pub favourites: Vec<Track>,
-    pub played: Vec<Track>,
     pub playlists: Vec<am_db::Playlist>,
     /// Cover of each local playlist: the first artwork among its tracks.
     pub covers: HashMap<i64, Artwork>,
@@ -121,7 +121,6 @@ pub(crate) async fn resolve(
 pub(crate) async fn load(db: Db) -> Result<Box<Collections>, String> {
     let error = |e: am_db::DbError| e.to_string();
     let favourites = db.favourites(KIND).await.map_err(error)?;
-    let played = db.recent_ids(KIND, HISTORY_LIMIT).await.map_err(error)?;
     let playlists = db.playlists().await.map_err(error)?;
     let mut covers = HashMap::new();
     for playlist in &playlists {
@@ -129,8 +128,7 @@ pub(crate) async fn load(db: Db) -> Result<Box<Collections>, String> {
             covers.insert(playlist.id, cover);
             continue;
         }
-        // History refreshes on every play. Stop at the first cover instead
-        // of decoding every song on every saved playlist.
+        // Stop at the first cover instead of decoding every song.
         for batch in playlist.items.chunks(32) {
             let ids: Vec<_> = batch.iter().map(|item| item.1.clone()).collect();
             if let Some(cover) = resolve(&db, ids)
@@ -145,7 +143,6 @@ pub(crate) async fn load(db: Db) -> Result<Box<Collections>, String> {
     }
     Ok(Box::new(Collections {
         favourites: resolve(&db, favourites).await?,
-        played: resolve(&db, played).await?,
         playlists,
         covers,
     }))
@@ -359,22 +356,7 @@ impl App {
         let local = if self.history_mode == crate::HistoryMode::Off {
             Task::none()
         } else {
-            let db = self.db();
-            let track = track.clone();
-            Task::perform(
-                async move {
-                    remember(&db, &track).await?;
-                    let row = db
-                        .begin_play(KIND, &track.id.0)
-                        .await
-                        .map_err(|e| e.to_string())?;
-                    if let Some(receipt) = receipt {
-                        let _ = receipt.send(row);
-                    }
-                    load(db).await
-                },
-                Message::CollectionsLoaded,
-            )
+            self.recent.record(self.db(), track.clone(), receipt)
         };
         let remote = Task::perform(
             async move {
@@ -472,7 +454,37 @@ impl App {
     pub(crate) fn update_collections(&mut self, message: Message) -> Task<Message> {
         match message {
             Message::LoadCollections => {
-                return Task::perform(load(self.db()), Message::CollectionsLoaded);
+                return Task::batch([
+                    Task::perform(load(self.db()), Message::CollectionsLoaded),
+                    self.recent.read(self.db()),
+                ]);
+            }
+            Message::PlayRecorded(result) => match result {
+                Ok(()) => return self.recent.read(self.db()),
+                Err(error) => self.error = Some(error),
+            },
+            Message::RecentLoaded { request, result } => {
+                if !self.recent.current(request) {
+                    return Task::none();
+                }
+                match result {
+                    Ok(mut songs) => {
+                        self.freshen(&mut songs);
+                        self.played = songs;
+                        if self.screen == Screen::History {
+                            let covers = self
+                                .played
+                                .iter()
+                                .filter_map(|t| t.artwork.clone())
+                                .take(24)
+                                .collect::<Vec<_>>();
+                            if !covers.is_empty() {
+                                return Task::done(Message::PrefetchArtworks(covers));
+                            }
+                        }
+                    }
+                    Err(error) => self.error = Some(error),
+                }
             }
             Message::LocalPlaylistChanged {
                 playlist,
@@ -535,9 +547,7 @@ impl App {
             Message::CollectionsLoaded(Ok(collections)) => {
                 let mut collections = *collections;
                 self.freshen(&mut collections.favourites);
-                self.freshen(&mut collections.played);
                 self.local_favourites = collections.favourites;
-                self.played = collections.played;
                 self.local_playlists = collections.playlists;
                 self.refresh_playlist_links();
                 self.local_covers = collections.covers;
@@ -545,7 +555,6 @@ impl App {
                 let artwork: Vec<_> = self
                     .favourites
                     .iter()
-                    .chain(&self.played)
                     .filter_map(|track| track.artwork.clone())
                     .take(24)
                     .chain(self.local_covers.values().cloned())
@@ -957,15 +966,66 @@ mod tests {
         let row = db.create_playlist("Mix", None).await.expect("playlist");
         db.append_playlist_item(row, KIND, "2").await.expect("item");
 
-        let loaded = load(db).await.expect("load");
+        let loaded = load(db.clone()).await.expect("load");
         assert_eq!(loaded.favourites, vec![track("1")]);
-        assert_eq!(loaded.played, vec![track("2")]);
+        assert_eq!(history::recent(&db).await.unwrap(), vec![track("2")]);
         assert_eq!(loaded.playlists.len(), 1);
         assert_eq!(
             local_playlist_row(&local_playlist_id(loaded.playlists[0].id)),
             Some(row)
         );
         assert_eq!(local_playlist_row("pl.abc"), None);
+    }
+
+    #[tokio::test]
+    async fn clearing_history_separates_earlier_and_later_writes() {
+        let db = Db::open_memory().await.unwrap();
+        let mut history = History::default();
+        let before = history.record(db.clone(), track("same"), None);
+        let clear = history.clear(db.clone());
+        let after = history.record(db.clone(), track("same"), None);
+        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+        // The same track is played again. Its task gets to run first.
+        after.spawn(tx.clone());
+        tokio::task::yield_now().await;
+        assert!(rx.try_recv().is_err());
+        clear.spawn(tx.clone());
+        for _ in 0..2 {
+            assert!(matches!(
+                rx.recv().await,
+                Some(Message::HistoryCleared(Ok(())) | Message::PlayRecorded(Ok(())))
+            ));
+        }
+        before.spawn(tx);
+        assert!(matches!(
+            rx.recv().await,
+            Some(Message::PlayRecorded(Ok(())))
+        ));
+        assert_eq!(db.play_count(KIND).await.unwrap(), 1);
+        assert_eq!(history::recent(&db).await.unwrap(), [track("same")]);
+    }
+
+    #[tokio::test]
+    async fn a_late_recent_list_cannot_undo_clear_history() {
+        let db = Db::open_memory().await.unwrap();
+        let mut history = History::default();
+        db.record_play(KIND, "old", 0, false).await.unwrap();
+        remember(&db, &track("old")).await.unwrap();
+        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+        history.read(db.clone()).spawn(tx.clone());
+        let Some(Message::RecentLoaded { request, result }) = rx.recv().await else {
+            panic!("history result");
+        };
+        assert_eq!(result.unwrap(), [track("old")]);
+        assert!(history.current(request));
+        let clear = history.clear(db.clone());
+        assert!(!history.current(request));
+        clear.spawn(tx);
+        assert!(matches!(
+            rx.recv().await,
+            Some(Message::HistoryCleared(Ok(())))
+        ));
+        assert!(history::recent(&db).await.unwrap().is_empty());
     }
 
     #[tokio::test]
