@@ -732,6 +732,9 @@ impl App {
                 }
                 RemoteCommand::SetVolume { volume: *volume }
             }
+            Message::SetRepeat(repeat) => RemoteCommand::SetRepeat {
+                mode: repeat_mode(*repeat),
+            },
             Message::CycleRepeat => RemoteCommand::SetRepeat {
                 mode: match self.repeat {
                     Repeat::Off => RepeatMode::All,

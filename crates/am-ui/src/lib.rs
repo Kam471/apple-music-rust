@@ -391,9 +391,10 @@ pub enum Screen {
     Account,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Repeat {
+    #[default]
     Off,
     All,
     One,
@@ -733,6 +734,9 @@ pub enum Message {
     SetArtistSpacing(bool),
     PlayShuffled(Vec<Track>),
     CycleRepeat,
+    /// Asked for by the system, which says what it wants instead of the next state.
+    SetShuffle(bool),
+    SetRepeat(Repeat),
     /// Similar songs after the end of the queue.
     ToggleAutoplay,
     /// Moves an upcoming song; both places count from the next one.
@@ -3975,6 +3979,15 @@ impl App {
                     Repeat::All => Repeat::One,
                     Repeat::One => Repeat::Off,
                 };
+                self.sync_preloader();
+            }
+            Message::SetShuffle(on) => {
+                if self.shuffle != on {
+                    self.toggle_shuffle();
+                }
+            }
+            Message::SetRepeat(repeat) => {
+                self.repeat = repeat;
                 self.sync_preloader();
             }
             Message::SetHistoryMode(mode) => {
