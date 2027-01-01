@@ -93,6 +93,8 @@ const GENRES: [Genre; 10] = [
 ];
 
 mod account;
+#[cfg(any(windows, target_os = "linux", target_os = "macos"))]
+mod airplay;
 mod album;
 mod artist;
 mod artists;

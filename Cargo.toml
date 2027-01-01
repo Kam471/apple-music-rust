@@ -18,6 +18,7 @@ members = [
     "crates/am-meta",
     "crates/am-platform",
     "crates/am-connect",
+    "crates/am-airplay",
     "crates/am-fonts",
     "crates/am-ui",
     "crates/am-app",
@@ -49,6 +50,7 @@ am-local = { path = "crates/am-local" }
 am-meta = { path = "crates/am-meta" }
 am-platform = { path = "crates/am-platform" }
 am-connect = { path = "crates/am-connect" }
+am-airplay = { path = "crates/am-airplay" }
 am-fonts = { path = "crates/am-fonts" }
 am-ui = { path = "crates/am-ui" }
 
