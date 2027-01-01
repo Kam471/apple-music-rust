@@ -252,7 +252,9 @@ impl GlassApp {
                     for index in 0..count {
                         let x = row.min.x + spacing::XL + index as f32 * (card.x + GAP);
                         let area = rect(x, row.min.y, card.x, card.y);
-                        if area.max.x > view.min.x && area.min.x < view.max.x {
+                        // A remote also has to find the card after the last one in view.
+                        let more = if ui.ctx.remote { card.x + GAP } else { 0.0 };
+                        if area.max.x > view.min.x - more && area.min.x < view.max.x + more {
                             ui.in_rect(("card", index), area, |ui| draw(self, ui, index));
                         }
                     }
