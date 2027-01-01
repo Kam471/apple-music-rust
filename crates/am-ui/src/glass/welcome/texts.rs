@@ -21,7 +21,7 @@ pub(super) const GREETINGS: &[Greeting] = &[
     greeting("привет", "Смахните вверх, чтобы открыть"),
     greeting("olá", "Deslize para cima para abrir"),
     greeting("안녕하세요", "위로 쓸어올려 열기"),
-    greeting("مرحبًا", "اسحب لأعلى للفتح"),
+    greeting("مرحبا", "اسحب لأعلى للفتح"),
     greeting("merhaba", "Açmak için yukarı kaydırın"),
     greeting("hej", "Svep uppåt för att öppna"),
     greeting("ahoj", "Otevřete přejetím nahoru"),
