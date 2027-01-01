@@ -746,6 +746,8 @@ pub struct Mixer {
     /// An unannounced gapless handoff. The control thread takes the previous
     /// deck before arming another swap, so the callback never frees it.
     retired: Option<Arc<Deck>>,
+    /// The deck a fade has left behind. The control thread frees it, not the callback.
+    spent: Option<Arc<Deck>>,
     volume: f32,
     scratch_a: Vec<u8>,
     scratch_b: Vec<u8>,
@@ -771,6 +773,7 @@ impl Mixer {
             splice: None,
             gapless_pending: false,
             retired: None,
+            spent: None,
             volume,
             scratch_a: Vec::new(),
             scratch_b: Vec::new(),
@@ -941,10 +944,11 @@ impl Mixer {
             return;
         };
         let old = std::mem::replace(&mut self.a, self.b.take());
-        if let Some(old) = old.filter(|_| !fade.same) {
+        if let Some(old) = old.as_ref().filter(|_| !fade.same) {
             // Not joined: its decoder may be waiting for the network.
             old.finished.store(true, Ordering::Release);
         }
+        self.spent = old;
     }
 
     /// The next `frames`, from one deck or from both.
@@ -1565,6 +1569,9 @@ fn control_loop(
     levels: Arc<Levels>,
     reports: Arc<ProgressReports>,
 ) {
+    // The output waits for the locks this thread holds: what the system runs in the
+    // meantime must not keep it from letting them go.
+    am_output::priority::first();
     // The sink applies the gain on the frames it hands over, so the mixer stays at
     // unity and no buffered audio keeps the old level.
     let mut mixer = Mixer::new(1.0);
@@ -1613,6 +1620,7 @@ fn control_loop(
                 if let Some(default) = default {
                     follow_default(&mut ctl, default, &events);
                 }
+                free_spent(&ctl);
                 fall_asleep(&mut ctl, &events);
                 follow_gapless(&mut ctl, &events);
                 begin_next(&mut ctl, &events);
@@ -1768,15 +1776,7 @@ fn control_loop(
             Ok(Command::Seek(to)) => seek(&mut ctl, to, &events),
             Ok(Command::Queue(path)) => match FileTrackSource::open(&path) {
                 Ok(src) => {
-                    let mut m = ctl.mixer.lock();
-                    let capacity = buffer_capacity(&ctl.config);
-                    let deck = Deck::start(Box::new(src), capacity);
-                    if m.a.is_some() {
-                        m.b = Some(deck);
-                    } else {
-                        m.a = Some(deck);
-                    }
-                    drop(m);
+                    append(&ctl, Box::new(src));
                     if ctl.transport != Transport::Playing {
                         set_transport(&mut ctl, Transport::Playing, &events);
                     }
@@ -1785,16 +1785,7 @@ fn control_loop(
                     let _ = events.send(Event::Error(e.to_string()));
                 }
             },
-            Ok(Command::QueueSource(source)) => {
-                let mut m = ctl.mixer.lock();
-                let capacity = buffer_capacity(&ctl.config);
-                let deck = Deck::start(source, capacity);
-                if m.a.is_some() {
-                    m.b = Some(deck);
-                } else {
-                    m.a = Some(deck);
-                }
-            }
+            Ok(Command::QueueSource(source)) => append(&ctl, source),
             // Mixes and crossfades cannot run on an exclusive bit-perfect device.
             // Zero-fade gapless `QueueNext` is allowed below when formats match exactly.
             Ok(Command::QueueBlend { .. } | Command::Crossfade(_)) if ctl.is_exclusive() => {}
@@ -1803,37 +1794,7 @@ fn control_loop(
                 queue_next_deck(&mut ctl, id, source, fade, &events);
             }
             Ok(Command::QueueBlend { id, blend }) => {
-                let mut m = ctl.mixer.lock();
-                let current = m.a.clone().filter(|_| m.fade.is_none());
-                if let Some(current) = current {
-                    let at = current.frame_of(blend.mix.leaves);
-                    if at > current.popped.load(Ordering::Relaxed) {
-                        let path = blend.path();
-                        let source = crate::matched::matched(blend.source, current.quality);
-                        let capacity = buffer_capacity(&ctl.config);
-                        let deck = Deck::converted(source, blend.quality, capacity);
-                        *deck.path.lock() = Some(path);
-                        // It begins with the sound of the song it comes out of.
-                        {
-                            let mut voice = deck.voice.lock();
-                            let own = Voice::new(voice.rules, blend.loudness);
-                            *voice = own.coming_from(&current.voice.lock(), blend.mix.length);
-                        }
-                        m.b = Some(deck);
-                        m.splice = Some(at);
-                        m.gapless_pending = false;
-                        let retired = m.retired.take();
-                        drop(m);
-                        finish_gapless(&mut ctl, &events, retired);
-                        ctl.next = Some(Next {
-                            id,
-                            quality: blend.quality,
-                            fade: Duration::ZERO,
-                            mix: Some(blend.mix),
-                            current: Some(current),
-                        });
-                    }
-                }
+                queue_blend(&mut ctl, id, *blend, &events);
             }
             Ok(Command::DropNext) => {
                 follow_gapless(&mut ctl, &events);
@@ -1877,6 +1838,71 @@ fn control_loop(
     if let Some(sink) = ctl.sink.as_mut() {
         let _ = sink.stop();
     }
+}
+
+/// Frees what the last fade left behind, out of the lock the output takes.
+fn free_spent(ctl: &Control) {
+    let spent = ctl.mixer.lock().spent.take();
+    drop(spent);
+}
+
+/// Adds a song after the current one, or as the current one. The deck is made before
+/// the lock: that asks for memory and a thread, and the output would wait for both.
+fn append(ctl: &Control, source: Box<dyn TrackSource>) {
+    let deck = Deck::start(source, buffer_capacity(&ctl.config));
+    let replaced = {
+        let mut m = ctl.mixer.lock();
+        if m.a.is_some() {
+            m.b.replace(deck)
+        } else {
+            m.a.replace(deck)
+        }
+    };
+    drop(replaced);
+}
+
+/// Prepares the mix that brings to the next song. Like [`append`], it makes the deck
+/// before the lock; if the current song went past the point meanwhile, it is dropped.
+fn queue_blend(ctl: &mut Control, id: String, blend: Blend, events: &Sender<Event>) {
+    let current = {
+        let m = ctl.mixer.lock();
+        m.a.clone().filter(|_| m.fade.is_none())
+    };
+    let Some(current) = current else { return };
+    let at = current.frame_of(blend.mix.leaves);
+    let late = || at <= current.popped.load(Ordering::Relaxed);
+    if late() {
+        return;
+    }
+    let path = blend.path();
+    let source = crate::matched::matched(blend.source, current.quality);
+    let deck = Deck::converted(source, blend.quality, buffer_capacity(&ctl.config));
+    *deck.path.lock() = Some(path);
+    // It begins with the sound of the song it comes out of.
+    {
+        let mut voice = deck.voice.lock();
+        let own = Voice::new(voice.rules, blend.loudness);
+        *voice = own.coming_from(&current.voice.lock(), blend.mix.length);
+    }
+    let (retired, replaced) = {
+        let mut m = ctl.mixer.lock();
+        let same = m.a.as_ref().is_some_and(|a| Arc::ptr_eq(a, &current));
+        if !same || m.fade.is_some() || late() {
+            return;
+        }
+        m.splice = Some(at);
+        m.gapless_pending = false;
+        (m.retired.take(), m.b.replace(deck))
+    };
+    drop(replaced);
+    finish_gapless(ctl, events, retired);
+    ctl.next = Some(Next {
+        id,
+        quality: blend.quality,
+        fade: Duration::ZERO,
+        mix: Some(blend.mix),
+        current: Some(current),
+    });
 }
 
 /// Brings what is being heard to silence, and waits for it to be there.
@@ -3043,6 +3069,30 @@ mod tests {
         mixer.pull(&mut out, 2);
 
         assert_eq!(shorts(&out), [0x20; 4]);
+    }
+
+    #[test]
+    fn the_song_a_fade_leaves_is_not_freed_by_the_output() {
+        let song = || Deck::start(Box::new(PatternSource::new(vec![1; 64])), 8192);
+        let (a, b) = (song(), song());
+        wait_for_fill(&a, 64);
+        wait_for_fill(&b, 64);
+        let left = Arc::downgrade(&a);
+        let mut ctl = control(a, b, Duration::ZERO);
+        {
+            let mut m = ctl.mixer.lock();
+            m.fade = Some(Fade {
+                total_frames: 4,
+                done: 0,
+                same: false,
+            });
+            m.pull_mixed(&mut [0u8; 64], 8);
+            assert!(m.fade.is_none() && m.b.is_none());
+        }
+        assert!(left.upgrade().is_some(), "freed inside the callback");
+        free_spent(&ctl);
+        assert!(left.upgrade().is_none(), "kept for good");
+        ctl.next = None;
     }
 
     #[test]
