@@ -1,6 +1,7 @@
 //! Play order: shuffle, repeat and moving through the queue.
 
 mod entries;
+mod spacing;
 pub(crate) use entries::Entries;
 
 use crate::lang::tr;
@@ -66,9 +67,14 @@ impl App {
 
     fn shuffle_from(&mut self, start: usize, first: usize) {
         let mut entries = std::mem::take(&mut self.queue_entries);
-        let shuffled = shuffled_from(&self.queue, &mut entries, start, first, |track| {
+        let mut shuffled = shuffled_from(&self.queue, &mut entries, start, first, |track| {
             self.left_out_of_shuffle(track)
         });
+        // The station chooses its own sequence. Lists keep the first song
+        // and the entire already played prefix, including skipped entries.
+        if self.space_artists && self.station.is_none() {
+            entries.spread_artists(&mut shuffled, first);
+        }
         self.unshuffled = Some(std::mem::replace(&mut self.queue, shuffled));
         self.queue_entries = entries;
         self.queue_index = first;
@@ -393,6 +399,9 @@ impl App {
             // the original order available for turning shuffle off.
             self.align_entries();
             self.queue_entries.shuffle(&mut self.queue, next, 0);
+            if self.space_artists {
+                self.queue_entries.spread_artists(&mut self.queue, 0);
+            }
             self.shuffle_draw = rand::random();
             self.queue_index = 0;
         } else {

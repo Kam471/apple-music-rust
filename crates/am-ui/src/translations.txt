@@ -7167,6 +7167,32 @@ pt Continuam sozinhas depois desta música
 ko 이 노래 다음에 자동으로 이어집니다
 tr Bu şarkıdan sonra kendiliğinden devam eder
 
+Avoid Artist Repeats
+it Distanzia gli artisti
+zh-Hans 避免连续播放同一艺人的歌曲
+zh-Hant 避免連續播放同一藝人的歌曲
+ja 同じアーティストの連続再生を避ける
+es Evitar repetir artistas
+fr Espacer les artistes
+de Künstlerwechsel bevorzugen
+ru Не повторять исполнителей
+pt Evitar repetir artistas
+ko 같은 아티스트 연속 재생 피하기
+tr Sanatçı Tekrarını Önle
+
+Next time you shuffle, keep songs by the same artist apart when possible.
+it Alla prossima riproduzione casuale, separa quando possibile i brani dello stesso artista.
+zh-Hans 下次随机播放时，尽量将同一艺人的歌曲隔开。
+zh-Hant 下次隨機播放時，盡量將同一藝人的歌曲隔開。
+ja 次にシャッフルするとき、同じアーティストの曲ができるだけ続かないようにします。
+es La próxima vez que uses el modo aleatorio, intenta separar las canciones del mismo artista.
+fr À la prochaine lecture aléatoire, espacez autant que possible les titres du même artiste.
+de Bei der nächsten Zufallswiedergabe Titel derselben Person oder Band nach Möglichkeit trennen.
+ru При следующем перемешивании по возможности разделять песни одного исполнителя.
+pt Na próxima reprodução aleatória, separe as músicas do mesmo artista sempre que possível.
+ko 다음에 임의 재생할 때 같은 아티스트의 곡을 가급적 떨어뜨려 놓습니다.
+tr Sonraki karıştırmada aynı sanatçının parçalarını mümkün olduğunca ayrı çal.
+
 Similar Songs
 it Brani simili
 zh-Hans 相似歌曲

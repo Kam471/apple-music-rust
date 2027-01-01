@@ -720,6 +720,7 @@ pub enum Message {
     SetVolumeStep(f32),
     ToggleSlowNetwork,
     ToggleShuffle,
+    SetArtistSpacing(bool),
     PlayShuffled(Vec<Track>),
     CycleRepeat,
     /// Similar songs after the end of the queue.
@@ -1432,6 +1433,7 @@ pub struct App {
     debug: bool,
     stats: Option<LiveStats>,
     shuffle: bool,
+    space_artists: bool,
     /// Stable while a transition and its preload are being prepared.
     shuffle_draw: usize,
     /// The queue in its own order, while shuffle is on.
@@ -1749,6 +1751,7 @@ impl App {
             debug: config.ui.debug,
             stats: None,
             shuffle: if resume { session.shuffle } else { false },
+            space_artists: session.space_artists,
             shuffle_draw: rand::random(),
             unshuffled: if resume {
                 session.unshuffled.clone()
@@ -1871,6 +1874,7 @@ impl App {
             position_ms: self.position_ms(),
             progress_id: None,
             shuffle: self.shuffle,
+            space_artists: self.space_artists,
             unshuffled: self.unshuffled.clone(),
             repeat: self.repeat,
             transport: self.transport.into(),
@@ -1906,6 +1910,7 @@ impl App {
             && state.collapsed_sections == self.collapsed_sections
             && state.queue_index == session::queue_index(self.queue_index, self.queue.len())
             && state.shuffle == self.shuffle
+            && state.space_artists == self.space_artists
             && state.repeat == self.repeat
             && state.add_only_here == self.add_only_here
             && state.history_mode == self.history_mode
@@ -3837,6 +3842,7 @@ impl App {
                 self.services.ram_cache.set_enabled(enabled);
             }
             Message::ToggleShuffle => self.toggle_shuffle(),
+            Message::SetArtistSpacing(on) => self.space_artists = on,
             Message::CycleRepeat => {
                 self.repeat = match self.repeat {
                     Repeat::Off => Repeat::All,
