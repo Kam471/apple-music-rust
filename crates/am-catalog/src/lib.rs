@@ -78,7 +78,7 @@ pub struct SearchResults {
     pub albums: Vec<Album>,
     pub artists: Vec<am_core::Artist>,
     pub playlists: Vec<am_core::Playlist>,
-    /// Apple's search page, in Apple's order.
+    /// Apple's search page: the top results, then the rest in Apple's order.
     pub sections: Vec<Section>,
     /// Matches from the local library.
     pub local: Vec<Track>,
@@ -663,7 +663,13 @@ impl Catalog {
             return Ok(results);
         }
         if let Some(apple) = self.apple() {
-            results.sections = apple.search_page(term).await?;
+            let (page, playlists) =
+                tokio::join!(apple.search_page(term), apple.search_playlists(term));
+            results.sections = page?;
+            match playlists {
+                Ok(found) => am_applemusic::search::add_playlists(&mut results.sections, found),
+                Err(error) => tracing::warn!(%error, "more playlists unavailable"),
+            }
             let mut seen = std::collections::HashSet::new();
             let items: Vec<&Item> = results
                 .sections
