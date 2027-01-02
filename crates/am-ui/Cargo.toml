@@ -10,6 +10,7 @@ description = "rust-glass desktop user interface."
 [dependencies]
 am-core.workspace = true
 am-audio.workspace = true
+am-sing.workspace = true
 am-catalog.workspace = true
 am-config.workspace = true
 am-db.workspace = true

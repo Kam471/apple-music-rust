@@ -146,6 +146,7 @@ mod settings;
 mod shell;
 mod side_buttons;
 mod sidebar_icons;
+mod sing;
 mod smart_playlists;
 mod song_click;
 mod song_order;
@@ -479,6 +480,7 @@ struct GlassApp {
     /// Which window this is for `pending_artwork`.
     artwork_window: u64,
     lyrics_view: lyrics::LyricsView,
+    sing_view: sing::SingView,
     glow: glow::Glow,
     covers: artwork::ArtworkCache,
     /// Thumbnails already asked for, so a frame does not ask twice.
@@ -2409,6 +2411,7 @@ pub fn run(services: Arc<Services>, link: Option<String>) -> Result<(), String> 
             pending_artwork,
             artwork_window: 0,
             lyrics_view: Default::default(),
+            sing_view: Default::default(),
             glow: Default::default(),
             covers: Default::default(),
             artwork_requested: Default::default(),
@@ -2610,6 +2613,7 @@ pub fn run_android_ui(session: &AndroidSession, link: Option<String>) -> Result<
             artwork_window,
             connect_name: None,
             lyrics_view: Default::default(),
+            sing_view: Default::default(),
             glow: Default::default(),
             covers: Default::default(),
             artwork_requested: Default::default(),
@@ -2690,6 +2694,7 @@ pub(crate) mod preview_tests {
     mod queue_page;
     mod selected_label;
     mod side_buttons;
+    mod sing;
     mod smart_playlist_pages;
     mod song_menu;
     mod song_table;
@@ -2999,6 +3004,7 @@ pub(crate) mod preview_tests {
             pending_artwork: PendingArtwork::default(),
             artwork_window: 0,
             lyrics_view: Default::default(),
+            sing_view: Default::default(),
             glow: Default::default(),
             covers: Default::default(),
             artwork_requested: Default::default(),
@@ -4710,6 +4716,7 @@ pub(crate) mod preview_tests {
             pending_artwork: PendingArtwork::default(),
             artwork_window: 0,
             lyrics_view: Default::default(),
+            sing_view: Default::default(),
             glow: Default::default(),
             covers: Default::default(),
             artwork_requested: Default::default(),

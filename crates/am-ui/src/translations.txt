@@ -17578,3 +17578,48 @@ ko 즐겨찾는 노래가 있는 앨범이 여기에 표시됩니다.
 en-US Albums with a favorite song appear here.
 tr Favori şarkı içeren albümler burada görünür.
 ar تظهر هنا الألبومات التي تحتوي على أغنية مفضلة.
+
+Lower the singer's voice
+it Abbassa la voce del cantante
+zh-Hans 降低人声
+zh-Hant 降低人聲
+ja ボーカルの音量を下げる
+es Bajar la voz del cantante
+fr Baisser la voix du chanteur
+de Gesang leiser stellen
+ru Приглушить голос певца
+pt Baixar a voz do cantor
+ko 보컬 음량 낮추기
+en-US Lower the singer's voice
+tr Şarkıcının sesini kıs
+ar خفض صوت المغني
+
+The voice can't be lowered right now
+it Non è possibile abbassare la voce in questo momento
+zh-Hans 目前无法降低人声
+zh-Hant 目前無法降低人聲
+ja 現在はボーカルの音量を下げられません
+es Ahora no se puede bajar la voz
+fr Impossible de baisser la voix pour le moment
+de Der Gesang kann gerade nicht leiser gestellt werden
+ru Сейчас нельзя приглушить голос
+pt Não é possível baixar a voz agora
+ko 지금은 보컬 음량을 낮출 수 없음
+en-US The voice can't be lowered right now
+tr Ses şu anda kısılamıyor
+ar لا يمكن خفض الصوت الآن
+
+Sing is turning the voice down: the song keeps its sample rate and bit depth, but its samples change.
+it Sing sta abbassando la voce: il brano mantiene frequenza e profondità di bit, ma i campioni cambiano.
+zh-Hans Sing 正在降低人声：歌曲保持原有采样率和位深度，但采样数据会改变。
+zh-Hant Sing 正在降低人聲：歌曲保持原有取樣率和位元深度，但取樣資料會改變。
+ja Sing がボーカルを下げています。サンプルレートとビット深度はそのままですが、サンプルは変化します。
+es Sing está bajando la voz: la canción conserva su frecuencia de muestreo y profundidad de bits, pero las muestras cambian.
+fr Sing baisse la voix : le morceau garde sa fréquence d’échantillonnage et sa résolution, mais les échantillons changent.
+de Sing stellt den Gesang leiser: Abtastrate und Bittiefe bleiben, aber die Samples ändern sich.
+ru Sing приглушает голос: частота дискретизации и разрядность сохраняются, но сэмплы меняются.
+pt O Sing está baixando a voz: a música mantém a taxa de amostragem e a profundidade de bits, mas as amostras mudam.
+ko Sing이 보컬을 낮추는 중입니다. 샘플 레이트와 비트 심도는 유지되지만 샘플은 달라집니다.
+en-US Sing is turning the voice down: the song keeps its sample rate and bit depth, but its samples change.
+tr Sing sesi kısıyor: şarkının örnekleme hızı ve bit derinliği korunur, ancak örnekleri değişir.
+ar يخفض Sing الصوت: تحتفظ الأغنية بمعدل العينة وعمق البت، لكن عيناتها تتغير.
