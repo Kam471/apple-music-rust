@@ -239,12 +239,16 @@ fn dispatch_message(
 ) {
     // Hand the bytes to the decoders once. Only a finished picture needs
     // a frame, not the arrival of every compressed response.
-    let received = |url: String, bytes| {
+    let received = |url: String, bytes: Vec<u8>| {
+        let absent = bytes.is_empty() && url.starts_with(am_catalog::AUDIO_ART);
         let dropped = artwork_inbox::submit(&url, bytes, pending_artwork, waker, input);
         let mut app = app.lock();
         let accepted = dropped.is_some();
         for key in dropped.into_iter().flatten() {
             app.artwork_loaded.remove(&key);
+        }
+        if absent {
+            app.artwork_absent.insert(url.clone());
         }
         app.artwork_received(url, accepted);
     };
