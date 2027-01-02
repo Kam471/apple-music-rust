@@ -56,6 +56,7 @@ mod playlist_folders;
 mod playlist_load;
 mod playlist_refresh;
 mod playlist_rename;
+mod playlist_targets;
 mod playlist_view;
 mod preferences;
 mod queue;
@@ -902,6 +903,7 @@ pub enum Message {
     ToggleSidebarPage(&'static str),
     Blocking(blocking::Change),
     SetRemainingTime(bool),
+    SetPlaylistPlace(am_config::PlaylistPlace),
     SetSongButton(am_config::SongButton),
     SetPlayerButtons {
         immersive: bool,
@@ -2680,6 +2682,7 @@ impl App {
         if self.goes_to_remote(&message) {
             return Task::none();
         }
+        self.remember_playlist(&message);
         // An explicit playback choice takes precedence over a playlist still loading.
         if self.play_after_load.is_some()
             && matches!(
@@ -4143,6 +4146,9 @@ impl App {
                 return self.play(track);
             }
             Message::SetSongButton(mode) => self.services.config.lock().ui.song_button = mode,
+            Message::SetPlaylistPlace(place) => {
+                self.services.config.lock().ui.playlist_place = place;
+            }
             Message::SetRemainingTime(on) => {
                 self.services.config.lock().ui.show_remaining_time = on;
             }
