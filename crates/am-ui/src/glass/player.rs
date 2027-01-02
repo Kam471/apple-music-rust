@@ -519,7 +519,10 @@ impl GlassApp {
     /// Opens the lyrics of the current song.
     fn lyrics_button(&mut self, ui: &mut Ui, app: &App) {
         let enabled = app.lyrics_available();
-        if icon_button(ui, &icons::LYRICS, tr("Lyrics"), enabled) {
+        let on = enabled && app.screen == Lyrics;
+        let (area, color, clicked) = switched_button(ui, tr("Lyrics"), enabled, on);
+        icons::LYRICS.draw(ui, area.center(), color);
+        if clicked {
             self.toggle_lyrics(app);
         }
     }
@@ -871,6 +874,12 @@ fn switched_plate(area: Rect) -> (Rect, Corner) {
     (area.shrink(2.0), Corner::Radius(8.0))
 }
 
+/// Paints that plate. Returns the color of what goes on it.
+fn paint_switched(ui: &mut Ui, area: Rect) -> Color {
+    let (plate, corner) = switched_plate(area);
+    modes::paint_plate(ui, plate, corner)
+}
+
 /// A bare icon that lights up under the pointer. Returns whether it was clicked.
 fn icon_button(ui: &mut Ui, icon: &icons::Icon, name: &str, enabled: bool) -> bool {
     let (area, color, clicked) = bare_button(ui, name, enabled);
@@ -907,14 +916,7 @@ fn disclosure(ui: &mut Ui, name: &str, icon: Icon, open: bool) -> Response {
         (press.rect, press.scale)
     };
     let ink = if open {
-        let (fill, ink) = if ui.surface.darkness() >= 0.5 {
-            (Color::WHITE, Color::BLACK)
-        } else {
-            (Color::BLACK, Color::WHITE)
-        };
-        let (plate, corner) = switched_plate(bounds);
-        ui.painter().fill(plate, corner, fill);
-        ink
+        paint_switched(ui, bounds)
     } else {
         if response.hovered {
             hover_circle(ui, bounds);
@@ -929,15 +931,27 @@ fn disclosure(ui: &mut Ui, name: &str, icon: Icon, open: bool) -> Response {
 /// The clickable area of a button, the color of its icon and whether it was
 /// clicked.
 pub(super) fn bare_button(ui: &mut Ui, name: &str, enabled: bool) -> (Rect, Color, bool) {
+    switched_button(ui, name, enabled, false)
+}
+
+/// Like [`bare_button`], on the plate of shuffle and repeat while it is `on`.
+pub(super) fn switched_button(
+    ui: &mut Ui,
+    name: &str,
+    enabled: bool,
+    on: bool,
+) -> (Rect, Color, bool) {
     let area = ui.allocate(vec2(CONTROL, CONTROL));
     let id = ui.make_id(("player-button", name));
     let response = ui.interact(id, area, Sense::Click);
     controls::accessible(ui, &response, name, enabled);
     let chosen = ui.ctx.remote && ui.ctx.shows_focus(response.id);
-    if enabled && (response.hovered || chosen) {
+    if enabled && !on && (response.hovered || chosen) {
         hover_circle(ui, area);
     }
-    let color = if enabled {
+    let color = if on {
+        paint_switched(ui, area)
+    } else if enabled {
         crate::song_tone::text(ui.surface.text_color())
     } else {
         ui.surface.tertiary_color()

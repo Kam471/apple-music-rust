@@ -22,6 +22,15 @@ pub(in crate::glass) fn selected(dark: bool) -> (Color, Color) {
     (crate::song_tone::plate(dark), glyph)
 }
 
+/// Paints the plate of something that is on. Returns the color of its glyph.
+pub(in crate::glass) fn paint_plate(ui: &mut Ui, plate: Rect, corner: Corner) -> Color {
+    let (fill, glyph) = selected(ui.surface.darkness() >= 0.5);
+    ui.painter().fill(plate, corner, fill);
+    // Keep the shape visible over a patch of artwork as bright as the fill.
+    ui.painter().stroke(plate, corner, 1.0, glyph.alpha(0.16));
+    glyph
+}
+
 impl Mode {
     pub(in crate::glass) fn active(self) -> bool {
         !matches!(self, Self::Shuffle(false) | Self::Repeat(Repeat::Off))
@@ -86,11 +95,7 @@ impl Mode {
     ) {
         let lift = self.lift(ui.ctx, id);
         let color = if self.active() {
-            let (fill, glyph) = selected(ui.surface.darkness() >= 0.5);
-            ui.painter().fill(plate, corner, fill);
-            // Keep the shape visible over a patch of artwork as bright as the fill.
-            ui.painter().stroke(plate, corner, 1.0, glyph.alpha(0.16));
-            glyph
+            paint_plate(ui, plate, corner)
         } else if lit {
             crate::song_tone::text(ui.surface.text_color())
         } else {
