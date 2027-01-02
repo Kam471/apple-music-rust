@@ -496,6 +496,70 @@ fn draw_words(painter: &mut Painter<'_>, words: &[Glyphs], base: Vec2, strength:
     }
 }
 
+/// A line on one row, whose words light up as they are sung, as on the page of the
+/// lyrics. One too long for `area` follows the voice.
+pub(super) fn sung_line(ui: &mut Ui, line: &LyricLine, position: f64, area: Rect, size: f32) {
+    const ENDLESS: f32 = 100_000.0;
+    let parts = timed_parts(&line.syllables);
+    let (words, height) = flow(ui, &parts, size, ENDLESS, false, 0.0);
+    let from = words.iter().map(|w| w.at.x).fold(f32::INFINITY, f32::min);
+    let to = words.iter().map(|w| w.at.x + w.layout.size.x);
+    let width = to.fold(from, f32::max) - from;
+    if words.is_empty() {
+        return;
+    }
+    let hidden = width - area.width();
+    let left = if hidden <= 0.0 {
+        area.center().x - width * 0.5
+    } else {
+        // The word being sung stays near the middle.
+        let mut latest = None;
+        for word in &words {
+            let Some(timing) = word.timing.filter(|timing| timing.0 <= position) else {
+                continue;
+            };
+            if latest.is_some_and(|(begin, _)| begin > timing.0) {
+                continue;
+            }
+            let sung = progress(timing, position);
+            let share = if word.level.is_rtl() {
+                1.0 - sung
+            } else {
+                sung
+            };
+            latest = Some((timing.0, word.at.x - from + word.layout.size.x * share));
+        }
+        let start = if words[0].level.is_rtl() { width } else { 0.0 };
+        let voice = latest.map_or(start, |(_, x)| x);
+        area.min.x - (voice - area.width() * 0.5).clamp(0.0, hidden)
+    };
+    let soft = if hidden > 0.0 { size } else { 0.0 };
+    let edges = Feather {
+        left: soft,
+        top: 0.0,
+        right: soft,
+        bottom: 0.0,
+    };
+    let room = area.expand2(vec2(0.0, size * 0.5));
+    let mask = ui
+        .painter()
+        .add_mask(room, Corner::Radius(0.0), false, edges);
+    let base = vec2(left - from, area.center().y - height * 0.5);
+    let look = Look {
+        emphasis: 1.0,
+        resting: 0.4,
+        blur: 0.0,
+        size,
+        position,
+        origin: area.center(),
+        mask,
+    };
+    let mut painter = ui.painter();
+    painter.with_mask(mask, |painter| {
+        draw_words(painter, &words, base, 1.0, &look);
+    });
+}
+
 impl GlassApp {
     pub(super) fn draw_lyrics(&mut self, ctx: &mut Context, app: &App, metrics: Metrics) {
         // While the words scroll, most of the window and the glass of the
