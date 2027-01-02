@@ -21,6 +21,8 @@ use crate::theme::{colors, sidebar_width, Metrics};
 use crate::widgets;
 use crate::{App, Message};
 
+mod transition;
+
 /// Silences at least this long are shown as three dots.
 pub(super) const INTERLUDE: f64 = 5.0;
 /// How long a manual scroll holds before the page follows the song again.
@@ -190,6 +192,7 @@ fn column(view: Rect) -> (f32, f32) {
 /// State the lyrics page keeps between frames.
 #[derive(Default)]
 pub(super) struct LyricsView {
+    pub(super) transition: transition::Transition,
     /// Last position reported by the engine and when it was first seen.
     clock: Option<(u64, Instant)>,
     /// Scroll chosen with the wheel and when to let go of it.
@@ -511,10 +514,8 @@ impl GlassApp {
         let window = rect(0.0, 0.0, area.max.x, area.height());
         // The color of the sidebar is in the background, which has to come first.
         ctx.background();
-        let id = Id::new("lyrics-page");
-        let layer = ctx.layer(id, Order::Background);
-        let mut ui = Ui::new(ctx, layer, id, window);
-        ui.scope(|ui| {
+        region(ctx, "lyrics-page", window, |ui| {
+            ui.send_to_back();
             self.lyrics_backdrop(ui, app, area);
             let top = TITLE_BAR + if metrics.sidebar { 0.0 } else { 24.0 };
             let height = (metrics.player_y - 8.0 - top).max(0.0);
