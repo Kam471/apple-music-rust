@@ -781,6 +781,7 @@ pub enum Message {
     },
     Tick,
     WindowResized(f32, f32),
+    SidebarResized(Option<u16>),
     RestoreSession,
     Engine(Event),
     ScrubberMoved(f32),
@@ -1480,6 +1481,7 @@ pub struct App {
     station_generation: u64,
     /// Logical client size used when the next window is created.
     window_size: Option<(f32, f32)>,
+    sidebar_width: Option<u16>,
     /// Restores the saved position only for the track that requested it.
     pending_restore: Option<PendingRestore>,
     /// The first session restore waits for the offline registry.
@@ -1812,6 +1814,7 @@ impl App {
             shared_songs: std::collections::HashSet::new(),
             station_generation,
             window_size: session.window_size,
+            sidebar_width: session.sidebar_width,
             pending_restore,
             startup_restore_pending: true,
             suppress_track_end: false,
@@ -1974,6 +1977,7 @@ impl App {
     fn session_state(&self) -> session::SessionState {
         let mut state = session::SessionState {
             window_size: self.window_size,
+            sidebar_width: self.sidebar_width,
             screen: self.screen.clone(),
             queue: self.queue.clone(),
             queue_entries: self.queue_entries.clone(),
@@ -2032,6 +2036,7 @@ impl App {
     /// Do the small comparisons first, so a changed route or song is cheap.
     fn same_session_base(&self, state: &session::SessionState) -> bool {
         state.window_size == session::window_size(self.window_size)
+            && state.sidebar_width == self.sidebar_width
             && state.screen == self.screen
             && state.collapsed_sections == self.collapsed_sections
             && state.pins_closed == self.pins_closed
@@ -4247,6 +4252,7 @@ impl App {
                 }
                 Err(e) => self.error = Some(e),
             },
+            Message::SidebarResized(width) => self.sidebar_width = width,
             Message::WindowResized(width, height) => {
                 if width.is_finite()
                     && height.is_finite()

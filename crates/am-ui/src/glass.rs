@@ -2093,6 +2093,20 @@ impl AppTrait for GlassApp {
             self.last_window_size = Some(window_size);
             self.send(Message::WindowResized(window_size.0, window_size.1));
         }
+        if width >= theme::DESKTOP_WIDTH
+            && !ctx.remote
+            && !self.big_player.covers
+            && !self.welcome.shown
+            && !self.is_mini()
+            && !self.mini_player.open
+        {
+            let limit = self.queue_sidebar.library_limit(ctx.screen.size());
+            let mut preferred = app.sidebar_width;
+            shell::resize::place(ctx, &mut preferred, limit);
+            if preferred != app.sidebar_width {
+                self.send(Message::SidebarResized(preferred));
+            }
+        }
         let dock = self.queue_sidebar.layout(
             ctx,
             dock_queue,
