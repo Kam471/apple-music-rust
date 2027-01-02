@@ -2153,7 +2153,7 @@ impl AppTrait for GlassApp {
             self.follow_fullscreen(ctx, None);
             self.queue_sidebar = Default::default();
             #[cfg(any(target_os = "linux", target_os = "macos"))]
-            self.handle_window_input(ctx, phone::back_inset(&app, metrics, self.window_buttons));
+            self.handle_window_input(ctx, (0.0, 0.0));
             self.draw_window_buttons(ctx, app.dark);
             let (left, right) = shell::title_insets(self.window_buttons);
             chrome::set_title_bar_insets(left, right);
@@ -2270,8 +2270,10 @@ impl AppTrait for GlassApp {
         } else {
             self.draw_compact_tabs(ctx, metrics);
         }
-        if !metrics.sidebar && !covered {
-            self.draw_compact_back(ctx, &app);
+        let back =
+            phone::back_button(&app, metrics, self.window_buttons).filter(|_| !covered && !tv);
+        if let Some(area) = back {
+            self.draw_back(ctx, &app, area);
         }
         if !covered && !tv {
             if dock.reserved > 0.0 {
@@ -2283,7 +2285,7 @@ impl AppTrait for GlassApp {
         let fullscreen = app.services.config.lock().ui.immersive.fullscreen;
         self.follow_fullscreen(ctx, Some(fullscreen));
         #[cfg(any(target_os = "linux", target_os = "macos"))]
-        self.handle_window_input(ctx, phone::back_inset(&app, metrics, self.window_buttons));
+        self.handle_window_input(ctx, phone::back_gap(back));
         #[cfg(target_os = "android")]
         {
             let awake = lyrics || self.big_player.open;
@@ -2295,8 +2297,9 @@ impl AppTrait for GlassApp {
         }
         self.draw_window_buttons(ctx, app.dark || lyrics);
         let (left, right) = shell::title_insets(self.window_buttons);
-        let left = left.max(phone::back_inset(&app, metrics, self.window_buttons));
         chrome::set_title_bar_insets(left, right);
+        let (from, to) = phone::back_gap(back);
+        chrome::set_title_bar_gap(from * ctx.zoom, to * ctx.zoom);
         // A carried row keeps the hand closed wherever the pointer goes.
         if self.track_drag.is_some()
             || self.queue_sidebar.carrying()
@@ -2710,6 +2713,7 @@ pub(crate) mod preview_tests {
     mod arabic;
     mod artists;
     mod artwork_contrast;
+    mod back_arrow;
     mod bar_hover;
     mod calendar;
     mod closing_glass;
