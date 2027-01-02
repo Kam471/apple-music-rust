@@ -14,7 +14,7 @@
 //! use the native liquid tab bar and keep the mini player above it.
 
 mod app_icon;
-mod apple_fonts;
+mod arabic;
 mod artist;
 mod artist_pictures;
 mod artwork_disk;
@@ -23,6 +23,7 @@ mod chrome;
 mod collection_menu;
 mod collections;
 mod connect;
+mod control;
 mod data_move;
 mod discord;
 mod download_groups;
@@ -31,6 +32,8 @@ mod fonts;
 mod glass;
 mod glyphs;
 mod home;
+#[cfg(windows)]
+mod installed;
 mod lang;
 mod lastfm;
 mod library_artists;
@@ -52,6 +55,7 @@ mod playlist_edit;
 mod playlist_folders;
 mod playlist_load;
 mod playlist_refresh;
+mod playlist_rename;
 mod playlist_view;
 mod preferences;
 mod queue;
@@ -102,6 +106,7 @@ use am_audio::{Engine, Event, PathReport, Transport};
 use am_catalog::{Catalog, LibraryAlbum, SearchResults};
 use am_config::{Config, Paths};
 use am_core::{Album, Artwork, Id, Playlist, QualityTier, Track};
+use am_fonts as apple_fonts;
 use am_output::DeviceInfo;
 use am_platform::PlatformInfo;
 use parking_lot::Mutex;
@@ -369,6 +374,7 @@ pub enum Screen {
     RecentlyAdded,
     Favourites,
     History,
+    ListeningCalendar,
     Albums,
     Artists,
     Songs,
@@ -553,8 +559,6 @@ pub enum Message {
     },
     /// Connect to the library again, after a failure.
     RetryLibraryLink,
-    /// Give up on the saved credentials and ask for new ones.
-    SignInAgain,
     /// The `media-user-token` of a sign-in on the web: the temporary way in.
     ConnectWeb(String),
     AccountSyncLoaded {
@@ -594,6 +598,11 @@ pub enum Message {
     ArtistLoaded {
         name: String,
         result: Result<Box<am_applemusic::artist::ArtistPage>, String>,
+    },
+    ArtistWordmark {
+        name: String,
+        id: String,
+        mark: Option<am_applemusic::artist::Wordmark>,
     },
     /// First card shown of one row of an artist page.
     ArtistRow {
@@ -757,6 +766,8 @@ pub enum Message {
     /// Size of everything in the window: 1 is the usual one.
     SetScale(f32),
     ToggleSidebarSection(SidebarSection),
+    /// Shows or hides the pinned playlists under their row of the sidebar.
+    TogglePins,
     LoadDevices,
     DevicesLoaded(Result<Vec<DeviceInfo>, String>),
     SelectDevice(Option<String>),
@@ -776,6 +787,7 @@ pub enum Message {
     },
     Tick,
     WindowResized(f32, f32),
+    SidebarResized(Option<u16>),
     RestoreSession,
     Engine(Event),
     ScrubberMoved(f32),
@@ -802,6 +814,11 @@ pub enum Message {
     SetHistoryLimit(HistoryLimit),
     ClearHistory,
     LoadListening,
+    OpenCalendar(chrono::NaiveDate),
+    CalendarLoaded {
+        request: u64,
+        result: Option<Arc<am_db::listening::calendar::Month>>,
+    },
     PlayHighlights(u64),
     ListeningLoaded {
         request: u64,
@@ -840,6 +857,7 @@ pub enum Message {
     LoginCodeSubmit,
     /// Asks for the verification code by SMS.
     LoginSendSms,
+    LoginSmsSent(Result<am_auth::PendingTwoFactor, String>),
     /// Goes back from the verification code to the email and password.
     LoginCancelled,
     /// Language asked to the Apple Music catalog.
@@ -875,6 +893,7 @@ pub enum Message {
     SmartPlaylist(smart_playlists::Change),
     SavedQueue(saved_queues::Change),
     PlaylistCover(CoverMessage),
+    PlaylistRename(playlist_rename::RenameMessage),
     SetPlaylistSort(String, playlist_view::PlaylistSort),
     /// Prefer Shuffle for a playlist without changing the current queue.
     SetPlaylistShuffle(String, bool),
@@ -902,6 +921,9 @@ pub enum Message {
         minimised: bool,
     },
     SetCorners(am_config::Corners),
+    SetGraphicsCard(am_config::GraphicsCard),
+    /// Closes the app and starts it again.
+    Restart,
     SetSquareCovers(bool),
     SetQueueSidebar(bool),
     SetImmersive(am_config::ImmersiveConfig),
@@ -1139,7 +1161,7 @@ const WATCHED_SYNC_SAFETY_INTERVAL: Duration = Duration::from_secs(180);
 /// Pause before the change listener reconnects after a failure.
 const WATCH_RETRY_DELAY: Duration = Duration::from_secs(60);
 
-/// Pause before trying again while the app is closed off for lack of a library.
+/// Pause before trying again while the library can't be reached or refuses.
 const LINK_RETRY_DELAY: Duration = Duration::from_secs(15);
 /// How many times an overloaded library is tried before the app closes: more
 /// than a minute.
@@ -1148,8 +1170,8 @@ const LINK_TRIES: u32 = 9;
 const LINK_TIMEOUT: Duration = Duration::from_secs(45);
 const WATCH_TIMEOUT: Duration = Duration::from_secs(90);
 
-/// Whether the account's library answers over DAAP. The app needs it: without
-/// it only the sign-in or a page to try again is shown.
+/// Whether the account's library answers over DAAP. Without an answer the app
+/// opens with what is on this computer; refused, only the sign-in is shown.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub(crate) enum LibraryLink {
     /// Not known yet: the first connection is under way.
@@ -1161,13 +1183,13 @@ pub(crate) enum LibraryLink {
     /// Apple's servers are overloaded, as they can be right after a sign-in.
     /// The app opens anyway while it is tried again: so many times until now.
     Delayed(u32),
-    /// It has not answered since the app started.
+    /// It has not answered since the app started: offline, as far as the account goes.
     Unreachable,
 }
 
 impl LibraryLink {
     pub(crate) fn blocked(self) -> bool {
-        matches!(self, Self::SignInNeeded | Self::Unreachable)
+        matches!(self, Self::SignInNeeded)
     }
 
     /// The state after a failed connection. A library that has answered once
@@ -1298,6 +1320,8 @@ pub(crate) struct PlaylistDownloadState {
 }
 
 pub struct App {
+    /// The card asked for when the window was made.
+    graphics_at_start: am_config::GraphicsCard,
     home: home::Home,
     stations: Vec<stations::StationDefinition>,
     station_create_pending: bool,
@@ -1382,6 +1406,8 @@ pub struct App {
     library_cache: library_cache::LibraryCache,
     /// Counts the changes of the library, for what is worked out from it.
     library_revision: u64,
+    /// Counts the changes of `favourites`, for what is worked out from them.
+    favourites_revision: u64,
     /// Station pages in a row that held only blocked songs.
     blocked_pages: u8,
     /// When the pin list was last downloaded: it needs a full DAAP session.
@@ -1456,11 +1482,13 @@ pub struct App {
     /// account. The last choice is proposed again.
     pub(crate) add_only_here: bool,
     collapsed_sections: std::collections::BTreeSet<SidebarSection>,
+    pins_closed: bool,
     /// The songs of this computer that the account has too.
     shared_songs: std::collections::HashSet<String>,
     station_generation: u64,
     /// Logical client size used when the next window is created.
     window_size: Option<(f32, f32)>,
+    sidebar_width: Option<u16>,
     /// Restores the saved position only for the track that requested it.
     pending_restore: Option<PendingRestore>,
     /// The first session restore waits for the offline registry.
@@ -1512,6 +1540,8 @@ pub struct App {
     lyrics_missing: bool,
     /// Addresses whose image the interface already holds.
     artwork_loaded: HashSet<String>,
+    /// Addresses of local songs that turned out to have no picture.
+    artwork_absent: HashSet<String>,
     recently_added: Vec<Track>,
     artwork_pending: HashSet<String>,
     detail_artwork: Option<Artwork>,
@@ -1570,6 +1600,7 @@ pub struct App {
     pub(crate) listening: Option<[Listening; 3]>,
     pub(crate) listening_week: Option<Box<am_db::listening::Week>>,
     listening_request: u64,
+    calendar: settings::calendar::Calendar,
     /// What `config.toml` last received, to write it only when a setting changes.
     saved_config: Config,
     discord_status: discord::Status,
@@ -1577,6 +1608,7 @@ pub struct App {
     updater: update::Updater,
     lastfm: lastfm::LastFm,
     connect: connect::ConnectState,
+    control: control::Control,
     /// Asked after the program was moved to another disk.
     data_move: Option<data_move::Ask>,
 }
@@ -1734,6 +1766,7 @@ impl App {
             account_songs_read: false,
             library_cache,
             library_revision: 0,
+            favourites_revision: 0,
             blocked_pages: 0,
             last_pins_sync: None,
             daap_watcher: Some(am_cloudsync::daap::DaapWatcher::new()),
@@ -1784,9 +1817,11 @@ impl App {
             queue_source: session.queue_source.clone().filter(|_| resume),
             add_only_here: session.add_only_here,
             collapsed_sections: session.collapsed_sections.clone(),
+            pins_closed: session.pins_closed,
             shared_songs: std::collections::HashSet::new(),
             station_generation,
             window_size: session.window_size,
+            sidebar_width: session.sidebar_width,
             pending_restore,
             startup_restore_pending: true,
             suppress_track_end: false,
@@ -1846,6 +1881,7 @@ impl App {
             lyrics: Vec::new(),
             lyrics_missing: false,
             artwork_loaded: HashSet::new(),
+            artwork_absent: HashSet::new(),
             recently_added: Vec::new(),
             artwork_pending: HashSet::new(),
             detail_artwork: None,
@@ -1889,18 +1925,28 @@ impl App {
             listening: None,
             listening_week: None,
             listening_request: 0,
+            calendar: Default::default(),
             updater: Default::default(),
             connect: Default::default(),
+            control: Default::default(),
             data_move: None,
+            graphics_at_start: config.ui.graphics,
             discord_status: discord::Status::default(),
             saved_config: config,
             preferences: Default::default(),
         };
         let saved = app.load_song_sound();
+        // The versions of the songs follow the rates of the device.
+        let outputs = if app.is_direct() {
+            Task::done(Message::LoadDevices)
+        } else {
+            Task::none()
+        };
         (
             app,
             Task::batch([
                 saved,
+                outputs,
                 restore_library,
                 Task::done(Message::RefreshLibrary),
                 Task::done(Message::LoadDownloads),
@@ -1945,6 +1991,7 @@ impl App {
     fn session_state(&self) -> session::SessionState {
         let mut state = session::SessionState {
             window_size: self.window_size,
+            sidebar_width: self.sidebar_width,
             screen: self.screen.clone(),
             queue: self.queue.clone(),
             queue_entries: self.queue_entries.clone(),
@@ -1964,6 +2011,7 @@ impl App {
             history_mode: self.history_mode,
             history_limit: self.recent.limit(),
             collapsed_sections: self.collapsed_sections.clone(),
+            pins_closed: self.pins_closed,
         };
         // The queue of the device under control is not of this one.
         if let Some(aside) = self.connect.aside() {
@@ -2002,8 +2050,10 @@ impl App {
     /// Do the small comparisons first, so a changed route or song is cheap.
     fn same_session_base(&self, state: &session::SessionState) -> bool {
         state.window_size == session::window_size(self.window_size)
+            && state.sidebar_width == self.sidebar_width
             && state.screen == self.screen
             && state.collapsed_sections == self.collapsed_sections
+            && state.pins_closed == self.pins_closed
             && state.queue_index == session::queue_index(self.queue_index, self.queue.len())
             && state.shuffle == self.shuffle
             && state.space_artists == self.space_artists
@@ -2073,7 +2123,13 @@ impl App {
     }
 
     fn load_screen(&mut self, screen: &Screen) -> Task<Message> {
+        if *screen != Screen::ListeningCalendar
+            && (self.calendar.month.is_some() || self.calendar.loading() || self.calendar.failed)
+        {
+            self.calendar.clear();
+        }
         match screen {
+            Screen::ListeningCalendar => self.open_calendar(chrono::Local::now().date_naive()),
             Screen::Home => Task::batch([
                 Task::done(Message::LoadAvatar),
                 Task::done(Message::LoadPlaylists),
@@ -2292,6 +2348,7 @@ impl App {
     /// consistent whichever row is being drawn.
     fn rebuild_favourites(&mut self) {
         self.smart.library_changed();
+        self.favourites_revision = self.favourites_revision.wrapping_add(1);
         (self.favourites, self.favourite_ids) = merge_favourites(
             &self.local_favourites,
             self.account_favourites.as_deref().unwrap_or_default(),
@@ -2871,6 +2928,7 @@ impl App {
             | Message::AddToPlaylistRandom { .. }
             | Message::AddToPlaylist { .. }) => return self.update_collections(message),
             Message::PlaylistCover(message) => return self.update_playlist_cover(message),
+            Message::PlaylistRename(message) => return self.update_playlist_rename(message),
             Message::DismissStatus => {
                 self.status = None;
                 self.error = None;
@@ -2967,10 +3025,6 @@ impl App {
                 self.daap_watch_retry_at = None;
                 return self.start_daap_watch().unwrap_or_else(Task::none);
             }
-            Message::SignInAgain => {
-                self.library_link = LibraryLink::SignInNeeded;
-                self.silence_if_closed();
-            }
             Message::DaapWatchStep {
                 generation,
                 handoff,
@@ -2988,10 +3042,21 @@ impl App {
                 let mut late = Task::none();
                 if outcome.is_ok() && self.library_link != LibraryLink::SignInNeeded {
                     // What only the library knows could not be read before.
-                    if matches!(self.library_link, LibraryLink::Delayed(_)) {
+                    if matches!(
+                        self.library_link,
+                        LibraryLink::Delayed(_) | LibraryLink::Unreachable
+                    ) {
                         self.last_account_sync = None;
                         self.last_pins_sync = None;
                         late = Task::done(Message::LoadNativeStations);
+                    }
+                    // Opened offline: what needs Apple is asked for now.
+                    if self.library_link == LibraryLink::Unreachable {
+                        late = Task::batch([
+                            late,
+                            Task::done(Message::LoadPlaylists),
+                            Task::done(Message::LoadHome),
+                        ]);
                     }
                     self.library_link = LibraryLink::Ready;
                 }
@@ -3041,9 +3106,18 @@ impl App {
                     }) => {
                         tracing::warn!(%reason, needs_sign_in, "DAAP does not answer");
                         self.daap_watch_healthy = false;
-                        self.library_link = self.library_link.failed(needs_sign_in, busy);
+                        let was = self.library_link;
+                        self.library_link = was.failed(needs_sign_in, busy);
+                        let offline = self.library_link == LibraryLink::Unreachable;
+                        if offline && was != LibraryLink::Unreachable {
+                            self.status = Some(
+                                tr("Apple Music isn’t answering. Trying again shortly.").into(),
+                            );
+                        }
                         let delay = if let LibraryLink::Delayed(tries) = self.library_link {
                             Duration::from_secs(u64::from(tries) * 2 + 1).min(LINK_RETRY_DELAY)
+                        } else if offline {
+                            LINK_RETRY_DELAY
                         } else if self.library_link.blocked() {
                             self.video.open = None;
                             self.silence_if_closed();
@@ -3390,7 +3464,17 @@ impl App {
             Message::OpenArtistPage { id, name } => return self.open_artist_page(id, name),
             Message::ArtistLoaded { name, result } => {
                 self.artist_loaded(name.clone(), result);
-                return self.look_up_release(&name);
+                return Task::batch([self.look_up_release(&name), self.artist_wordmark(&name)]);
+            }
+            Message::ArtistWordmark { name, id, mark } => {
+                if let Some(page) = self
+                    .artists
+                    .pages
+                    .get_mut(&name)
+                    .filter(|p| p.id == id && p.wordmark.is_none())
+                {
+                    page.wordmark = mark;
+                }
             }
             Message::ArtistRow { artist, row, first } => {
                 return self.turn_artist_row(artist, row, first);
@@ -4018,9 +4102,12 @@ impl App {
                 self.repeat = repeat;
                 self.sync_preloader();
             }
+            Message::OpenCalendar(date) => return self.open_calendar(date),
+            Message::CalendarLoaded { request, result } => self.receive_calendar(request, result),
             Message::SetHistoryMode(mode) => {
                 if self.history_mode != mode {
                     self.listening_time.cancel();
+                    self.calendar.clear();
                     self.history_mode = mode;
                 }
             }
@@ -4087,6 +4174,11 @@ impl App {
             }
             Message::SetCorners(corners) => self.services.config.lock().ui.corners = corners,
             Message::SetSquareCovers(on) => self.services.config.lock().ui.square_covers = on,
+            Message::SetGraphicsCard(card) => self.services.config.lock().ui.graphics = card,
+            Message::Restart => match std::env::current_exe() {
+                Ok(program) => self.restart_into(program),
+                Err(error) => tracing::warn!(%error, "the app can't restart itself"),
+            },
             Message::SetQueueSidebar(on) => self.services.config.lock().ui.queue_sidebar = on,
             Message::SetImmersive(shown) => self.services.config.lock().ui.immersive = shown,
             Message::SetMiniPlayer(shown) => self.services.config.lock().ui.mini_player = shown,
@@ -4095,6 +4187,7 @@ impl App {
                     self.collapsed_sections.insert(section);
                 }
             }
+            Message::TogglePins => self.pins_closed = !self.pins_closed,
             Message::SetScale(scale) => self.services.config.lock().ui.scale = scale,
             Message::SetAppearance(appearance) => {
                 self.dark = match appearance {
@@ -4185,6 +4278,7 @@ impl App {
                 }
                 Err(e) => self.error = Some(e),
             },
+            Message::SidebarResized(width) => self.sidebar_width = width,
             Message::WindowResized(width, height) => {
                 if width.is_finite()
                     && height.is_finite()
@@ -4248,6 +4342,7 @@ impl App {
                 }
                 tasks.extend(self.follow_lastfm());
                 tasks.push(self.poll_connect());
+                tasks.push(self.poll_control());
                 self.sync_preload_window();
                 self.follow_diagnostics();
                 tasks.extend(self.follow_library_rules());
@@ -4477,6 +4572,7 @@ impl App {
             }
             Message::ConnectWeb(token) => {
                 self.cookie_input = token;
+                self.login_password.clear();
                 self.web_connect = true;
                 self.error = None;
                 return Task::done(Message::ConnectAccount);
@@ -4744,15 +4840,29 @@ impl App {
                             .await?
                             .send_sms(pending)
                             .await
-                            .map(am_auth::Outcome::TwoFactor)
                             .map_err(sign_in_error::explain)
                     },
-                    Message::LoginStarted,
+                    Message::LoginSmsSent,
                 );
+            }
+            Message::LoginSmsSent(result) => {
+                self.account_busy = false;
+                match result {
+                    Ok(pending) => {
+                        self.pending_2fa = Some(pending);
+                        self.status = Some(tr("enter the two-factor code").into());
+                    }
+                    // The code of a device is still good.
+                    Err(error) => {
+                        tracing::warn!(%error, "no SMS");
+                        self.error = Some(lang::known(error));
+                    }
+                }
             }
             Message::LoginCancelled => {
                 self.pending_2fa = None;
                 self.login_code.clear();
+                self.login_password.clear();
             }
             Message::SetLanguage(tag) => return self.set_language(tag),
             Message::LoginCodeSubmit => {
@@ -4974,7 +5084,10 @@ impl App {
             Event::DefaultOutputChanged => {
                 // The list of the outputs says which one it is.
                 let page = self.preferences.page;
-                if self.screen == Screen::Settings && page == Some(preferences::Page::Quality) {
+                let listed =
+                    self.screen == Screen::Settings && page == Some(preferences::Page::Quality);
+                // The versions of the songs follow the rates of the device.
+                if listed || self.is_direct() {
                     return Task::done(Message::LoadDevices);
                 }
             }
@@ -5300,6 +5413,11 @@ impl App {
         }
     }
 
+    /// Leaves out the cover of a local song that turned out to have none.
+    pub(crate) fn present<'a>(&self, artwork: Option<&'a Artwork>) -> Option<&'a Artwork> {
+        artwork.filter(|artwork| !self.artwork_absent.contains(&artwork.url_template))
+    }
+
     /// Starts loading artwork in the background; already-cached urls are skipped.
     fn load_artwork(&mut self, artwork: Option<&Artwork>) -> Task<Message> {
         let Some(artwork) = artwork else {
@@ -5423,6 +5541,11 @@ async fn download_artwork(
     if let Some(path) = url.strip_prefix("file:") {
         let bytes = tokio::fs::read(path).await.unwrap_or_default();
         return (cache_key, bytes);
+    }
+    if let Some(audio) = url.strip_prefix(am_catalog::AUDIO_ART) {
+        let audio = PathBuf::from(audio);
+        let cover = tokio::task::spawn_blocking(move || am_local::cover(&audio)).await;
+        return (cache_key, cover.ok().flatten().unwrap_or_default());
     }
     if let Some(bytes) = artwork_disk::read(&dir, &cache_key).await {
         return (cache_key, bytes);
@@ -5928,9 +6051,10 @@ impl App {
                 .downloaded_group(id)
                 .and_then(|(group, _)| group.artwork.as_ref());
         }
-        self.detail_artwork
-            .as_ref()
-            .or_else(|| self.detail_tracks.iter().find_map(|t| t.artwork.as_ref()))
+        self.present(self.detail_artwork.as_ref()).or_else(|| {
+            let mut covers = self.detail_tracks.iter().map(|t| t.artwork.as_ref());
+            covers.find_map(|cover| self.present(cover))
+        })
     }
 
     pub(crate) fn queue(&self) -> &[Track] {
@@ -6817,9 +6941,11 @@ mod artwork_cache_tests {
     }
 
     #[test]
-    fn only_a_library_that_never_answered_or_refuses_closes_the_app() {
+    fn only_a_refusal_closes_the_app() {
         use crate::LibraryLink;
         assert!(!LibraryLink::Checking.blocked() && !LibraryLink::Ready.blocked());
+        // Without internet the app still opens, with what is on this computer.
+        assert!(!LibraryLink::Unreachable.blocked());
         assert_eq!(
             LibraryLink::Checking.failed(false, false),
             LibraryLink::Unreachable
