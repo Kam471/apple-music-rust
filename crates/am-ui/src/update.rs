@@ -421,12 +421,26 @@ fn is_leftover(name: &str, program: &str) -> bool {
             .is_some_and(|id| id.len() == 32 && id.bytes().all(|b| b.is_ascii_hexdigit()))
 }
 
-/// Puts `new` where `program` is. Windows doesn't let a running program be written
-/// over, but lets it be renamed: it stays as `.old` until the next start. When the
-/// new file can't take its place, the old one goes back.
+/// Puts `new` where `program` is. The old one stays as `.old` until the next start:
+/// Windows doesn't let a running program be written over or deleted.
+///
+/// Where the disk can, the old program gets a second name first, and the new one
+/// takes the first name in a single step: with `program` missing even for a moment,
+/// Windows takes the app off the taskbar. Otherwise the old one is renamed, and goes
+/// back when the new file can't take its place.
 fn replace(program: &Path, new: &Path) -> std::io::Result<()> {
     let old = beside(program, "old");
     let _ = std::fs::remove_file(&old);
+    if std::fs::hard_link(program, &old).is_ok() {
+        match std::fs::rename(new, program) {
+            Ok(()) => return Ok(()),
+            // Older versions of Windows refuse, for a program that runs.
+            Err(error) => {
+                tracing::info!(%error, "the program is replaced in two steps");
+                std::fs::remove_file(&old)?;
+            }
+        }
+    }
     std::fs::rename(program, &old)?;
     if let Err(error) = std::fs::rename(new, program) {
         std::fs::rename(&old, program)?;
@@ -1053,5 +1067,41 @@ mod tests {
             std::fs::read_to_string(beside(&program, "old")).unwrap(),
             "one"
         );
+    }
+
+    /// With the name missing even for a moment, the taskbar loses the app.
+    #[cfg(windows)]
+    #[test]
+    fn a_running_program_is_replaced_without_its_name_going_away() {
+        let folder = tempfile::tempdir().unwrap();
+        let program = folder.path().join("app.exe");
+        let system = std::path::PathBuf::from(std::env::var_os("WINDIR").unwrap());
+        std::fs::copy(system.join("System32/PING.EXE"), &program).unwrap();
+        let mut running = std::process::Command::new(&program)
+            .args(["-n", "30", "127.0.0.1"])
+            .stdout(std::process::Stdio::null())
+            .spawn()
+            .unwrap();
+        let new = beside(&program, "new");
+        std::fs::write(&new, "two").unwrap();
+
+        let stop = Arc::new(AtomicBool::new(false));
+        let (watched, ends) = (program.clone(), stop.clone());
+        let watch = std::thread::spawn(move || {
+            let mut missing = 0;
+            while !ends.load(Ordering::Relaxed) {
+                missing += usize::from(!watched.exists());
+            }
+            missing
+        });
+        let replaced = replace(&program, &new);
+        stop.store(true, Ordering::Relaxed);
+        let missing = watch.join().unwrap();
+        let _ = running.kill();
+        let _ = running.wait();
+        replaced.unwrap();
+        assert_eq!(missing, 0);
+        assert_eq!(std::fs::read_to_string(&program).unwrap(), "two");
+        assert!(beside(&program, "old").exists());
     }
 }
