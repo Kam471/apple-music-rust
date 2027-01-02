@@ -59,7 +59,10 @@ fn on_air(ui: &mut Ui, area: Rect) {
 }
 
 /// AirPlay is sent from computers only.
-const AIRPLAY: bool = cfg!(any(windows, target_os = "linux", target_os = "macos"));
+pub(super) const AIRPLAY: bool = cfg!(any(windows, target_os = "linux", target_os = "macos"));
+
+/// The least width of the bar with the timeline, where its buttons all fit.
+const WIDE: f32 = if AIRPLAY { 636.0 } else { 600.0 };
 
 impl GlassApp {
     pub(super) fn draw_player(&mut self, ctx: &mut Context, app: &App, metrics: Metrics) {
@@ -87,7 +90,7 @@ impl GlassApp {
                 let inner = ui.available();
                 // The 54-point compact bar has no third line for the timeline,
                 // even at its maximum width.
-                if !metrics.compact && inner.width() >= 600.0 {
+                if !metrics.compact && inner.width() >= WIDE {
                     if theme::golden() {
                         self.player_golden(ui, app, area);
                     } else {
@@ -132,8 +135,7 @@ impl GlassApp {
         // Where there is less room the keyboard opens the mini player.
         let mini = super::mini_player::OFFERED || (roomy && super::mini::OFFERED);
         let right = controls::trailing_width(show, roomy);
-        // Beside the volume slider; a narrow bar has it under the speaker button.
-        let airplay = AIRPLAY && roomy && show.volume;
+        let airplay = AIRPLAY && show.volume;
         let right = right + if airplay { CONTROL + 4.0 } else { 0.0 };
         let right = match (mini, right > 0.0) {
             (true, true) => right + CONTROL + 4.0,
@@ -169,11 +171,11 @@ impl GlassApp {
             if show.volume {
                 if roomy {
                     self.volume_bar(ui, app, 84.0);
-                    #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
-                    self.airplay_button(ui, app);
                 } else {
                     self.volume_button(ui, app);
                 }
+                #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
+                self.airplay_button(ui, app, "bar");
             }
             if show.effects {
                 self.effects_button(ui, app, "bar");
@@ -251,7 +253,8 @@ impl GlassApp {
         self.player_art(ui, app, art, turn);
         let phone = inner.width() < 430.0;
         let chosen = super::connect::buttons(app);
-        let (show, mut controls) = controls::narrow(chosen, inner.width());
+        let airplay = AIRPLAY && chosen.volume && !ui.ctx.remote;
+        let (show, mut controls) = controls::narrow(chosen, inner.width(), airplay);
         if !phone && super::mini_player::OFFERED {
             controls += CONTROL + 4.0;
         }
@@ -282,6 +285,10 @@ impl GlassApp {
             }
             if show.volume {
                 self.volume_button(ui, app);
+            }
+            #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
+            if airplay {
+                self.airplay_button(ui, app, "bar");
             }
             if show.effects {
                 self.effects_button(ui, app, "bar");
@@ -512,7 +519,10 @@ impl GlassApp {
     /// Opens the lyrics of the current song.
     fn lyrics_button(&mut self, ui: &mut Ui, app: &App) {
         let enabled = app.lyrics_available();
-        if icon_button(ui, &icons::LYRICS, tr("Lyrics"), enabled) {
+        let on = enabled && app.screen == Lyrics;
+        let (area, color, clicked) = switched_button(ui, tr("Lyrics"), enabled, on);
+        icons::LYRICS.draw(ui, area.center(), color);
+        if clicked {
             self.toggle_lyrics(app);
         }
     }
@@ -748,16 +758,10 @@ impl GlassApp {
         let playing = app.transport == am_audio::Transport::Playing;
         let response = widgets::speaker_button(ui, playing, app.volume);
         if response.clicked() {
-            if AIRPLAY {
-                self.send(Message::LoadDevices);
-            }
             ui.ctx.toggle_popup(id);
         }
-        let width = if AIRPLAY { 240.0 } else { 180.0 };
-        popup(ui.ctx, id, response.rect, width, |ui| {
-            ui.horizontal(|ui| self.volume_bar(ui, app, width - 50.0));
-            #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
-            self.airplay_speakers(ui, app);
+        popup(ui.ctx, id, response.rect, 180.0, |ui| {
+            ui.horizontal(|ui| self.volume_bar(ui, app, 130.0));
         });
     }
 }
@@ -853,7 +857,7 @@ fn mode_button(ui: &mut Ui, key: &str, name: &str, mode: Mode) -> bool {
             hover_circle(ui, area);
         }
     }
-    let plate = switched_plate(area, response.hovered);
+    let plate = switched_plate(area);
     mode.draw_on(ui, id, plate, 31.0, response.hovered);
     ui.focus_ring(response.id, area, Corner::Capsule);
     response.clicked
@@ -865,14 +869,15 @@ fn hover_circle(ui: &mut Ui, area: Rect) {
     ui.painter().fill(area, Corner::Capsule, fill);
 }
 
-/// The plate behind a button that is switched on. It takes the shape of
-/// [`hover_circle`] under the pointer.
-fn switched_plate(area: Rect, hovered: bool) -> (Rect, Corner) {
-    if hovered {
-        (area, Corner::Capsule)
-    } else {
-        (area.shrink(2.0), Corner::Radius(8.0))
-    }
+/// The plate behind a button that is switched on, the same under the pointer.
+fn switched_plate(area: Rect) -> (Rect, Corner) {
+    (area.shrink(2.0), Corner::Radius(8.0))
+}
+
+/// Paints that plate. Returns the color of what goes on it.
+fn paint_switched(ui: &mut Ui, area: Rect) -> Color {
+    let (plate, corner) = switched_plate(area);
+    modes::paint_plate(ui, plate, corner)
 }
 
 /// A bare icon that lights up under the pointer. Returns whether it was clicked.
@@ -911,14 +916,7 @@ fn disclosure(ui: &mut Ui, name: &str, icon: Icon, open: bool) -> Response {
         (press.rect, press.scale)
     };
     let ink = if open {
-        let (fill, ink) = if ui.surface.darkness() >= 0.5 {
-            (Color::WHITE, Color::BLACK)
-        } else {
-            (Color::BLACK, Color::WHITE)
-        };
-        let (plate, corner) = switched_plate(bounds, response.hovered);
-        ui.painter().fill(plate, corner, fill);
-        ink
+        paint_switched(ui, bounds)
     } else {
         if response.hovered {
             hover_circle(ui, bounds);
@@ -933,15 +931,27 @@ fn disclosure(ui: &mut Ui, name: &str, icon: Icon, open: bool) -> Response {
 /// The clickable area of a button, the color of its icon and whether it was
 /// clicked.
 pub(super) fn bare_button(ui: &mut Ui, name: &str, enabled: bool) -> (Rect, Color, bool) {
+    switched_button(ui, name, enabled, false)
+}
+
+/// Like [`bare_button`], on the plate of shuffle and repeat while it is `on`.
+pub(super) fn switched_button(
+    ui: &mut Ui,
+    name: &str,
+    enabled: bool,
+    on: bool,
+) -> (Rect, Color, bool) {
     let area = ui.allocate(vec2(CONTROL, CONTROL));
     let id = ui.make_id(("player-button", name));
     let response = ui.interact(id, area, Sense::Click);
     controls::accessible(ui, &response, name, enabled);
     let chosen = ui.ctx.remote && ui.ctx.shows_focus(response.id);
-    if enabled && (response.hovered || chosen) {
+    if enabled && !on && (response.hovered || chosen) {
         hover_circle(ui, area);
     }
-    let color = if enabled {
+    let color = if on {
+        paint_switched(ui, area)
+    } else if enabled {
         crate::song_tone::text(ui.surface.text_color())
     } else {
         ui.surface.tertiary_color()
