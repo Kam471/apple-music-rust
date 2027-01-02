@@ -31,6 +31,22 @@ pub(super) fn trailing_width(show: PlayerButtons, roomy: bool) -> f32 {
 /// The cover, the gap before the title and the space before the first button.
 pub(super) const INSETS: f32 = 62.;
 
+pub(super) const MINI_WIDTH: f32 = 430.;
+
+/// Reserve the shortcut before deciding what fits. Its absence should not
+/// make the overflow menu appear on a phone or an unsupported platform.
+pub(super) fn compact_bar(
+    chosen: PlayerButtons,
+    width: f32,
+    airplay: bool,
+    offered: bool,
+) -> (PlayerButtons, f32, bool) {
+    let mini = offered && width >= MINI_WIDTH && chosen.mini_player;
+    let reserved = if mini { CONTROL + 4. } else { 0. };
+    let (show, controls) = narrow(chosen, width - reserved, airplay);
+    (show, controls + reserved, mini)
+}
+
 /// Keep room for both lines of the song. On a phone the last three places
 /// are for Play, Next and More. A hidden control gives its place to the next
 /// choice. When everything fits, the menu gives up its place too. The button of
@@ -141,6 +157,17 @@ impl GlassApp {
                             {
                                 buttons.lyrics = !buttons.lyrics;
                             }
+                            if !immersive
+                                && HAS_MINI
+                                && ui
+                                    .add(
+                                        MenuItem::new(tr("Mini Player"))
+                                            .checked(buttons.mini_player),
+                                    )
+                                    .clicked()
+                            {
+                                buttons.mini_player = !buttons.mini_player;
+                            }
                             widgets::divider(ui);
                             if ui.add(MenuItem::new(tr("Restore"))).clicked() {
                                 buttons = if !immersive && crate::theme::golden() {
@@ -168,12 +195,33 @@ mod tests {
     use super::*;
 
     #[test]
+    fn compact_mini_player_only_reserves_space_when_shown() {
+        for width in [390., 429.5, 430., 486., 520., 576., 599., 624.] {
+            for enabled in [true, false] {
+                let chosen = PlayerButtons {
+                    mini_player: enabled,
+                    ..PlayerButtons::default()
+                };
+                for offered in [true, false] {
+                    let (shown, controls, mini) = compact_bar(chosen, width, false, offered);
+                    assert_eq!(mini, enabled && offered && width >= 430.);
+                    assert_eq!(shown.mini_player, enabled);
+                    assert!(width - INSETS - controls >= 130.);
+                    if !mini {
+                        assert_eq!((shown, controls), narrow(chosen, width, false));
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
     fn all_combinations_fit_and_leave_room_for_play() {
         let defaults = PlayerButtons::default();
         assert_eq!(transport_width(defaults, true), 176.);
         assert_eq!(trailing_width(defaults, true), 268.);
         assert_eq!(trailing_width(defaults, false), 176.);
-        for mask in 0..2048 {
+        for mask in 0..4096 {
             let on = |i: u32| mask & (1 << i) != 0;
             let show = PlayerButtons {
                 previous: on(0),
@@ -187,6 +235,7 @@ mod tests {
                 queue: on(8),
                 lyrics: on(9),
                 connect: on(10),
+                mini_player: on(11),
             };
             let left = transport_width(show, true);
             assert!((CONTROL..=176.).contains(&left));
@@ -199,6 +248,7 @@ mod tests {
                 264., 320., 334., 335.5, 336., 429., 430., 519., 520., 599., 600., 623., 624.,
             ] {
                 let (visible, controls) = narrow(show, width, false);
+                assert_eq!(visible.mini_player, show.mini_player);
                 assert_eq!(visible.next, show.next);
                 let count = |b: PlayerButtons| {
                     [
@@ -293,6 +343,15 @@ mod tests {
             };
             let label = tr("Player Controls");
             click(&mut host, &mut app, label, Role::ComboBox);
+            if height >= 844 {
+                assert_eq!(
+                    host.ctx
+                        .access_nodes()
+                        .iter()
+                        .any(|n| { n.role == Role::MenuItem && n.label == tr("Mini Player") }),
+                    !immersive && HAS_MINI
+                );
+            }
             save_preview(
                 &host,
                 width,

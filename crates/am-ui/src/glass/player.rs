@@ -19,6 +19,7 @@ use modes::Mode;
 
 /// Height of the controls inside the bar.
 const CONTROL: f32 = 32.0;
+pub(super) const HAS_MINI: bool = super::mini_player::OFFERED || super::mini::OFFERED;
 /// Room for the elapsed time beside a scrubber.
 const TIME: f32 = 36.0;
 /// Rounding of the bar, a soft rectangle rather than a capsule.
@@ -133,7 +134,8 @@ impl GlassApp {
         show.volume &= !ui.ctx.remote;
         let left = controls::transport_width(show, true);
         // Where there is less room the keyboard opens the mini player.
-        let mini = super::mini_player::OFFERED || (roomy && super::mini::OFFERED);
+        let mini =
+            show.mini_player && (super::mini_player::OFFERED || (roomy && super::mini::OFFERED));
         let right = controls::trailing_width(show, roomy);
         let airplay = AIRPLAY && show.volume;
         let right = right + if airplay { CONTROL + 4.0 } else { 0.0 };
@@ -251,13 +253,11 @@ impl GlassApp {
         let art = rect(inner.min.x + 6.0, inner.center().y - 19.0, 38.0, 38.0);
         let turn = self.follow_turn(ui.ctx, app);
         self.player_art(ui, app, art, turn);
-        let phone = inner.width() < 430.0;
+        let phone = inner.width() < controls::MINI_WIDTH;
         let chosen = super::connect::buttons(app);
         let airplay = AIRPLAY && chosen.volume && !ui.ctx.remote;
-        let (show, mut controls) = controls::narrow(chosen, inner.width(), airplay);
-        if !phone && super::mini_player::OFFERED {
-            controls += CONTROL + 4.0;
-        }
+        let (show, controls, mini) =
+            controls::compact_bar(chosen, inner.width(), airplay, super::mini_player::OFFERED);
         let text_width = (inner.width() - controls - controls::INSETS).max(40.0);
         let titles = vec2(art.max.x + 8.0, art.min.y + 2.0);
         self.player_titles(ui, app, titles, text_width, turn);
@@ -304,7 +304,7 @@ impl GlassApp {
             if show.lyrics {
                 self.lyrics_button(ui, app);
             }
-            if !phone && super::mini_player::OFFERED {
+            if mini {
                 self.mini_player_button(ui, app);
             }
             if chosen != show {
