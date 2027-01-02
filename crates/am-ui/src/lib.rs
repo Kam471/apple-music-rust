@@ -559,8 +559,6 @@ pub enum Message {
     },
     /// Connect to the library again, after a failure.
     RetryLibraryLink,
-    /// Give up on the saved credentials and ask for new ones.
-    SignInAgain,
     /// The `media-user-token` of a sign-in on the web: the temporary way in.
     ConnectWeb(String),
     AccountSyncLoaded {
@@ -1155,7 +1153,7 @@ const WATCHED_SYNC_SAFETY_INTERVAL: Duration = Duration::from_secs(180);
 /// Pause before the change listener reconnects after a failure.
 const WATCH_RETRY_DELAY: Duration = Duration::from_secs(60);
 
-/// Pause before trying again while the app is closed off for lack of a library.
+/// Pause before trying again while the library can't be reached or refuses.
 const LINK_RETRY_DELAY: Duration = Duration::from_secs(15);
 /// How many times an overloaded library is tried before the app closes: more
 /// than a minute.
@@ -1164,8 +1162,8 @@ const LINK_TRIES: u32 = 9;
 const LINK_TIMEOUT: Duration = Duration::from_secs(45);
 const WATCH_TIMEOUT: Duration = Duration::from_secs(90);
 
-/// Whether the account's library answers over DAAP. The app needs it: without
-/// it only the sign-in or a page to try again is shown.
+/// Whether the account's library answers over DAAP. Without an answer the app
+/// opens with what is on this computer; refused, only the sign-in is shown.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub(crate) enum LibraryLink {
     /// Not known yet: the first connection is under way.
@@ -1177,13 +1175,13 @@ pub(crate) enum LibraryLink {
     /// Apple's servers are overloaded, as they can be right after a sign-in.
     /// The app opens anyway while it is tried again: so many times until now.
     Delayed(u32),
-    /// It has not answered since the app started.
+    /// It has not answered since the app started: offline, as far as the account goes.
     Unreachable,
 }
 
 impl LibraryLink {
     pub(crate) fn blocked(self) -> bool {
-        matches!(self, Self::SignInNeeded | Self::Unreachable)
+        matches!(self, Self::SignInNeeded)
     }
 
     /// The state after a failed connection. A library that has answered once
@@ -3005,10 +3003,6 @@ impl App {
                 self.daap_watch_retry_at = None;
                 return self.start_daap_watch().unwrap_or_else(Task::none);
             }
-            Message::SignInAgain => {
-                self.library_link = LibraryLink::SignInNeeded;
-                self.silence_if_closed();
-            }
             Message::DaapWatchStep {
                 generation,
                 handoff,
@@ -3026,10 +3020,21 @@ impl App {
                 let mut late = Task::none();
                 if outcome.is_ok() && self.library_link != LibraryLink::SignInNeeded {
                     // What only the library knows could not be read before.
-                    if matches!(self.library_link, LibraryLink::Delayed(_)) {
+                    if matches!(
+                        self.library_link,
+                        LibraryLink::Delayed(_) | LibraryLink::Unreachable
+                    ) {
                         self.last_account_sync = None;
                         self.last_pins_sync = None;
                         late = Task::done(Message::LoadNativeStations);
+                    }
+                    // Opened offline: what needs Apple is asked for now.
+                    if self.library_link == LibraryLink::Unreachable {
+                        late = Task::batch([
+                            late,
+                            Task::done(Message::LoadPlaylists),
+                            Task::done(Message::LoadHome),
+                        ]);
                     }
                     self.library_link = LibraryLink::Ready;
                 }
@@ -3079,9 +3084,18 @@ impl App {
                     }) => {
                         tracing::warn!(%reason, needs_sign_in, "DAAP does not answer");
                         self.daap_watch_healthy = false;
-                        self.library_link = self.library_link.failed(needs_sign_in, busy);
+                        let was = self.library_link;
+                        self.library_link = was.failed(needs_sign_in, busy);
+                        let offline = self.library_link == LibraryLink::Unreachable;
+                        if offline && was != LibraryLink::Unreachable {
+                            self.status = Some(
+                                tr("Apple Music isn’t answering. Trying again shortly.").into(),
+                            );
+                        }
                         let delay = if let LibraryLink::Delayed(tries) = self.library_link {
                             Duration::from_secs(u64::from(tries) * 2 + 1).min(LINK_RETRY_DELAY)
+                        } else if offline {
+                            LINK_RETRY_DELAY
                         } else if self.library_link.blocked() {
                             self.video.open = None;
                             self.silence_if_closed();
@@ -6864,9 +6878,11 @@ mod artwork_cache_tests {
     }
 
     #[test]
-    fn only_a_library_that_never_answered_or_refuses_closes_the_app() {
+    fn only_a_refusal_closes_the_app() {
         use crate::LibraryLink;
         assert!(!LibraryLink::Checking.blocked() && !LibraryLink::Ready.blocked());
+        // Without internet the app still opens, with what is on this computer.
+        assert!(!LibraryLink::Unreachable.blocked());
         assert_eq!(
             LibraryLink::Checking.failed(false, false),
             LibraryLink::Unreachable
