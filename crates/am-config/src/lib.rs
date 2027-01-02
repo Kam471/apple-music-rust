@@ -1371,6 +1371,24 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_moving_sound_is_written_and_read_back() {
+        use am_core::orbit::{Orbit, Path};
+        let mut audio = AudioConfig::default();
+        let effect = am_core::effect::Effect {
+            orbit: Orbit::new(Path::Circle, 9.0, 1.0),
+            ..am_core::effect::Effect::new(0.9, 0.2)
+        };
+        audio.effect = effect;
+        audio.effects = vec![am_core::effect::SavedEffect {
+            name: "Mine".into(),
+            effect,
+        }];
+        let written = toml::to_string_pretty(&audio).expect("toml");
+        let read: AudioConfig = toml::from_str(&written).expect("config");
+        assert_eq!((read.effect, read.effects), (audio.effect, audio.effects));
+    }
+
+    #[test]
     fn each_look_keeps_its_own_player_buttons() {
         let mut config = Config::default();
         let text = toml::to_string(&config).unwrap();

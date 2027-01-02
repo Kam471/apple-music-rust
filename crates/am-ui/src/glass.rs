@@ -130,6 +130,7 @@ mod mini;
 mod mini_player;
 mod motion;
 mod new_playlist;
+mod orbit;
 mod page_turn;
 mod phone;
 mod player;
@@ -3646,6 +3647,7 @@ pub(crate) mod preview_tests {
             (true, 880, "effects-narrow"),
             (true, 1208, "effects-chosen"),
             (true, 1209, "effects-closed"),
+            (true, 1210, "effects-moving"),
         ] {
             app.app.lock().dark = dark;
             if width > 1207 {
@@ -3656,6 +3658,15 @@ pub(crate) mod preview_tests {
             app.setup(&mut headless.ctx);
             app.covers = Default::default();
             headless.step(&mut app, 1.0 / 60.0, &[]);
+            if width == 1210 {
+                use am_core::orbit::{Ease, Orbit, Path};
+                let state = app.app.lock();
+                state.services.config.lock().audio.effect.orbit = Orbit {
+                    ease: Ease::Custom,
+                    ..Orbit::new(Path::Eight, 9.0, 0.9)
+                };
+                headless.ctx.set(Id::new("effects-tab"), 1usize);
+            }
             headless
                 .ctx
                 .set_popup(Id::new("player-effects").with("bar"), width != 1209);

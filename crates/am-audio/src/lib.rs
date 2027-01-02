@@ -27,6 +27,7 @@ pub mod late_night;
 pub mod levels;
 mod limiter;
 mod matched;
+mod orbit;
 pub mod resample;
 pub mod ring;
 pub mod source;
