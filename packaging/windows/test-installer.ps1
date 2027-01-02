@@ -69,7 +69,7 @@ Uninstall $folder
 Assert (-not (Test-Path "$folder\apple-music-rust.exe.old")) 'nothing left by updates'
 Assert (Test-Path "$folder\mine.txt") 'files of the user stay'
 Assert (Test-Path $class) 'links of another copy stay'
-Remove-Item "$folder\mine.txt"
+Remove-Item $folder -Recurse
 
 '--- another folder, remembered, then changed'
 $chosen = 'C:\Music apps\Rust'
@@ -124,7 +124,7 @@ Assert (@(Get-ChildItem "$own\unins*.exe").Count -eq 1) 'one uninstaller'
 Assert (Test-Path "$own\mine.txt") 'files of the user stay'
 Uninstall $own
 Assert (-not (Test-Path $desktop)) 'no shortcut on the desktop'
-Remove-Item "$own\mine.txt"
+Remove-Item $own -Recurse
 
 '--- over a copy of one user, in another folder'
 Invoke-Waiting $Old "$silent /CURRENTUSER"
