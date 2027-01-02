@@ -14155,6 +14155,7 @@ ru Подстройка частоты дискретизации
 pt Ajustar frequência de amostragem
 ko 샘플레이트 맞추기
 tr Örnekleme Hızını Eşleştir
+ar مطابقة معدل العيّنة
 
 The sound card runs at the sample rate of each song, with the equalizer, effects and even volume on. They change the sound, so it isn't bit-perfect. Transitions are skipped and the other apps are silent while music plays.
 it La scheda audio usa la frequenza di campionamento di ogni canzone, con equalizzatore, effetti e volume uniforme attivi. Questi cambiano il suono, quindi non è bit-perfect. Le transizioni vengono saltate e le altre app restano mute mentre la musica suona.
@@ -14168,6 +14169,7 @@ ru Звуковая карта работает на частоте дискре
 pt A placa de som funciona à frequência de amostragem de cada música, com o equalizador, os efeitos e o volume uniforme ativos. Estes alteram o som, por isso não é bit-perfect. As transições são ignoradas e as outras apps ficam mudas enquanto há música.
 ko 사운드 카드가 각 노래의 샘플레이트로 작동하며 이퀄라이저, 효과, 균일한 음량을 사용할 수 있습니다. 소리가 바뀌므로 비트 퍼펙트가 아닙니다. 전환은 건너뛰고, 음악이 재생되는 동안 다른 앱은 소리가 나지 않습니다.
 tr Ses kartı her şarkının kendi örnekleme hızında çalışır; ekolayzer, efektler ve ses düzeyi eşitleme kullanılabilir. Bunlar sesi değiştirdiği için çıkış bit-perfect değildir. Geçişler uygulanmaz ve müzik çalarken diğer uygulamalardan ses gelmez.
+ar تعمل بطاقة الصوت بمعدل عيّنة كل أغنية مع إتاحة المعادل والمؤثرات وتوحيد الصوت. تغيّر هذه الصوت، لذا لا يكون مطابقًا للأصل. تُتجاوز الانتقالات وتصمت التطبيقات الأخرى أثناء التشغيل.
 
 You see here whether the sample rate matches the song, while it plays.
 it Qui vedi se la frequenza di campionamento corrisponde alla canzone, mentre suona.
@@ -14181,6 +14183,7 @@ ru Здесь видно, совпадает ли частота дискрет�
 pt Aqui vê se a frequência de amostragem corresponde à da música, enquanto toca.
 ko 노래가 재생되는 동안 샘플레이트가 노래와 일치하는지 여기에 표시됩니다.
 tr Şarkı çalarken örnekleme hızının şarkıyla eşleşip eşleşmediğini burada görürsünüz.
+ar تحقق هنا أثناء التشغيل من تطابق معدل العيّنة مع الأغنية.
 
 Rate matched
 it Frequenza corrispondente
@@ -14194,6 +14197,7 @@ ru Частота совпадает
 pt Frequência correspondente
 ko 샘플레이트 일치
 tr Örnekleme hızı eşleşti
+ar المعدل متطابق
 
 The device runs at {0} kHz, the sample rate of the song. The equalizer and effects change the sound.
 it Il dispositivo usa {0} kHz, la frequenza di campionamento della canzone. Equalizzatore ed effetti cambiano il suono.
@@ -14207,6 +14211,7 @@ ru Устройство работает на {0} кГц, частоте дис�
 pt O dispositivo funciona a {0} kHz, a frequência de amostragem da música. O equalizador e os efeitos alteram o som.
 ko 기기가 노래의 샘플레이트인 {0} kHz로 작동합니다. 이퀄라이저와 효과는 소리를 바꿉니다.
 tr Aygıt, şarkının örnekleme hızı olan {0} kHz ile çalışıyor. Ekolayzer ve efektler sesi değiştirir.
+ar يعمل الجهاز بمعدل {0} كيلوهرتز، وهو معدل عيّنة الأغنية. يغيّر المعادل والمؤثرات الصوت.
 
 Rate not matched
 it Frequenza non corrispondente
@@ -14220,6 +14225,7 @@ ru Частота не совпадает
 pt Frequência não correspondente
 ko 샘플레이트 불일치
 tr Örnekleme hızı eşleşmedi
+ar المعدل غير متطابق
 
 Match Sample Rate bypasses transitions. Your choice is saved.
 it Adatta frequenza di campionamento esclude le transizioni. La scelta resta salvata.
@@ -14233,6 +14239,7 @@ ru При подстройке частоты дискретизации пер�
 pt Ajustar frequência de amostragem ignora as transições. Sua escolha fica salva.
 ko 샘플레이트 맞추기를 켜면 전환이 꺼집니다. 선택한 설정은 유지됩니다.
 tr Örnekleme Hızını Eşleştir açıkken geçişler uygulanmaz. Seçiminiz kaydedilir.
+ar تتجاوز مطابقة معدل العيّنة الانتقالات. يُحفظ اختيارك.
 
 Sample rate not matched for now: the reason is in Settings, Audio Output.
 it Per ora la frequenza di campionamento non corrisponde: il motivo è in Impostazioni, Uscita audio.
@@ -14246,6 +14253,7 @@ ru Пока частота дискретизации не совпадает: �
 pt Por agora a frequência de amostragem não corresponde: o motivo está em Definições, Saída de áudio.
 ko 지금은 샘플레이트가 일치하지 않습니다. 이유는 설정의 오디오 출력에 있습니다.
 tr Şimdilik örnekleme hızı eşleşmiyor; nedeni Ayarlar > Ses Çıkışı'nda.
+ar معدل العيّنة غير متطابق حاليًا. راجع «إخراج الصوت» في الإعدادات لمعرفة السبب.
 
 What’s New
 it Novità

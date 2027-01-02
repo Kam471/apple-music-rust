@@ -564,6 +564,51 @@ mod tests {
     use super::*;
 
     #[tokio::test]
+    async fn match_sample_rate_asks_for_the_rates_of_the_device() {
+        use am_output::{DeviceFormat, DeviceInfo, OpenMode};
+        let (mut app, _) = App::new(crate::glass::preview_tests::services().await);
+        let rates = [44_100, 96_000];
+        let format = |rate| DeviceFormat::new(am_core::SampleKind::S24, rate, 2);
+        let dac = DeviceInfo {
+            key: "dac".into(),
+            name: "DAC".into(),
+            is_default: true,
+            formats: rates.map(format).to_vec(),
+            max_channels: 2,
+            exclusive_capable: true,
+            open_modes: vec![OpenMode::Shared, OpenMode::Exclusive],
+        };
+        let found = |mode| Message::OutputsChanged {
+            mode,
+            key: None,
+            name: None,
+            result: Ok(vec![dac.clone()]),
+        };
+        let any = am_applemusic::Choice::from(app.config().apple_music.format);
+        drop(app.update(found(OpenMode::Shared)));
+        let shared = app.preload_context();
+        assert_eq!(shared.choice(), any);
+
+        // The tasks that enumerate devices are left unstarted.
+        drop(app.update(Message::ToggleMatchRate));
+        assert_ne!(app.preload_context(), shared);
+        drop(app.update(found(OpenMode::Exclusive)));
+        let matching = app.preload_context();
+        assert_eq!(matching.choice(), any.at_rates(rates));
+        assert_ne!(matching.choice(), any);
+
+        drop(app.update(Message::ToggleBitPerfect));
+        assert_eq!(app.preload_context(), matching);
+        drop(app.update(Message::ToggleMatchRate));
+        assert_eq!(app.preload_context(), matching);
+
+        drop(app.update(Message::ToggleMatchRate));
+        drop(app.update(found(OpenMode::Shared)));
+        assert_eq!(app.preload_context(), shared);
+        app.services.engine.shutdown();
+    }
+
+    #[tokio::test]
     async fn listening_resolves_the_same_song_in_every_period() {
         let db = am_db::Db::open_memory().await.unwrap();
         let track: Track = serde_json::from_value(serde_json::json!({
