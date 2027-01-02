@@ -122,9 +122,7 @@ async fn modes_that_are_on_keep_their_plate_and_airplay_its_place() {
                 &format!("bar-modes-{look}-{width}-{dark}"),
             );
 
-            let Some(area) = find(&host, tr("Shuffle")) else {
-                continue;
-            };
+            let area = find(&host, tr("Shuffle On")).expect("shuffle");
             let edge = area.width() * 0.5 - 1.0;
             let corner = area.center() + Vec2::splat(edge);
             let pixel = |host: &Headless, at: Vec2| {

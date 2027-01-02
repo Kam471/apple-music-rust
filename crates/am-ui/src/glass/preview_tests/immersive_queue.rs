@@ -194,7 +194,11 @@ async fn the_covers_leave_the_immersive_queue_free() {
             }
             let mut played = false;
             while let Ok(message) = messages.try_recv() {
-                played |= matches!(message, Message::PlayQueueRow(_));
+                if let Message::PlayQueueRow(row) = message {
+                    let state = app.app.lock();
+                    let upcoming = row.upcoming(&state.queue_entries, state.queue_index);
+                    played |= upcoming == Some(place);
+                }
             }
             assert!(played, "row {place}, depth {depth}, width {width}");
             host.step(&mut app, FRAME, &[Event::PointerMoved(vec2(1.0, 1.0))]);
