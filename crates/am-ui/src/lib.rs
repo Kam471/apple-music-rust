@@ -66,6 +66,7 @@ mod session;
 mod settings;
 mod settings_reset;
 mod sign_in_error;
+mod sing;
 mod smart_playlists;
 mod song_sound;
 mod song_tone;
@@ -747,6 +748,8 @@ pub enum Message {
     /// Moves the volume to a position of the slider, from 0 to 1.
     SetVolume(f32),
     SetVolumeStep(f32),
+    /// The singer turned down while the song plays.
+    Sing(sing::Action),
     ToggleSlowNetwork,
     ToggleShuffle,
     SetArtistSpacing(bool),
@@ -1321,6 +1324,8 @@ pub(crate) struct PlaylistDownloadState {
 }
 
 pub struct App {
+    /// The network of Sing is on its way.
+    sing_loading: bool,
     /// The card asked for when the window was made.
     graphics_at_start: am_config::GraphicsCard,
     home: home::Home,
@@ -1616,6 +1621,10 @@ pub struct App {
 
 impl App {
     pub fn new(services: Arc<Services>) -> (Self, Task<Message>) {
+        // Before any song, for all of them to be ready for it.
+        if sing::SUPPORTED {
+            services.engine.sing();
+        }
         let config = services.config.lock().clone();
         // With web access there is no library service to wait for.
         let account = services.session.load();
@@ -1710,6 +1719,7 @@ impl App {
         let mut lastfm = lastfm::LastFm::load(&services.paths.data_dir);
         lastfm.set_sharing_paused(config.paused_sharing);
         let app = Self {
+            sing_loading: false,
             home: Default::default(),
             lastfm,
             stations,
@@ -4073,6 +4083,7 @@ impl App {
                 self.services.engine.set_volume(gain);
                 self.services.config.lock().audio.volume = gain;
             }
+            Message::Sing(action) => return self.sing_action(action),
             Message::SetVolumeStep(value) => {
                 self.services.config.lock().audio.volume_step = value.clamp(0.01, 0.5);
             }
