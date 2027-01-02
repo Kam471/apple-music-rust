@@ -121,7 +121,12 @@ impl App {
                 let output = if before.audio.output_mode != audio.output_mode {
                     // The mode change carries the selected device into its async
                     // reply. Ask for the default before it captures the old key.
-                    self.services.config.lock().audio.device = audio.device;
+                    {
+                        let current = &mut self.services.config.lock().audio;
+                        current.device = audio.device;
+                        // As if it was Bit-perfect, which turns off either of the two.
+                        current.exclusive_effects = audio.exclusive_effects;
+                    }
                     self.update(Message::ToggleBitPerfect)
                 } else if before.audio.device != audio.device {
                     self.update(Message::SelectDevice(audio.device))
@@ -320,6 +325,31 @@ mod tests {
                 ..AudioConfig::default()
             }
         );
+        app.services.engine.shutdown();
+    }
+
+    #[tokio::test]
+    async fn bit_perfect_and_match_sample_rate_turn_each_other_off() {
+        let (mut app, _) = App::new(services().await);
+        let on = |app: &App| {
+            let audio = app.config().audio;
+            (audio.is_bit_perfect(), audio.matches_rate())
+        };
+        // The tasks that enumerate devices are left unstarted.
+        assert_eq!(on(&app), (false, false));
+        drop(app.update(Message::ToggleMatchRate));
+        assert_eq!(on(&app), (false, true));
+        drop(app.update(Message::ToggleBitPerfect));
+        assert_eq!(on(&app), (true, false));
+        drop(app.update(Message::ToggleMatchRate));
+        assert_eq!(on(&app), (false, true));
+        drop(app.update(Message::ToggleMatchRate));
+        assert_eq!(on(&app), (false, false));
+        assert_eq!(app.config().audio, AudioConfig::default());
+
+        drop(app.update(Message::ToggleMatchRate));
+        drop(app.reset_settings(Page::Quality));
+        assert_eq!(app.config().audio, AudioConfig::default());
         app.services.engine.shutdown();
     }
 
