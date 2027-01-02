@@ -146,6 +146,7 @@ impl App {
                     current.preamp = audio.preamp;
                     current.preamp_fit = audio.preamp_fit;
                     current.even_volume = audio.even_volume;
+                    current.mono_audio = audio.mono_audio;
                     current.genre_equalizer = audio.genre_equalizer;
                     // SoundMsg::Effect would edit the current song's override.
                     current.effect = audio.effect;
@@ -278,6 +279,7 @@ mod tests {
             audio.preamp = -3.0;
             audio.preamp_fit = true;
             audio.even_volume = true;
+            audio.mono_audio = true;
             audio.volume = 0.4;
         }
         let _ = app.reset_settings(Page::Effects);
