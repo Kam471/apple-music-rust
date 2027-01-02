@@ -599,6 +599,11 @@ pub enum Message {
         name: String,
         result: Result<Box<am_applemusic::artist::ArtistPage>, String>,
     },
+    ArtistWordmark {
+        name: String,
+        id: String,
+        mark: Option<am_applemusic::artist::Wordmark>,
+    },
     /// First card shown of one row of an artist page.
     ArtistRow {
         artist: String,
@@ -3450,7 +3455,17 @@ impl App {
             Message::OpenArtistPage { id, name } => return self.open_artist_page(id, name),
             Message::ArtistLoaded { name, result } => {
                 self.artist_loaded(name.clone(), result);
-                return self.look_up_release(&name);
+                return Task::batch([self.look_up_release(&name), self.artist_wordmark(&name)]);
+            }
+            Message::ArtistWordmark { name, id, mark } => {
+                if let Some(page) = self
+                    .artists
+                    .pages
+                    .get_mut(&name)
+                    .filter(|p| p.id == id && p.wordmark.is_none())
+                {
+                    page.wordmark = mark;
+                }
             }
             Message::ArtistRow { artist, row, first } => {
                 return self.turn_artist_row(artist, row, first);
