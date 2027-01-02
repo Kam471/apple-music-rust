@@ -458,6 +458,8 @@ transitions don't apply. The device is given back when the music pauses.
   treated as AAC.
 - Dolby Atmos plays as the two-channel mix made for headphones. Surround files are folded down
   on stereo outputs.
+- The moving sound (`am-audio/src/orbit.rs`) changes the two front channels for headphones, in the
+  mixer and before the reverb. As the other effects, it is not applied to a bit-perfect output.
 - With AutoMix, `Engine::queue_blend` puts the prepared passage in place of the end of the song.
   If it isn't ready in time, a short fade takes over.
 - `cache_track_in_ram` has no size limit and can take a lot of memory with Hi-Res songs.

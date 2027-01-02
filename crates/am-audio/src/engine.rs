@@ -32,6 +32,7 @@ use crate::effect::Reverb;
 use crate::error::{EngineError, Result};
 use crate::late_night::LateNight;
 use crate::limiter::Limiter;
+use crate::orbit::Mover;
 use crate::ring::RingBuffer;
 use crate::source::{FileTrackSource, TrackSource};
 use crate::tone::{Ruled, Rules, Tone, Voice};
@@ -280,6 +281,11 @@ impl Engine {
         self.levels.get()
     }
 
+    /// How much of a lap the moving sound has made, while it moves.
+    pub fn lap(&self) -> Option<f32> {
+        self.levels.lap()
+    }
+
     /// How much the limiter is lowering the sound, in dB.
     pub fn held(&self) -> f32 {
         self.levels.held()
@@ -306,7 +312,7 @@ impl Engine {
         let _ = self.tx.send(Command::SetTone(tone));
     }
 
-    /// The speed and the reverb, heard at once.
+    /// The speed, the reverb and the movement, heard at once.
     pub fn set_effect(&self, effect: Effect) {
         let _ = self.tx.send(Command::SetEffect(effect.sane()));
     }
@@ -1160,6 +1166,7 @@ pub struct MixerPacker {
     late_night: LateNight,
     limiter: Limiter,
     reverb: Reverb,
+    mover: Mover,
     /// The last frames heard without a conversion, for one that begins there.
     recent: Vec<u8>,
 }
@@ -1183,6 +1190,7 @@ impl MixerPacker {
                 late_night: LateNight::default(),
                 limiter: Limiter::default(),
                 reverb: Reverb::default(),
+                mover: Mover::default(),
                 recent: Vec::with_capacity(crate::resample::HALF * 64),
             },
             sink,
@@ -1209,7 +1217,7 @@ impl Packer for MixerPacker {
         let sink = *self.sink.lock();
         let channels = usize::from(sink.channels);
         let width = channels * MIXED.bytes();
-        let (wanted, volume, levels, room, late_night) = {
+        let (wanted, volume, levels, room, orbit, late_night) = {
             let mixer = self.mixer.lock();
             let volume = f32::from_bits(mixer.after.load(Ordering::Relaxed));
             let room = mixer.effect.reverb;
@@ -1218,15 +1226,21 @@ impl Packer for MixerPacker {
                 volume,
                 mixer.levels.clone(),
                 room,
+                mixer.effect.orbit,
                 mixer.tone.late_night,
             )
         };
         let end = (frames * width).min(out.len());
         let format = (channels, sink.sample_rate);
+        self.mover.apply(&mut out[..end], filled, format, orbit);
+        levels.turn(self.mover.lap());
         let filled = self.reverb.apply(&mut out[..end], filled, format, room);
         self.late_night
             .apply(&mut out[..end], filled, format, late_night);
-        let wanted = wanted || self.reverb.is_heard() || self.late_night.is_active();
+        let wanted = wanted
+            || self.mover.is_heard()
+            || self.reverb.is_heard()
+            || self.late_night.is_active();
         self.limiter.lowest = 1.0;
         let filled = self
             .limiter
@@ -4120,7 +4134,7 @@ mod tests {
         let mut last: Option<f32> = None;
         let mut widest = 0f32;
         for (speed, exact) in [(1.0, true), (1.25, false), (0.8, false), (1.0, false)] {
-            mixer.lock().effect = Effect { speed, reverb: 0.0 };
+            mixer.lock().effect = Effect::new(speed, 0.0);
             let mut left = Vec::new();
             let mut from = 0;
             for turn in 0..25 {
