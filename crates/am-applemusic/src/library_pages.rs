@@ -62,7 +62,9 @@ impl AppleClient {
         let mut next = after(&page, 0, total);
         let mut items = std::mem::take(&mut page.data);
         if let (Some(start), Some(total)) = (next, total) {
-            let offsets = (start..total).step_by(start as usize);
+            // Pages after the first hold PAGE items each, even when the
+            // first page came back short and `start` is below PAGE.
+            let offsets = (start..total).step_by(PAGE as usize);
             let mut pages = stream::iter(offsets)
                 .map(|offset| async move { (offset, self.library_page::<T>(path, offset).await) })
                 .buffered(AT_ONCE);
@@ -180,6 +182,7 @@ mod tests {
     struct Server {
         songs: usize,
         total: Option<usize>,
+        first_page: usize,
         status: Mutex<HashMap<usize, Vec<u16>>>,
         asked: Mutex<Vec<usize>>,
         running: AtomicUsize,
@@ -191,9 +194,19 @@ mod tests {
         total: Option<usize>,
         status: &[(usize, &[u16])],
     ) -> (Arc<Server>, AppleClient) {
+        server_with_first_page(songs, total, status, 100).await
+    }
+
+    async fn server_with_first_page(
+        songs: usize,
+        total: Option<usize>,
+        status: &[(usize, &[u16])],
+        first_page: usize,
+    ) -> (Arc<Server>, AppleClient) {
         let server = Arc::new(Server {
             songs,
             total,
+            first_page,
             status: Mutex::new(status.iter().map(|(at, s)| (*at, s.to_vec())).collect()),
             asked: Default::default(),
             running: AtomicUsize::new(0),
@@ -227,7 +240,8 @@ mod tests {
                         .get_mut(&from)
                         .filter(|status| !status.is_empty())
                         .map_or(200, |status| status.remove(0));
-                    let to = (from + 100).min(server.songs);
+                    let size = if from == 0 { server.first_page } else { 100 };
+                    let to = (from + size).min(server.songs);
                     // 299 stands for a page Apple sends with nothing in it.
                     let data: Vec<_> = (from.min(to)..to)
                         .filter(|_| status != 299)
@@ -278,6 +292,17 @@ mod tests {
         assert_eq!(server.asked.lock().len(), 13 + 2);
         let peak = server.peak.load(Ordering::SeqCst);
         assert!((2..=super::AT_ONCE).contains(&peak), "{peak}");
+    }
+
+    #[tokio::test]
+    async fn a_short_first_page_does_not_overlap_the_pages_after_it() {
+        // Apple answers the first request with 30 of 250 songs and points at
+        // offset 30; the pages after it still hold 100 each.
+        let (server, client) = server_with_first_page(250, Some(250), &[], 30).await;
+        assert_eq!(read(&client).await, songs(250));
+        let mut asked = server.asked.lock().clone();
+        asked.sort_unstable();
+        assert_eq!(asked, [0, 30, 130, 230]);
     }
 
     #[tokio::test]
