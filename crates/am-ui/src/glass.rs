@@ -2290,7 +2290,7 @@ impl AppTrait for GlassApp {
         {
             ctx.cursor = rust_glass::context::Cursor::Grab;
         }
-        if self.draw_saved_queues(ctx, &app) {
+        if self.draw_saved_queues(ctx, &app) || self.draw_artist_about(ctx, &app) {
             return;
         }
         drop(app);
@@ -3915,6 +3915,10 @@ pub(crate) mod preview_tests {
             state.artists.info = Some("Studio Aurora".into());
         }
         render(&mut app, 1207, 1100, "artist-light");
+        app.app.lock().dark = true;
+        render(&mut app, 390, 700, "artist-about-compact");
+        render(&mut app, 2560, 1080, "artist-about-wide");
+        app.app.lock().dark = false;
         app.app.lock().artists.info = None;
         // The release beside the top songs, in two to four columns.
         app.app.lock().services.config.lock().ui.interface = am_config::InterfaceStyle::Golden;
@@ -3923,7 +3927,6 @@ pub(crate) mod preview_tests {
         render(&mut app, 1280, 1100, "artist-golden");
         render(&mut app, 1920, 1100, "artist-golden-wide");
         app.app.lock().services.config.lock().ui.interface = am_config::InterfaceStyle::Classic;
-        app.app.lock().artists.info = Some("Studio Aurora".into());
 
         // The dots in the corner open the menu.
         let mut headless = Headless::new(1207, 787, 1.0).expect("GPU headless renderer");
