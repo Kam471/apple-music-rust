@@ -1204,6 +1204,19 @@ impl GlassApp {
             let far = |index: usize| (index as f32 - middle).abs();
             far(b).total_cmp(&far(a)).then(a.cmp(&b))
         });
+        // Beside the queue they fade out before its words.
+        let whole = ui.mask;
+        if !compact && stage.width() < ui.ctx.screen.width() - 1.0 {
+            let fade = rust_glass::paint::Feather {
+                left: side * 0.75,
+                ..rust_glass::paint::Feather::default()
+            };
+            let room = Rect {
+                min: vec2(stage.min.x, ui.ctx.screen.min.y),
+                max: ui.ctx.screen.max,
+            };
+            ui.mask = ui.painter().add_mask(room, 0.0, false, fade);
+        }
         for &index in visible.iter() {
             let track = &tracks[index];
             let offset = index as f32 - middle;
@@ -1250,6 +1263,7 @@ impl GlassApp {
                 self.send(app.play_queue_row(index));
             }
         }
+        ui.mask = whole;
         if compact {
             return;
         }
