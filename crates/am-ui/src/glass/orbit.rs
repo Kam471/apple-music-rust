@@ -16,24 +16,19 @@ use crate::{widgets, App, Message};
 const GAP: f32 = 6.0;
 const PILL: f32 = 34.0;
 
-/// Stronger and stronger: the movement and the room of each, at the speed the
-/// song has.
-pub(super) fn presets(speed: f32) -> impl Iterator<Item = (&'static str, Effect)> {
-    [
-        ("4D", Path::Sides, 12.0, 0.6, 0.0),
-        ("5D", Path::Circle, 14.0, 0.65, 0.08),
-        ("6D", Path::Circle, 11.0, 0.8, 0.14),
-        ("7D", Path::Eight, 12.0, 0.9, 0.18),
-        ("8D", Path::Circle, 9.0, 1.0, 0.24),
-    ]
-    .into_iter()
-    .map(move |(name, path, seconds, width, reverb)| {
-        let effect = Effect {
-            orbit: Orbit::new(path, seconds, width),
-            ..Effect::new(speed, reverb)
-        };
-        (name, effect)
-    })
+/// Stronger and stronger movements. They change nothing else, so they go with
+/// any speed and reverb.
+const PRESETS: [(&str, Orbit); 5] = [
+    ("4D", Orbit::new(Path::Sides, 12.0, 0.6)),
+    ("5D", Orbit::new(Path::Circle, 14.0, 0.65)),
+    ("6D", Orbit::new(Path::Circle, 11.0, 0.8)),
+    ("7D", Orbit::new(Path::Eight, 12.0, 0.9)),
+    ("8D", Orbit::new(Path::Circle, 9.0, 1.0)),
+];
+
+/// Whether this is one of them.
+pub(super) fn is_preset(orbit: Orbit) -> bool {
+    PRESETS.iter().any(|(_, its)| *its == orbit)
 }
 
 impl GlassApp {
@@ -43,22 +38,17 @@ impl GlassApp {
 
         let row = ui.allocate(vec2(width, PILL));
         let wide = (width - GAP * 5.0) / 6.0;
-        let off = Effect {
-            orbit: Orbit::default(),
-            ..effect
-        };
-        let all = std::iter::once((tr("Off"), off)).chain(presets(effect.speed));
+        let all = std::iter::once((tr("Off"), Orbit::default())).chain(PRESETS);
         for (index, (name, its)) in all.enumerate() {
             let at = row.min + vec2(index as f32 * (wide + GAP), 0.0);
             let area = rect(at.x, at.y, wide, PILL);
-            let on = if index == 0 {
-                orbit.is_off()
-            } else {
-                its == effect
-            };
             // Apart from the pills of the ready effects, which count from zero.
-            if pill(ui, 100 + index, area, name, on, false) == Pressed::Chosen {
-                self.send(Message::Sound(SoundMsg::Effect(its)));
+            if pill(ui, 100 + index, area, name, its == orbit, false) == Pressed::Chosen {
+                let effect = Effect {
+                    orbit: its,
+                    ..effect
+                };
+                self.send(Message::Sound(SoundMsg::Effect(effect)));
             }
         }
 

@@ -99,16 +99,25 @@ impl GlassApp {
         let height = (rows as f32 * (PILL + GAP) - GAP).max(0.0);
         let grid = ui.allocate(vec2(width, height));
         for (index, (name, its)) in all.iter().enumerate() {
+            let own = index.checked_sub(ready);
+            // A ready speed and reverb leaves the movement as it is; "Original"
+            // and the user's own say everything.
+            let its = match own {
+                None if !its.is_plain() => Effect {
+                    orbit: effect.orbit,
+                    ..*its
+                },
+                _ => *its,
+            };
             let at = grid.min
                 + vec2(
                     (index % 2) as f32 * (wide + GAP),
                     (index / 2) as f32 * (PILL + GAP),
                 );
             let area = rect(at.x, at.y, wide, PILL);
-            let own = index.checked_sub(ready);
-            match pill(ui, index, area, name, *its == effect, own.is_some()) {
+            match pill(ui, index, area, name, its == effect, own.is_some()) {
                 Pressed::No => {}
-                Pressed::Chosen => send(self, SoundMsg::Effect(*its)),
+                Pressed::Chosen => send(self, SoundMsg::Effect(its)),
                 Pressed::Removed => send(self, SoundMsg::ForgetEffect(own.unwrap_or_default())),
             }
         }
@@ -163,11 +172,15 @@ impl GlassApp {
             }
         }
 
-        let ready = KNOWN.iter().map(|(_, its)| *its);
-        let ready = ready.chain(super::orbit::presets(effect.speed).map(|(_, its)| its));
-        let new = !ready
-            .chain(saved.iter().map(|own| own.effect))
-            .any(|its| its == effect);
+        // Nothing to save when a pill alone already gives it.
+        let still = effect.orbit.is_off() && KNOWN.iter().any(|(_, its)| *its == effect);
+        let moved = super::orbit::is_preset(effect.orbit)
+            && Effect {
+                orbit: Default::default(),
+                ..effect
+            }
+            .is_plain();
+        let new = !still && !moved && !saved.iter().any(|own| own.effect == effect);
         if new && saved.len() < MOST_EFFECTS {
             let key = Id::new("effect-name");
             let mut name = ui.ctx.get::<String>(key);
