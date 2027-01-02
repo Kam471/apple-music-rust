@@ -107,6 +107,8 @@ Source: "{#Program}"; DestDir: "{app}"; DestName: "{#Exe}"; Flags: ignoreversion
 [Icons]
 Name: "{autoprograms}\{#Name}"; Filename: "{app}\{#Exe}"
 Name: "{autodesktop}\{#Name}"; Filename: "{app}\{#Exe}"; Tasks: desktopicon
+; One that is already there follows the program to its folder.
+Name: "{autodesktop}\{#Name}"; Filename: "{app}\{#Exe}"; Tasks: not desktopicon; Check: OnDesktop
 
 [Run]
 ; Through the desktop, which doesn't run as administrator, even if this was started so.
@@ -226,13 +228,13 @@ begin
     Result := AddBackslash(Result) + '{#Name}.lnk';
 end;
 
-procedure InitializeWizard;
+function OnDesktop: Boolean;
 var
   Shortcut: String;
 begin
   Shortcut := ShortcutOf('Desktop');
-  if (Shortcut <> '') and FileExists(Shortcut) then
-    WizardSelectTasks('desktopicon');
+  Result := FileExists(ExpandConstant('{autodesktop}\{#Name}.lnk'))
+    or ((Shortcut <> '') and FileExists(Shortcut));
 end;
 
 { The uninstaller that an earlier installer left in `Folder`, and the program too
