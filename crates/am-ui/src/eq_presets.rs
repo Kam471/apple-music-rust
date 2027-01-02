@@ -1,7 +1,7 @@
 //! The equalizers the user saved: ten bands, or the filters of Professional.
 //! Each kind has its own list, and loading one can be undone.
 
-use am_audio::tone::{Curve, Gains, BANDS};
+use am_audio::tone::{Curve, Gains};
 use am_config::{AudioConfig, EqualizerPreset};
 use am_core::equalizer::{Point, Profile, SavedBands, SavedFilters, MOST_POINTS, MOST_PRESETS};
 use rust_glass::icon::Icon;
@@ -343,23 +343,37 @@ impl App {
         Ok(())
     }
 
-    /// Changes the equalizer, and remembers what it was if it changes.
+    /// Changes the equalizer and turns it on. What it was can come back.
     fn load(&mut self, kind: Kind, change: impl FnOnce(&mut AudioConfig)) {
-        let before = {
+        let before = self.config().audio;
+        {
             let audio = &mut self.services.config.lock().audio;
-            let before = Before::of(audio, kind);
             change(audio);
             audio.equalizer_on = true;
-            (Before::of(audio, kind) != before).then_some(before)
-        };
-        if let Some(before) = before {
-            let undo = &mut self.sound.presets.undo[kind as usize];
-            if undo.len() == MOST_UNDOS {
-                undo.remove(0);
-            }
-            undo.push(before);
         }
+        self.remember(kind, &before);
         self.services.engine.set_tone(self.tone());
+    }
+
+    /// Keeps what the equalizer was `before`, if it is no longer that.
+    fn remember(&mut self, kind: Kind, before: &AudioConfig) {
+        let before = Before::of(before, kind);
+        if before == Before::of(&self.services.config.lock().audio, kind) {
+            return;
+        }
+        let undo = &mut self.sound.presets.undo[kind as usize];
+        if undo.len() == MOST_UNDOS {
+            undo.remove(0);
+        }
+        undo.push(before);
+    }
+
+    /// The bands as the app itself changes them, with a way back.
+    fn load_built_in(&mut self, message: SoundMsg) -> Result<(), Refusal> {
+        let before = self.config().audio;
+        drop(self.update_sound(message));
+        self.remember(Kind::Bands, &before);
+        Ok(())
     }
 
     fn load_preset(&mut self, kind: Kind, name: String) {
@@ -426,21 +440,8 @@ impl App {
 
     pub(crate) fn update_presets(&mut self, message: PresetMsg) -> Task<Message> {
         let done = match message {
-            PresetMsg::BuiltIn(gains) => {
-                self.load(Kind::Bands, |audio| {
-                    audio.equalizer = gains;
-                    audio.equalizer_preset = EqualizerPreset::None;
-                });
-                Ok(())
-            }
-            PresetMsg::LateNight => {
-                self.load(Kind::Bands, |audio| {
-                    audio.equalizer = [0.0; BANDS];
-                    audio.equalizer_preset = EqualizerPreset::LateNight;
-                    audio.equalizer_expert = false;
-                });
-                Ok(())
-            }
+            PresetMsg::BuiltIn(gains) => self.load_built_in(SoundMsg::Equalizer(gains)),
+            PresetMsg::LateNight => self.load_built_in(SoundMsg::LateNight),
             PresetMsg::Load(kind, name) => {
                 self.load_preset(kind, name);
                 Ok(())

@@ -1,5 +1,5 @@
 use super::*;
-use am_audio::tone::{preset, PRESETS};
+use am_audio::tone::{preset, BANDS, PRESETS};
 use am_core::equalizer::PointKind;
 
 const LOW: Gains = [6.0, 3.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0];

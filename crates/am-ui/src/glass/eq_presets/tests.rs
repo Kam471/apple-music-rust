@@ -280,7 +280,12 @@ async fn render_saved_presets() {
         let _ = app.app.lock().update_sound(SoundMsg::Expert(true));
         drop(app.app.lock().open_settings(page, target));
         host.settle(&mut app, 1.5);
+        click(&mut host, &mut app, "Preset, Custom");
+        click(&mut host, &mut app, "Studio headphones");
         picture(&host, "filters");
+        click(&mut host, &mut app, "Preset, Studio headphones");
+        picture(&host, "filters-menu");
+        host.step(&mut app, 1.0 / 60.0, &[Event::Key(Key::Escape)]);
         drop(app.app.lock().open_settings(page, Some("Export Profile")));
         host.settle(&mut app, 1.5);
         picture(&host, "export");
