@@ -13009,6 +13009,48 @@ ko 필터 {0}
 tr Filtre {0}
 ar المرشّح {0}
 
+Filter {0} of {1}
+it Filtro {0} di {1}
+zh-Hans 滤波器 {0}/{1}
+zh-Hant 濾波器 {0}/{1}
+ja フィルタ {0}/{1}
+es Filtro {0} de {1}
+fr Filtre {0} sur {1}
+de Filter {0} von {1}
+ru Фильтр {0} из {1}
+pt Filtro {0} de {1}
+ko 필터 {0}/{1}
+tr Filtre {0}/{1}
+ar المرشّح {0} من {1}
+
+Previous filter
+it Filtro precedente
+zh-Hans 上一个滤波器
+zh-Hant 上一個濾波器
+ja 前のフィルタ
+es Filtro anterior
+fr Filtre précédent
+de Vorheriger Filter
+ru Предыдущий фильтр
+pt Filtro anterior
+ko 이전 필터
+tr Önceki filtre
+ar المرشّح السابق
+
+Next filter
+it Filtro successivo
+zh-Hans 下一个滤波器
+zh-Hant 下一個濾波器
+ja 次のフィルタ
+es Filtro siguiente
+fr Filtre suivant
+de Nächster Filter
+ru Следующий фильтр
+pt Próximo filtro
+ko 다음 필터
+tr Sonraki filtre
+ar المرشّح التالي
+
 Frequency, gain and width
 it Frequenza, forza e larghezza
 zh-Hans 频率、增益和宽度
