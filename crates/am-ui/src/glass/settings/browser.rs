@@ -179,7 +179,13 @@ fn find(query: &str) -> Vec<Hit> {
                 "Sleep Timer",
                 "Blocked from Stations",
             ],
-            Quality => &["Song Format", "Audio Output", "Bit-perfect", "Volume Step"],
+            Quality => &[
+                "Song Format",
+                "Audio Output",
+                "Bit-perfect",
+                "Match Sample Rate",
+                "Volume Step",
+            ],
             Effects => &[
                 "Even volume",
                 "Equalizer by Genre",
@@ -274,6 +280,7 @@ fn find(query: &str) -> Vec<Hit> {
                 "Song Format" => "lossless hi-res alac aac dolby atmos format",
                 "Audio Output" => "speakers devices dac headphones",
                 "Bit-perfect" => "exclusive wasapi",
+                "Match Sample Rate" => "exclusive wasapi khz frequency equalizer eq effects",
                 "Song Transitions" => "automix crossfade fade transition between songs",
                 "Fade Length" => "crossfade duration",
                 "Mix Length" => "automix duration medium automatic",
