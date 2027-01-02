@@ -44,8 +44,10 @@ impl MonoDownmix {
     /// Processes `got` interleaved 32-bit float frames in place.
     ///
     /// Self-bypasses without touching any bytes only when `enabled` is `false`
-    /// and the ramp has already settled at `0.0`. For multichannel outputs
-    /// (`channels > 2`), only the front left/right pair is summed.
+    /// and the ramp has already settled at `0.0`. For mono/empty channel layouts
+    /// (`channels < 2`), snaps `mix` to the target without modifying samples so
+    /// switching back to stereo never leaves a stale ramp state. For multichannel
+    /// outputs (`channels > 2`), only the front left/right pair is summed.
     pub(crate) fn apply(
         &mut self,
         sound: &mut [u8],
@@ -57,9 +59,7 @@ impl MonoDownmix {
             return;
         }
         if channels < 2 {
-            if !enabled {
-                self.mix = 0.0;
-            }
+            self.mix = if enabled { 1.0 } else { 0.0 };
             return;
         }
         self.configure(rate);
@@ -258,5 +258,43 @@ mod tests {
         // Frames strictly after settle are bit-identical to input.
         let tail_start = (half + 2) * 8;
         assert_eq!(&rest[tail_start..], &orig_rest[tail_start..]);
+    }
+
+    #[test]
+    fn channel_count_switch_snaps_mix_without_touching_mono_samples() {
+        let mut mono = MonoDownmix::default();
+
+        // 2ch (on, mix=1.0) -> 1ch (toggle off) -> 2ch (off): must bypass with no stale mix.
+        let mut stereo_on = to_bytes(&constant_stereo(0.8, -0.2, RAMP_FRAMES + 8));
+        mono.apply(&mut stereo_on, RAMP_FRAMES + 8, (2, RATE), true);
+        assert_eq!(mono.mix(), 1.0);
+
+        let mono_orig = to_bytes(&[0.25_f32, -0.75, 0.5, f32::from_bits(0x8000_0000)]);
+        let mut mono_buf = mono_orig.clone();
+        mono.apply(&mut mono_buf, 4, (1, RATE), false);
+        assert_eq!(mono_buf, mono_orig);
+        assert_eq!(mono.mix(), 0.0);
+        assert!(!mono.is_active());
+
+        let stereo_orig = to_bytes(&constant_stereo(0.9, -0.3, 4));
+        let mut stereo_off = stereo_orig.clone();
+        mono.apply(&mut stereo_off, 4, (2, RATE), false);
+        assert_eq!(stereo_off, stereo_orig);
+
+        // 2ch (off, mix=0.0) -> 1ch (toggle on) -> 2ch (on): must start settled at 1.0.
+        let mut mono_buf_on = mono_orig.clone();
+        mono.apply(&mut mono_buf_on, 4, (1, RATE), true);
+        assert_eq!(mono_buf_on, mono_orig);
+        assert_eq!(mono.mix(), 1.0);
+        assert!(mono.is_active());
+
+        let mut stereo_resumed = stereo_orig.clone();
+        mono.apply(&mut stereo_resumed, 4, (2, RATE), true);
+        let out = from_bytes(&stereo_resumed);
+        let expected = 0.5_f32 * (0.9 - 0.3);
+        for pair in out.chunks_exact(2) {
+            assert_eq!(pair[0].to_bits(), pair[1].to_bits());
+            assert!((pair[0] - expected).abs() < 1e-6);
+        }
     }
 }
