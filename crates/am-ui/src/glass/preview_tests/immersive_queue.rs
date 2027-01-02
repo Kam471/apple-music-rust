@@ -132,8 +132,13 @@ async fn songs_of_the_immersive_queue_are_dragged() {
 #[tokio::test]
 #[ignore = "requires a GPU"]
 async fn the_covers_leave_the_immersive_queue_free() {
-    for (depth, width) in [(false, 1440), (true, 1440), (true, 1100), (true, 1920)] {
-        let height = width * 10 / 16;
+    for (depth, width, height) in [
+        (false, 1440, 900),
+        (true, 1440, 900),
+        (true, 1100, 688),
+        (true, 1920, 1080),
+        (true, 2560, 1080),
+    ] {
         let services = services().await;
         services.config.lock().ui.immersive = am_config::ImmersiveConfig {
             covers: true,
@@ -148,7 +153,8 @@ async fn the_covers_leave_the_immersive_queue_free() {
             state.queue = (0..30)
                 .map(|index| am_core::Track {
                     id: am_core::Id::new(format!("queued-{index}")),
-                    title: format!("Queued {index}"),
+                    title: format!("Queued {index} with a title longer than its row"),
+                    artist: "Aurora Quartet & The Long Evening Orchestra".into(),
                     ..track(0)
                 })
                 .collect();
