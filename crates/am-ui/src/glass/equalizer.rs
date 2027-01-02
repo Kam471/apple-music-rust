@@ -8,6 +8,7 @@ use rust_glass::prelude::*;
 
 use super::settings::{choice, group, row, switch};
 use super::GlassApp;
+use crate::eq_presets::Kind;
 use crate::lang::{fill, tr};
 use crate::song_sound::SoundMsg;
 use crate::track_sync::EQUALIZERS;
@@ -43,9 +44,9 @@ fn decibels(gain: f32) -> String {
     format!("{sign}{size}")
 }
 
-/// The presets shown in Settings, inserting Late Night between Latin and Lounge
+/// The built-in presets shown in Settings, inserting Late Night between Latin and Lounge
 /// without disturbing `track_sync::EQUALIZERS` indices used by cloud `aseq` tags.
-fn presets() -> Vec<(&'static str, Gains, bool)> {
+pub(super) fn presets() -> Vec<(&'static str, Gains, bool)> {
     let mut list = Vec::with_capacity(EQUALIZERS.len());
     for (name, native) in EQUALIZERS.iter() {
         let Some(gains) = preset(native) else {
@@ -61,7 +62,13 @@ fn presets() -> Vec<(&'static str, Gains, bool)> {
 
 impl GlassApp {
     /// `held` is how much the limiter is lowering the sound, in dB.
-    pub(super) fn sound_settings(&mut self, ui: &mut Ui, config: &am_config::Config, held: f32) {
+    pub(super) fn sound_settings(
+        &mut self,
+        ui: &mut Ui,
+        app: &crate::App,
+        config: &am_config::Config,
+        held: f32,
+    ) {
         group(ui, tr("Sound|section"), |ui| {
             let text = tr(
                 "Loud songs are turned down and quiet ones up, so you can leave the \
@@ -96,35 +103,19 @@ impl GlassApp {
                 self.send(Message::Sound(SoundMsg::Expert(index == 1)));
             }
             if expert {
+                self.preset_rows(ui, app, &config.audio, Kind::Filters);
                 self.filters(ui, &config.audio, held);
+                self.export_row(ui);
                 self.preamp(ui, &config.audio);
                 return;
             }
             let gains = config.audio.equalizer;
-            let late_night = config.audio.equalizer_preset == am_config::EqualizerPreset::LateNight;
-            let known = presets();
-            let mut names: Vec<&str> = known.iter().map(|entry| tr(entry.0)).collect();
-            names.push(tr("Custom"));
-            let chosen = if late_night {
-                known.iter().position(|entry| entry.2)
-            } else {
-                known.iter().position(|entry| !entry.2 && entry.1 == gains)
-            };
-            let mut selected = chosen.unwrap_or(known.len());
-            let changed = row(ui, tr("Preset"), "", 190.0, |ui, width| {
-                ComboBox::new(&mut selected, &names).width(width).show(ui)
-            });
-            if let Some((_, gains, is_late_night)) = known.get(selected).filter(|_| changed) {
-                if *is_late_night {
-                    self.send(Message::Sound(SoundMsg::LateNight));
-                } else {
-                    self.send(Message::Sound(SoundMsg::Equalizer(*gains)));
-                }
-            }
+            self.preset_rows(ui, app, &config.audio, Kind::Bands);
             if let Some(gains) = bands(ui, &gains, held) {
                 self.send(Message::Sound(SoundMsg::Equalizer(gains)));
             }
             self.preamp(ui, &config.audio);
+            self.copy_row(ui, &config.audio);
         });
     }
 
