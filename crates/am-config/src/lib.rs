@@ -57,6 +57,10 @@ impl PlaybackMode {
 #[serde(default, deny_unknown_fields)]
 pub struct AudioConfig {
     pub output_mode: OutputMode,
+    /// In exclusive mode, keep the equalizer, the effects and the even volume: the
+    /// device follows the rate of the song, but the samples change.
+    #[serde(skip_serializing_if = "is_off")]
+    pub exclusive_effects: bool,
     pub mode: PlaybackMode,
     /// Digital gain, applied only when it is not exactly 1.0.
     pub volume: f32,
@@ -123,6 +127,18 @@ pub struct AudioConfig {
     /// The ones the user saved.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub effects: Vec<SavedEffect>,
+}
+
+impl AudioConfig {
+    /// The device receives the samples of the songs as they are.
+    pub fn is_bit_perfect(&self) -> bool {
+        self.output_mode.is_exclusive() && !self.exclusive_effects
+    }
+
+    /// The device follows the rate of the songs, and the effects are heard.
+    pub fn matches_rate(&self) -> bool {
+        self.output_mode.is_exclusive() && self.exclusive_effects
+    }
 }
 
 fn is_zero(value: &f32) -> bool {
@@ -206,6 +222,7 @@ impl Default for AudioConfig {
     fn default() -> Self {
         Self {
             output_mode: OutputMode::Shared,
+            exclusive_effects: false,
             mode: PlaybackMode::PureLossless,
             volume: 1.0,
             volume_step: 0.05,
@@ -1588,6 +1605,18 @@ mod tests {
         cfg.save(&path).expect("save");
         let loaded = Config::load_strict(&path).expect("load");
         assert_eq!(loaded.audio.mode, PlaybackMode::Automix);
+    }
+
+    #[test]
+    fn effects_in_exclusive_mode_are_written_only_when_on() {
+        let mut config = Config::default();
+        assert!(!config.audio.exclusive_effects);
+        let text = toml::to_string(&config).unwrap();
+        assert!(!text.contains("exclusive_effects"));
+        config.audio.output_mode = OutputMode::Exclusive;
+        config.audio.exclusive_effects = true;
+        let saved: Config = toml::from_str(&toml::to_string(&config).unwrap()).unwrap();
+        assert!(saved.audio.exclusive_effects && saved.audio.output_mode.is_exclusive());
     }
 
     #[test]
