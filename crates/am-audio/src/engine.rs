@@ -4488,4 +4488,98 @@ mod tests {
             .all(|(index, sample)| *sample == value(8000 + index)));
         deck.join();
     }
+
+    #[test]
+    fn the_sound_moves_also_without_the_voice_and_comes_back_untouched() {
+        struct Half;
+        impl crate::sing::Separator for Half {
+            fn frames(&self) -> usize {
+                32_768
+            }
+            fn voice(&self, song: &[f32]) -> std::result::Result<Vec<f32>, String> {
+                Ok(song.iter().map(|sample| sample * 0.5).collect())
+            }
+        }
+        /// A song read a piece at a time, as the real ones are.
+        struct Whole(PatternSource, usize);
+        impl TrackSource for Whole {
+            fn describe(&self) -> String {
+                self.0.describe()
+            }
+            fn quality(&self) -> SourceQuality {
+                self.0.quality()
+            }
+            fn duration(&self) -> Option<Duration> {
+                None
+            }
+            fn read(&mut self, out: &mut [u8]) -> Result<usize> {
+                let left = &self.0.bytes[self.1..];
+                let n = out.len().min(left.len());
+                out[..n].copy_from_slice(&left[..n]);
+                self.1 += n;
+                Ok(n)
+            }
+            fn seek(&mut self, _to: Duration) -> Result<()> {
+                Ok(())
+            }
+            fn is_exhausted(&self) -> bool {
+                self.1 == self.0.bytes.len()
+            }
+        }
+        const BLOCK: usize = 441;
+        let value = |frame: usize| ((frame * 37) % 20_000) as i16 - 10_000;
+        let data: Vec<u8> = (0..44_100 * 12)
+            .flat_map(|frame| [value(frame), value(frame)])
+            .flat_map(i16::to_le_bytes)
+            .collect();
+        let sing = Arc::new(crate::sing::Sing::default());
+        sing.set_separator(Some(Arc::new(Half)));
+        sing.engage(true);
+        sing.set_level(0.0);
+        let source = Box::new(Whole(PatternSource::new(data), 0));
+        let origin = source.quality();
+        let sink = format_of(&origin);
+        let deck = Deck::converted(source, origin, 8192, Some(sing.clone()));
+        let mut mixer = Mixer::new(1.0);
+        mixer.a = Some(deck.clone());
+        mixer.effect.orbit = am_core::orbit::Orbit::new(am_core::orbit::Path::Circle, 4.0, 1.0);
+        let mixer = Arc::new(Mutex::new(mixer));
+        let (mut packer, _slot) = MixerPacker::new(mixer.clone(), sink);
+        let mut heard = 0;
+        let mut hear = |blocks: usize| {
+            let from = heard;
+            let mut sound: Vec<f32> = Vec::new();
+            for _ in 0..blocks {
+                wait_for_fill(&deck, BLOCK * 4);
+                let mut out = vec![0u8; BLOCK * 2 * MIXED.bytes()];
+                assert_eq!(packer.fill(&mut out, BLOCK), BLOCK);
+                sound.extend(
+                    out.chunks_exact(4)
+                        .map(|b| f32::from_le_bytes([b[0], b[1], b[2], b[3]])),
+                );
+                heard += BLOCK;
+            }
+            (from, sound)
+        };
+        // A whole lap: each ear is the louder one for a while, and nothing clips.
+        let (_, moved) = hear(500);
+        let louder = |ear: usize| {
+            moved.chunks_exact(BLOCK * 2).any(|block| {
+                let power =
+                    |ear: usize| -> f32 { block.iter().skip(ear).step_by(2).map(|x| x * x).sum() };
+                power(ear) > 1.5 * power(1 - ear)
+            })
+        };
+        assert!(louder(0) && louder(1));
+        assert!(moved.iter().all(|sample| sample.abs() <= 1.0));
+        // Both off again: the song, to the last bit.
+        sing.set_level(1.0);
+        mixer.lock().effect.orbit = Default::default();
+        hear(300);
+        let (from, plain) = hear(20);
+        for (index, sample) in plain.iter().enumerate() {
+            let want = f32::from(value(from + index / 2)) / 32_768.0;
+            assert_eq!(*sample, want, "sample {index}");
+        }
+    }
 }
