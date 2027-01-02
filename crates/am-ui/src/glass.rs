@@ -2063,7 +2063,7 @@ impl AppTrait for GlassApp {
         }
         if self.draw_video(ctx, request) {
             #[cfg(any(target_os = "linux", target_os = "macos"))]
-            self.handle_window_input(ctx, 0.0);
+            self.handle_window_input(ctx, (0.0, 0.0));
             if !self.video.full {
                 self.draw_window_buttons(ctx, true);
             }
