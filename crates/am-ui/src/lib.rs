@@ -852,6 +852,7 @@ pub enum Message {
     LoginCodeSubmit,
     /// Asks for the verification code by SMS.
     LoginSendSms,
+    LoginSmsSent(Result<am_auth::PendingTwoFactor, String>),
     /// Goes back from the verification code to the email and password.
     LoginCancelled,
     /// Language asked to the Apple Music catalog.
@@ -1925,10 +1926,17 @@ impl App {
             preferences: Default::default(),
         };
         let saved = app.load_song_sound();
+        // The versions of the songs follow the rates of the device.
+        let outputs = if app.is_direct() {
+            Task::done(Message::LoadDevices)
+        } else {
+            Task::none()
+        };
         (
             app,
             Task::batch([
                 saved,
+                outputs,
                 restore_library,
                 Task::done(Message::RefreshLibrary),
                 Task::done(Message::LoadDownloads),
@@ -4790,11 +4798,24 @@ impl App {
                             .await?
                             .send_sms(pending)
                             .await
-                            .map(am_auth::Outcome::TwoFactor)
                             .map_err(sign_in_error::explain)
                     },
-                    Message::LoginStarted,
+                    Message::LoginSmsSent,
                 );
+            }
+            Message::LoginSmsSent(result) => {
+                self.account_busy = false;
+                match result {
+                    Ok(pending) => {
+                        self.pending_2fa = Some(pending);
+                        self.status = Some(tr("enter the two-factor code").into());
+                    }
+                    // The code of a device is still good.
+                    Err(error) => {
+                        tracing::warn!(%error, "no SMS");
+                        self.error = Some(lang::known(error));
+                    }
+                }
             }
             Message::LoginCancelled => {
                 self.pending_2fa = None;
@@ -5021,7 +5042,10 @@ impl App {
             Event::DefaultOutputChanged => {
                 // The list of the outputs says which one it is.
                 let page = self.preferences.page;
-                if self.screen == Screen::Settings && page == Some(preferences::Page::Quality) {
+                let listed =
+                    self.screen == Screen::Settings && page == Some(preferences::Page::Quality);
+                // The versions of the songs follow the rates of the device.
+                if listed || self.is_direct() {
                     return Task::done(Message::LoadDevices);
                 }
             }
